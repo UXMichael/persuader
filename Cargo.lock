@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "Aider-Rust"
+name = "Persuader"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -13,8 +13,6 @@ dependencies = [
  "liter-llm",
  "regex",
  "rustyline",
- "serde",
- "serde_json",
  "serde_yaml",
  "similar",
  "tempfile",

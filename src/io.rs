@@ -11,11 +11,11 @@ use std::io::Write;
 use std::path::PathBuf;
 
 #[derive(Default)]
-struct AiderCompleter {
+struct PersuadorCompleter {
     root: PathBuf,
 }
 
-impl Completer for AiderCompleter {
+impl Completer for PersuadorCompleter {
     type Candidate = Pair;
 
     fn complete(
@@ -76,16 +76,16 @@ impl Completer for AiderCompleter {
     }
 }
 
-impl Hinter for AiderCompleter {
+impl Hinter for PersuadorCompleter {
     type Hint = String;
 }
 
-impl Highlighter for AiderCompleter {}
-impl Validator for AiderCompleter {}
-impl Helper for AiderCompleter {}
+impl Highlighter for PersuadorCompleter {}
+impl Validator for PersuadorCompleter {}
+impl Helper for PersuadorCompleter {}
 
 pub struct InputOutput {
-    editor: Editor<AiderCompleter, DefaultHistory>,
+    editor: Editor<PersuadorCompleter, DefaultHistory>,
     pub yes_always: bool,
     input_history_file: Option<PathBuf>,
     chat_history_file: PathBuf,
@@ -100,8 +100,8 @@ impl InputOutput {
         input_history: Option<PathBuf>,
         chat_history: Option<PathBuf>,
     ) -> Result<Self> {
-        let mut editor = Editor::<AiderCompleter, DefaultHistory>::new()?;
-        editor.set_helper(Some(AiderCompleter { root }));
+        let mut editor = Editor::<PersuadorCompleter, DefaultHistory>::new()?;
+        editor.set_helper(Some(PersuadorCompleter { root }));
         let input_history_file =
             input_history.or_else(|| user_home().map(|home| home.join(".aider.input.history")));
         if let Some(path) = &input_history_file {

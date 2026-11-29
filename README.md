@@ -60,7 +60,7 @@ On first run, `persuader` creates a default YAML config in a user-writable direc
 | macOS | `~/Library/Application Support/persuader/aider.conf.yml` |
 | Windows | `%APPDATA%\persuader\aider.conf.yml` |
 
-The installed default can be edited without `sudo` or administrator access. `AIDER_RUST_CONFIG_DIR`
+The installed default can be edited without `sudo` or administrator access. `PERSUADER_RUST_CONFIG_DIR`
 can override the config directory on any platform. To create the file before the first normal run,
 use `persuader --init-config`; it prints the path and never overwrites an existing file.
 
@@ -272,43 +272,43 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 
 | Option                          | Env var                    | Default |
 |---------------------------------|----------------------------|---------|
-| `--model <MODEL>`               | `AIDER_MODEL`              | `sonnet` |
-| `--weak-model <MODEL>`          | `AIDER_WEAK_MODEL`         | per model |
-| `--editor-model <MODEL>`        | `AIDER_EDITOR_MODEL`       | per model |
-| `--editor-edit-format <FMT>`    | `AIDER_EDITOR_EDIT_FORMAT` | per model |
-| `--api-key <KEY>`               | `AIDER_API_KEY`            | – |
-| `--api-base <URL>`              | `AIDER_API_BASE`           | – |
+| `--model <MODEL>`               | `PERSUADER_MODEL`              | `sonnet` |
+| `--weak-model <MODEL>`          | `PERSUADER_WEAK_MODEL`         | per model |
+| `--editor-model <MODEL>`        | `PERSUADER_EDITOR_MODEL`       | per model |
+| `--editor-edit-format <FMT>`    | `PERSUADER_EDITOR_EDIT_FORMAT` | per model |
+| `--api-key <KEY>`               | `PERSUADER_API_KEY`            | – |
+| `--api-base <URL>`              | `PERSUADER_API_BASE`           | – |
 | `--config <FILE>`               | –                          | auto-discovered project config |
 | `--init-config`                 | –                          | create/print user config path |
-| `--edit-format <FMT>`           | `AIDER_EDIT_FORMAT`        | per model |
-| `--chat-mode <MODE>`            | `AIDER_CHAT_MODE`          | `code` |
-| `--auto-commits <BOOL>`         | `AIDER_AUTO_COMMITS`       | `true` |
-| `--dirty-commits <BOOL>`        | `AIDER_DIRTY_COMMITS`      | `false` |
-| `--dry-run <BOOL>`              | `AIDER_DRY_RUN`            | `false` |
-| `--no-git <BOOL>`               | `AIDER_NO_GIT`             | `false` |
-| `--map-tokens <N>`              | `AIDER_MAP_TOKENS`         | `1024` |
-| `-y, --yes-always <BOOL>`       | `AIDER_YES_ALWAYS`         | `false` |
-| `-m, --message <TEXT>`          | `AIDER_MESSAGE`            | – |
+| `--edit-format <FMT>`           | `PERSUADER_EDIT_FORMAT`        | per model |
+| `--chat-mode <MODE>`            | `PERSUADER_CHAT_MODE`          | `code` |
+| `--auto-commits <BOOL>`         | `PERSUADER_AUTO_COMMITS`       | `true` |
+| `--dirty-commits <BOOL>`        | `PERSUADER_DIRTY_COMMITS`      | `false` |
+| `--dry-run <BOOL>`              | `PERSUADER_DRY_RUN`            | `false` |
+| `--no-git <BOOL>`               | `PERSUADER_NO_GIT`             | `false` |
+| `--map-tokens <N>`              | `PERSUADER_MAP_TOKENS`         | `1024` |
+| `-y, --yes-always <BOOL>`       | `PERSUADER_YES_ALWAYS`         | `false` |
+| `-m, --message <TEXT>`          | `PERSUADER_MESSAGE`            | – |
 | `--read <FILE>` (repeatable)    | –                          | – |
-| `--input-history-file <PATH>`   | `AIDER_INPUT_HISTORY_FILE` | `~/.aider.input.history` |
-| `--chat-history-file <PATH>`    | `AIDER_CHAT_HISTORY_FILE`  | `.aider.chat.history.md` |
-| `--stream <BOOL>`               | `AIDER_STREAM`             | `true` |
-| `--pretty <BOOL>`               | `AIDER_PRETTY`             | `true` (coloured output) |
-| `-v, --verbose <BOOL>`          | `AIDER_VERBOSE`            | `false` |
-| `--max-reflections <N>`         | `AIDER_MAX_REFLECTIONS`    | `3` |
-| `--suggest-shell-commands <BOOL>` | `AIDER_SUGGEST_SHELL_COMMANDS` | `true` |
-| `--test-cmd <COMMAND>`          | `AIDER_TEST_CMD`           | `cargo test` for `/test` |
-| `--auto-test <BOOL>`            | `AIDER_AUTO_TEST`          | `false` |
-| `--commit-prompt <TEXT>`        | `AIDER_COMMIT_PROMPT`      | built-in prompt |
-| `--attribute-commit-message-author <BOOL>` | `AIDER_ATTRIBUTE_COMMIT_MESSAGE_AUTHOR` | `false` |
-| `--chat-language <LANGUAGE>`    | `AIDER_CHAT_LANGUAGE`      | `English` |
-| `--max-chat-history-tokens <N>` | `AIDER_MAX_CHAT_HISTORY_TOKENS` | `0` (model budget) |
-| `--show-diffs <BOOL>`           | `AIDER_SHOW_DIFFS`         | `false` |
+| `--input-history-file <PATH>`   | `PERSUADER_INPUT_HISTORY_FILE` | `~/.aider.input.history` |
+| `--chat-history-file <PATH>`    | `PERSUADER_CHAT_HISTORY_FILE`  | `.aider.chat.history.md` |
+| `--stream <BOOL>`               | `PERSUADER_STREAM`             | `true` |
+| `--pretty <BOOL>`               | `PERSUADER_PRETTY`             | `true` (coloured output) |
+| `-v, --verbose <BOOL>`          | `PERSUADER_VERBOSE`            | `false` |
+| `--max-reflections <N>`         | `PERSUADER_MAX_REFLECTIONS`    | `3` |
+| `--suggest-shell-commands <BOOL>` | `PERSUADER_SUGGEST_SHELL_COMMANDS` | `true` |
+| `--test-cmd <COMMAND>`          | `PERSUADER_TEST_CMD`           | `cargo test` for `/test` |
+| `--auto-test <BOOL>`            | `PERSUADER_AUTO_TEST`          | `false` |
+| `--commit-prompt <TEXT>`        | `PERSUADER_COMMIT_PROMPT`      | built-in prompt |
+| `--attribute-commit-message-author <BOOL>` | `PERSUADER_ATTRIBUTE_COMMIT_MESSAGE_AUTHOR` | `false` |
+| `--chat-language <LANGUAGE>`    | `PERSUADER_CHAT_LANGUAGE`      | `English` |
+| `--max-chat-history-tokens <N>` | `PERSUADER_MAX_CHAT_HISTORY_TOKENS` | `0` (model budget) |
+| `--show-diffs <BOOL>`           | `PERSUADER_SHOW_DIFFS`         | `false` |
 | `--lazy <BOOL>`                 | –                          | per model |
 | `--overeager <BOOL>`            | –                          | per model |
-| `--git-commit-verify <BOOL>`    | `AIDER_GIT_COMMIT_VERIFY`  | `true` |
-| `--timeout <SECONDS>`           | `AIDER_TIMEOUT`            | `120` |
-| `--encoding <NAME>`             | `AIDER_ENCODING`           | – |
+| `--git-commit-verify <BOOL>`    | `PERSUADER_GIT_COMMIT_VERIFY`  | `true` |
+| `--timeout <SECONDS>`           | `PERSUADER_TIMEOUT`            | `120` |
+| `--encoding <NAME>`             | `PERSUADER_ENCODING`           | – |
 
 `--timeout`, `--encoding`, and `--verbose` are accepted but do not currently alter behavior. Run
 `persuader --help` for the full list.

@@ -113,7 +113,7 @@ impl GitRepo {
         Ok(Some(self.last_commit()?))
     }
 
-    pub fn undo_last_aider_commit(&self) -> Result<()> {
+    pub fn undo_last_persuader_commit(&self) -> Result<()> {
         let message = self.git(&["log", "-1", "--format=%s"])?;
         if !message.to_ascii_lowercase().contains("aider") {
             return Err(anyhow!(
@@ -160,7 +160,7 @@ mod tests {
     fn commits_only_requested_paths_and_preserves_other_staged_changes() {
         let temp = tempfile::tempdir().unwrap();
         git(temp.path(), &["init", "-q"]);
-        git(temp.path(), &["config", "user.name", "Aider Test"]);
+        git(temp.path(), &["config", "user.name", "Persuador Test"]);
         git(
             temp.path(),
             &["config", "user.email", "aider@example.invalid"],
@@ -176,7 +176,7 @@ mod tests {
         let repo = GitRepo::discover(temp.path()).unwrap();
         repo.commit(
             &[temp.path().join("edited.txt")],
-            "Aider: Update edited file",
+            "Persuador: Update edited file",
         )
         .unwrap();
 

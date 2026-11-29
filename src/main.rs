@@ -241,7 +241,7 @@ fn handle_command(
             coder.last_completion_tokens
         )),
         "undo" => match &coder.repo {
-            Some(repo) => { repo.undo_last_aider_commit()?; io.tool_output("Undid the last aider commit."); }
+            Some(repo) => { repo.undo_last_persuader_commit()?; io.tool_output("Undid the last aider commit."); }
             None => io.tool_warning("Git is unavailable."),
         },
         "diff" => match &coder.repo {

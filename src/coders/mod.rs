@@ -437,7 +437,7 @@ impl Coder {
         let message = if self.attribute_commit_message_author {
             format!("aider: {message}")
         } else {
-            format!("Aider: {message}")
+            format!("Persuador: {message}")
         };
         let mut files = changed.to_vec();
         if self.dirty_commits {

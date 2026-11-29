@@ -9,7 +9,7 @@ const DEFAULT_CONFIG: &str = include_str!("../config/aider.conf.yml");
 const CONFIG_FILE: &str = "aider.conf.yml";
 
 pub fn default_config_path() -> Result<PathBuf> {
-    if let Some(directory) = std::env::var_os("AIDER_RUST_CONFIG_DIR") {
+    if let Some(directory) = std::env::var_os("PERSUADER_RUST_CONFIG_DIR") {
         return Ok(PathBuf::from(directory).join(CONFIG_FILE));
     }
 
@@ -391,7 +391,7 @@ mod tests {
                 "config::tests::environment_override_probe",
                 "--nocapture",
             ])
-            .env("AIDER_MAP_TOKENS", "321")
+            .env("PERSUADER_MAP_TOKENS", "321")
             .env("PERSUADER_CONFIG_ENV_PROBE", "1")
             .output()
             .unwrap();

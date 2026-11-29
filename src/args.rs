@@ -11,11 +11,11 @@ use std::path::Path;
     group(ArgGroup::new("model_shortcut").args(["opus", "sonnet", "haiku", "four_o", "mini", "deepseek", "o1_mini"]).multiple(false))
 )]
 pub struct Args {
-    #[arg(long, env = "AIDER_MODEL", default_value = "sonnet")]
+    #[arg(long, env = "PERSUADER_MODEL", default_value = "sonnet")]
     pub model: String,
-    #[arg(long, env = "AIDER_WEAK_MODEL")]
+    #[arg(long, env = "PERSUADER_WEAK_MODEL")]
     pub weak_model: Option<String>,
-    #[arg(long, env = "AIDER_EDITOR_MODEL")]
+    #[arg(long, env = "PERSUADER_EDITOR_MODEL")]
     pub editor_model: Option<String>,
     #[arg(long = "opus", group = "model_shortcut")]
     pub opus: bool,
@@ -31,75 +31,75 @@ pub struct Args {
     pub deepseek: bool,
     #[arg(long = "o1-mini", group = "model_shortcut")]
     pub o1_mini: bool,
-    #[arg(long, env = "AIDER_API_KEY")]
+    #[arg(long, env = "PERSUADER_API_KEY")]
     pub api_key: Option<String>,
-    #[arg(long, env = "AIDER_API_BASE")]
+    #[arg(long, env = "PERSUADER_API_BASE")]
     pub api_base: Option<String>,
     #[arg(long, value_name = "FILE")]
     pub config: Option<String>,
     #[arg(long, action = ArgAction::SetTrue)]
     pub init_config: bool,
-    #[arg(long, env = "AIDER_EDIT_FORMAT")]
+    #[arg(long, env = "PERSUADER_EDIT_FORMAT")]
     pub edit_format: Option<String>,
-    #[arg(long, env = "AIDER_EDITOR_EDIT_FORMAT")]
+    #[arg(long, env = "PERSUADER_EDITOR_EDIT_FORMAT")]
     pub editor_edit_format: Option<String>,
     #[arg(long, action = ArgAction::Set)]
     pub lazy: Option<bool>,
     #[arg(long, action = ArgAction::Set)]
     pub overeager: Option<bool>,
-    #[arg(long, env = "AIDER_CHAT_MODE", default_value = "code")]
+    #[arg(long, env = "PERSUADER_CHAT_MODE", default_value = "code")]
     pub chat_mode: String,
-    #[arg(long, env = "AIDER_AUTO_COMMITS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_AUTO_COMMITS", default_value_t = true, action = ArgAction::Set)]
     pub auto_commits: bool,
-    #[arg(long, env = "AIDER_DIRTY_COMMITS", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_DIRTY_COMMITS", default_value_t = false, action = ArgAction::Set)]
     pub dirty_commits: bool,
-    #[arg(long, env = "AIDER_DRY_RUN", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_DRY_RUN", default_value_t = false, action = ArgAction::Set)]
     pub dry_run: bool,
-    #[arg(long = "no-git", env = "AIDER_NO_GIT", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long = "no-git", env = "PERSUADER_NO_GIT", default_value_t = false, action = ArgAction::Set)]
     pub no_git: bool,
-    #[arg(long, env = "AIDER_MAP_TOKENS", default_value_t = 1024)]
+    #[arg(long, env = "PERSUADER_MAP_TOKENS", default_value_t = 1024)]
     pub map_tokens: usize,
-    #[arg(long, short = 'y', env = "AIDER_YES_ALWAYS", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, short = 'y', env = "PERSUADER_YES_ALWAYS", default_value_t = false, action = ArgAction::Set)]
     pub yes_always: bool,
-    #[arg(long, short, env = "AIDER_MESSAGE")]
+    #[arg(long, short, env = "PERSUADER_MESSAGE")]
     pub message: Option<String>,
     #[arg(value_name = "FILE")]
     pub files: Vec<String>,
     #[arg(long, value_name = "FILE")]
     pub read: Vec<String>,
-    #[arg(long, env = "AIDER_INPUT_HISTORY_FILE")]
+    #[arg(long, env = "PERSUADER_INPUT_HISTORY_FILE")]
     pub input_history_file: Option<String>,
-    #[arg(long, env = "AIDER_CHAT_HISTORY_FILE")]
+    #[arg(long, env = "PERSUADER_CHAT_HISTORY_FILE")]
     pub chat_history_file: Option<String>,
-    #[arg(long, env = "AIDER_STREAM", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_STREAM", default_value_t = true, action = ArgAction::Set)]
     pub stream: bool,
-    #[arg(long, env = "AIDER_PRETTY", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_PRETTY", default_value_t = true, action = ArgAction::Set)]
     pub pretty: bool,
-    #[arg(long, short, env = "AIDER_VERBOSE", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, short, env = "PERSUADER_VERBOSE", default_value_t = false, action = ArgAction::Set)]
     pub verbose: bool,
-    #[arg(long, env = "AIDER_MAX_REFLECTIONS", default_value_t = 3)]
+    #[arg(long, env = "PERSUADER_MAX_REFLECTIONS", default_value_t = 3)]
     pub max_reflections: usize,
-    #[arg(long, env = "AIDER_SUGGEST_SHELL_COMMANDS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_SUGGEST_SHELL_COMMANDS", default_value_t = true, action = ArgAction::Set)]
     pub suggest_shell_commands: bool,
-    #[arg(long, env = "AIDER_TEST_CMD")]
+    #[arg(long, env = "PERSUADER_TEST_CMD")]
     pub test_cmd: Option<String>,
-    #[arg(long, env = "AIDER_AUTO_TEST", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_AUTO_TEST", default_value_t = false, action = ArgAction::Set)]
     pub auto_test: bool,
-    #[arg(long, env = "AIDER_COMMIT_PROMPT")]
+    #[arg(long, env = "PERSUADER_COMMIT_PROMPT")]
     pub commit_prompt: Option<String>,
-    #[arg(long, env = "AIDER_ATTRIBUTE_COMMIT_MESSAGE_AUTHOR", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_ATTRIBUTE_COMMIT_MESSAGE_AUTHOR", default_value_t = false, action = ArgAction::Set)]
     pub attribute_commit_message_author: bool,
-    #[arg(long, env = "AIDER_CHAT_LANGUAGE", default_value = "English")]
+    #[arg(long, env = "PERSUADER_CHAT_LANGUAGE", default_value = "English")]
     pub chat_language: String,
-    #[arg(long, env = "AIDER_MAX_CHAT_HISTORY_TOKENS", default_value_t = 0)]
+    #[arg(long, env = "PERSUADER_MAX_CHAT_HISTORY_TOKENS", default_value_t = 0)]
     pub max_chat_history_tokens: usize,
-    #[arg(long, env = "AIDER_SHOW_DIFFS", default_value_t = false, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_SHOW_DIFFS", default_value_t = false, action = ArgAction::Set)]
     pub show_diffs: bool,
-    #[arg(long, env = "AIDER_ENCODING")]
+    #[arg(long, env = "PERSUADER_ENCODING")]
     pub encoding: Option<String>,
-    #[arg(long, env = "AIDER_TIMEOUT", default_value_t = 120)]
+    #[arg(long, env = "PERSUADER_TIMEOUT", default_value_t = 120)]
     pub timeout: u64,
-    #[arg(long, env = "AIDER_GIT_COMMIT_VERIFY", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, env = "PERSUADER_GIT_COMMIT_VERIFY", default_value_t = true, action = ArgAction::Set)]
     pub git_commit_verify: bool,
 }
 
