@@ -1,0 +1,30 @@
+# User defaults for persuader. This file is created in your user config
+# directory on first run and can be edited without administrator privileges.
+# Project-level .aider.conf.yml settings override these values.
+# yaml-language-server: $schema=https://www.schemastore.org/aider-0.82.json
+
+model: sonnet
+auto-commits: true
+dirty-commits: false
+dry-run: false
+git: true
+map-tokens: 1024
+yes-always: false
+stream: true
+pretty: true
+max-reflections: 3
+suggest-shell-commands: true
+auto-test: false
+attribute-commit-message-author: false
+chat-language: English
+max-chat-history-tokens: 0
+show-diffs: false
+git-commit-verify: true
+
+# Add files for every project with:
+# file:
+#   - src/main.rs
+# read:
+#   - README.md
+# Set API keys with provider environment variables so credentials are not
+# stored in a config file.

@@ -1,0 +1,189 @@
+use anyhow::Result;
+use rustyline::completion::{Completer, Pair};
+use rustyline::error::ReadlineError;
+use rustyline::highlight::Highlighter;
+use rustyline::hint::Hinter;
+use rustyline::history::DefaultHistory;
+use rustyline::validate::Validator;
+use rustyline::{Context as ReadlineContext, Editor, Helper};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+
+#[derive(Default)]
+struct AiderCompleter {
+    root: PathBuf,
+}
+
+impl Completer for AiderCompleter {
+    type Candidate = Pair;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        _: &ReadlineContext<'_>,
+    ) -> rustyline::Result<(usize, Vec<Self::Candidate>)> {
+        let line = &line[..pos];
+        let start = line.rfind(char::is_whitespace).map_or(0, |index| index + 1);
+        let prefix = &line[start..];
+        let candidates = if line.starts_with('/') && !line.contains(char::is_whitespace) {
+            [
+                "/add",
+                "/drop",
+                "/ls",
+                "/read-only",
+                "/clear",
+                "/reset",
+                "/tokens",
+                "/undo",
+                "/diff",
+                "/commit",
+                "/run",
+                "/test",
+                "/git",
+                "/ask",
+                "/code",
+                "/architect",
+                "/chat-mode",
+                "/model",
+                "/map",
+                "/map-refresh",
+                "/help",
+                "/exit",
+            ]
+            .into_iter()
+            .filter(|command| command.starts_with(prefix))
+            .map(|command| Pair {
+                display: command.to_string(),
+                replacement: command.to_string(),
+            })
+            .collect()
+        } else {
+            crate::commands::expand_paths(&self.root, &format!("{prefix}*"))
+                .into_iter()
+                .filter_map(|path| {
+                    let relative = path.strip_prefix(&self.root).unwrap_or(&path);
+                    let replacement = relative.to_string_lossy().replace('\\', "/");
+                    replacement.starts_with(prefix).then(|| Pair {
+                        display: replacement.clone(),
+                        replacement,
+                    })
+                })
+                .collect()
+        };
+        Ok((start, candidates))
+    }
+}
+
+impl Hinter for AiderCompleter {
+    type Hint = String;
+}
+
+impl Highlighter for AiderCompleter {}
+impl Validator for AiderCompleter {}
+impl Helper for AiderCompleter {}
+
+pub struct InputOutput {
+    editor: Editor<AiderCompleter, DefaultHistory>,
+    pub yes_always: bool,
+    input_history_file: Option<PathBuf>,
+    chat_history_file: PathBuf,
+    pretty: bool,
+}
+
+impl InputOutput {
+    pub fn new(
+        root: PathBuf,
+        yes_always: bool,
+        pretty: bool,
+        input_history: Option<PathBuf>,
+        chat_history: Option<PathBuf>,
+    ) -> Result<Self> {
+        let mut editor = Editor::<AiderCompleter, DefaultHistory>::new()?;
+        editor.set_helper(Some(AiderCompleter { root }));
+        let input_history_file =
+            input_history.or_else(|| user_home().map(|home| home.join(".aider.input.history")));
+        if let Some(path) = &input_history_file {
+            let _ = editor.load_history(path);
+        }
+        Ok(Self {
+            editor,
+            yes_always,
+            input_history_file,
+            chat_history_file: chat_history
+                .unwrap_or_else(|| PathBuf::from(".aider.chat.history.md")),
+            pretty,
+        })
+    }
+
+    pub fn user_input(&mut self, prompt: &str) -> Result<Option<String>> {
+        match self.editor.readline(prompt) {
+            Ok(line) => {
+                if !line.trim().is_empty() {
+                    let _ = self.editor.add_history_entry(line.as_str());
+                }
+                Ok(Some(line))
+            }
+            Err(ReadlineError::Interrupted | ReadlineError::Eof) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn tool_output(&self, text: &str) {
+        output("32", text, self.pretty);
+    }
+    pub fn tool_warning(&self, text: &str) {
+        output("33", text, self.pretty);
+    }
+    pub fn tool_error(&self, text: &str) {
+        output("31", text, self.pretty);
+    }
+
+    pub fn confirm_ask(&self, question: &str) -> Result<bool> {
+        if self.yes_always {
+            return Ok(true);
+        }
+        self.confirm_ask_explicit(question)
+    }
+
+    pub fn confirm_ask_explicit(&self, question: &str) -> Result<bool> {
+        print!("{question} [y/N] ");
+        std::io::stdout().flush()?;
+        let mut response = String::new();
+        std::io::stdin().read_line(&mut response)?;
+        Ok(matches!(
+            response.trim().to_ascii_lowercase().as_str(),
+            "y" | "yes"
+        ))
+    }
+
+    pub fn log_chat(&self, role: &str, content: &str) -> Result<()> {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.chat_history_file)?;
+        writeln!(file, "\n### {role}\n\n{content}")?;
+        Ok(())
+    }
+
+    pub fn save_history(&mut self) {
+        if let Some(path) = &self.input_history_file {
+            let _ = self.editor.save_history(path);
+        }
+    }
+}
+
+fn output(color: &str, text: &str, pretty: bool) {
+    if pretty {
+        println!("\x1b[{color}m{text}\x1b[0m");
+    } else {
+        println!("{text}");
+    }
+}
+
+fn user_home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}

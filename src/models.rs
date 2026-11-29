@@ -1,0 +1,499 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelSettings {
+    pub name: String,
+    pub weak_model: String,
+    pub edit_format: String,
+    pub context_window: usize,
+    pub editor_model: String,
+    pub editor_edit_format: String,
+    pub use_repo_map: bool,
+    pub lazy: bool,
+    pub overeager: bool,
+    pub examples_as_sys_msg: bool,
+    pub reminder: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ModelDefaults {
+    name: &'static str,
+    edit_format: &'static str,
+    weak_model: &'static str,
+    use_repo_map: bool,
+    lazy: bool,
+    overeager: bool,
+    examples_as_sys_msg: bool,
+    reminder: &'static str,
+}
+
+const MODEL_DEFAULTS: &[ModelDefaults] = &[
+    ModelDefaults {
+        name: "anthropic/claude-sonnet-4-6",
+        edit_format: "diff",
+        weak_model: "anthropic/claude-haiku-4-5",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "anthropic/claude-opus-4-7",
+        edit_format: "diff",
+        weak_model: "anthropic/claude-haiku-4-5",
+        use_repo_map: true,
+        lazy: false,
+        overeager: true,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "anthropic/claude-haiku-4-5",
+        edit_format: "diff",
+        weak_model: "anthropic/claude-haiku-4-5",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "anthropic/claude-3-7-sonnet-latest",
+        edit_format: "diff",
+        weak_model: "anthropic/claude-3-5-haiku-latest",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "anthropic/claude-3-opus-latest",
+        edit_format: "diff",
+        weak_model: "anthropic/claude-3-5-haiku-latest",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gpt-4o",
+        edit_format: "diff",
+        weak_model: "gpt-4o-mini",
+        use_repo_map: true,
+        lazy: true,
+        overeager: false,
+        examples_as_sys_msg: true,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gpt-4o-mini",
+        edit_format: "whole",
+        weak_model: "gpt-4o-mini",
+        use_repo_map: true,
+        lazy: true,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gpt-4.1",
+        edit_format: "diff",
+        weak_model: "gpt-4.1-mini",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gpt-4.1-mini",
+        edit_format: "diff",
+        weak_model: "gpt-4.1-mini",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "o1-mini",
+        edit_format: "diff",
+        weak_model: "gpt-4o-mini",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "o3-mini",
+        edit_format: "diff",
+        weak_model: "gpt-4o-mini",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "deepseek/deepseek-chat",
+        edit_format: "diff",
+        weak_model: "deepseek/deepseek-chat",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: true,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "deepseek/deepseek-reasoner",
+        edit_format: "diff",
+        weak_model: "deepseek/deepseek-chat",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: true,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gemini/gemini-flash-latest",
+        edit_format: "diff-fenced",
+        weak_model: "gemini/gemini-flash-latest",
+        use_repo_map: true,
+        lazy: false,
+        overeager: true,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gemini/gemini-2.5-pro",
+        edit_format: "diff-fenced",
+        weak_model: "gemini/gemini-2.5-flash",
+        use_repo_map: true,
+        lazy: false,
+        overeager: true,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gemini/gemini-3-pro-preview",
+        edit_format: "diff-fenced",
+        weak_model: "gemini/gemini-2.5-flash",
+        use_repo_map: true,
+        lazy: false,
+        overeager: true,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gemini/gemini-2.5-flash-lite",
+        edit_format: "diff-fenced",
+        weak_model: "gemini/gemini-2.5-flash-lite",
+        use_repo_map: true,
+        lazy: false,
+        overeager: true,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "xai/grok-3-beta",
+        edit_format: "diff",
+        weak_model: "xai/grok-3-beta",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gpt-4-0613",
+        edit_format: "diff",
+        weak_model: "gpt-4o-mini",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gpt-4-1106-preview",
+        edit_format: "udiff",
+        weak_model: "gpt-4o-mini",
+        use_repo_map: true,
+        lazy: true,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "gpt-3.5-turbo",
+        edit_format: "whole",
+        weak_model: "gpt-4o-mini",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "openrouter/anthropic/claude-sonnet-4-6",
+        edit_format: "diff",
+        weak_model: "openrouter/anthropic/claude-haiku-4-5",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: false,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "openrouter/openrouter/quasar-alpha",
+        edit_format: "diff",
+        weak_model: "openrouter/openrouter/quasar-alpha",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: true,
+        reminder: "sys",
+    },
+    ModelDefaults {
+        name: "openrouter/openrouter/optimus-alpha",
+        edit_format: "diff",
+        weak_model: "openrouter/openrouter/optimus-alpha",
+        use_repo_map: true,
+        lazy: false,
+        overeager: false,
+        examples_as_sys_msg: true,
+        reminder: "sys",
+    },
+];
+
+#[derive(Debug, Clone, Copy)]
+struct EditorModelDefaults {
+    name: &'static str,
+    model: &'static str,
+    edit_format: &'static str,
+}
+
+const EDITOR_MODEL_DEFAULTS: &[EditorModelDefaults] = &[
+    EditorModelDefaults {
+        name: "anthropic/claude-sonnet-4-6",
+        model: "anthropic/claude-sonnet-4-6",
+        edit_format: "editor-diff",
+    },
+    EditorModelDefaults {
+        name: "anthropic/claude-opus-4-7",
+        model: "anthropic/claude-sonnet-4-6",
+        edit_format: "editor-diff",
+    },
+    EditorModelDefaults {
+        name: "gpt-4o",
+        model: "gpt-4o",
+        edit_format: "editor-diff",
+    },
+    EditorModelDefaults {
+        name: "gpt-4.1",
+        model: "gpt-4.1-mini",
+        edit_format: "editor-diff",
+    },
+    EditorModelDefaults {
+        name: "o1-mini",
+        model: "gpt-4o",
+        edit_format: "editor-diff",
+    },
+    EditorModelDefaults {
+        name: "o3-mini",
+        model: "gpt-4o",
+        edit_format: "editor-diff",
+    },
+    EditorModelDefaults {
+        name: "deepseek/deepseek-reasoner",
+        model: "deepseek/deepseek-chat",
+        edit_format: "editor-diff",
+    },
+];
+
+pub fn resolve_model(name: &str) -> String {
+    let key = name.trim().to_ascii_lowercase();
+    let alias = match key.as_str() {
+        "sonnet" => "anthropic/claude-sonnet-4-6",
+        "opus" => "anthropic/claude-opus-4-7",
+        "haiku" => "anthropic/claude-haiku-4-5",
+        "4o" | "gpt4o" => "gpt-4o",
+        "4o-mini" | "mini" => "gpt-4o-mini",
+        "4" => "gpt-4-0613",
+        "4-turbo" => "gpt-4-1106-preview",
+        "35turbo" | "35-turbo" | "3" => "gpt-3.5-turbo",
+        "4.1" => "gpt-4.1",
+        "4.1-mini" => "gpt-4.1-mini",
+        "4.1-nano" => "gpt-4.1-nano",
+        "o1" => "o1",
+        "o1-mini" => "o1-mini",
+        "o3" => "o3",
+        "o3-mini" => "o3-mini",
+        "o4-mini" => "o4-mini",
+        "deepseek" => "deepseek/deepseek-chat",
+        "r1" | "deepseek-r1" => "deepseek/deepseek-reasoner",
+        "flash" => "gemini/gemini-flash-latest",
+        "flash-lite" => "gemini/gemini-2.5-flash-lite",
+        "gemini-2.5-pro" => "gemini/gemini-2.5-pro",
+        "gemini-3-pro-preview" | "gemini" => "gemini/gemini-3-pro-preview",
+        "gemini-exp" => "gemini/gemini-2.5-pro-exp-03-25",
+        "grok3" | "grok" => "xai/grok-3-beta",
+        "quasar" => "openrouter/openrouter/quasar-alpha",
+        "optimus" => "openrouter/openrouter/optimus-alpha",
+        other => other,
+    };
+    if alias.contains('/') || alias.starts_with("gpt-") || alias.starts_with('o') {
+        alias.to_string()
+    } else if alias.starts_with("claude-") {
+        format!("anthropic/{alias}")
+    } else if alias.starts_with("deepseek-") {
+        format!("deepseek/{alias}")
+    } else if alias.starts_with("gemini-") {
+        format!("gemini/{alias}")
+    } else {
+        alias.to_string()
+    }
+}
+
+pub fn context_window(model: &str) -> usize {
+    let lower = model.to_ascii_lowercase();
+    if lower.contains("claude") {
+        200_000
+    } else if lower.contains("gpt-4o") || lower.contains("gemini") {
+        128_000
+    } else if lower.contains("deepseek") {
+        64_000
+    } else {
+        32_000
+    }
+}
+
+impl ModelSettings {
+    pub fn from_name(name: &str, weak: Option<&str>, format: Option<&str>) -> Self {
+        Self::from_name_with_options(name, weak, format, None, None, None, None)
+    }
+
+    pub fn from_name_with_options(
+        name: &str,
+        weak: Option<&str>,
+        format: Option<&str>,
+        editor_model: Option<&str>,
+        editor_format: Option<&str>,
+        lazy: Option<bool>,
+        overeager: Option<bool>,
+    ) -> Self {
+        let name = resolve_model(name);
+        let defaults = find_defaults(&name);
+        let default_edit_format = defaults.map_or("whole", |settings| settings.edit_format);
+        let default_weak_model = defaults.map_or(name.as_str(), |settings| settings.weak_model);
+        let weak_model = weak
+            .map(resolve_model)
+            .unwrap_or_else(|| resolve_model(default_weak_model));
+        let edit_format = format.unwrap_or(default_edit_format).to_string();
+        let editor_defaults = find_editor_defaults(&name);
+        let editor_model = editor_model.map(resolve_model).unwrap_or_else(|| {
+            editor_defaults.map_or_else(|| name.clone(), |settings| resolve_model(settings.model))
+        });
+        let editor_edit_format = editor_format.map(str::to_string).unwrap_or_else(|| {
+            editor_defaults.map_or_else(
+                || edit_format.clone(),
+                |settings| settings.edit_format.to_string(),
+            )
+        });
+        let context_window = context_window(&name);
+        Self {
+            name,
+            weak_model,
+            edit_format,
+            context_window,
+            editor_model,
+            editor_edit_format,
+            use_repo_map: defaults.map_or(true, |settings| settings.use_repo_map),
+            lazy: lazy.unwrap_or_else(|| defaults.is_some_and(|settings| settings.lazy)),
+            overeager: overeager
+                .unwrap_or_else(|| defaults.is_some_and(|settings| settings.overeager)),
+            examples_as_sys_msg: defaults.is_some_and(|settings| settings.examples_as_sys_msg),
+            reminder: defaults
+                .map_or("sys", |settings| settings.reminder)
+                .to_string(),
+        }
+    }
+}
+
+fn find_defaults(name: &str) -> Option<&'static ModelDefaults> {
+    let name = name.to_ascii_lowercase();
+    let unprefixed = name.split_once('/').map_or(name.as_str(), |(_, rest)| rest);
+    MODEL_DEFAULTS.iter().find(|defaults| {
+        defaults.name.eq_ignore_ascii_case(&name)
+            || defaults.name.eq_ignore_ascii_case(unprefixed)
+            || defaults
+                .name
+                .rsplit('/')
+                .next()
+                .is_some_and(|model| model.eq_ignore_ascii_case(unprefixed))
+    })
+}
+
+fn find_editor_defaults(name: &str) -> Option<&'static EditorModelDefaults> {
+    let name = name.to_ascii_lowercase();
+    let unprefixed = name.split_once('/').map_or(name.as_str(), |(_, rest)| rest);
+    EDITOR_MODEL_DEFAULTS.iter().find(|settings| {
+        settings.name.eq_ignore_ascii_case(&name)
+            || settings.name.eq_ignore_ascii_case(unprefixed)
+            || settings
+                .name
+                .rsplit('/')
+                .next()
+                .is_some_and(|model| model.eq_ignore_ascii_case(unprefixed))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_common_aliases_and_providers() {
+        assert_eq!(resolve_model("sonnet"), "anthropic/claude-sonnet-4-6");
+        assert_eq!(resolve_model("4o"), "gpt-4o");
+        assert_eq!(resolve_model("deepseek"), "deepseek/deepseek-chat");
+        assert_eq!(resolve_model("r1"), "deepseek/deepseek-reasoner");
+        assert_eq!(resolve_model("flash"), "gemini/gemini-flash-latest");
+        assert_eq!(resolve_model("gemini"), "gemini/gemini-3-pro-preview");
+        assert_eq!(
+            resolve_model("gemini-exp"),
+            "gemini/gemini-2.5-pro-exp-03-25"
+        );
+        assert_eq!(
+            resolve_model("quasar"),
+            "openrouter/openrouter/quasar-alpha"
+        );
+        assert_eq!(resolve_model("opus"), "anthropic/claude-opus-4-7");
+        assert_eq!(resolve_model("vendor/custom"), "vendor/custom");
+    }
+
+    #[test]
+    fn resolves_settings_and_unknown_model_fallbacks() {
+        let sonnet = ModelSettings::from_name("sonnet", None, None);
+        assert_eq!(sonnet.edit_format, "diff");
+        assert_eq!(sonnet.weak_model, "anthropic/claude-haiku-4-5");
+        assert_eq!(sonnet.editor_model, "anthropic/claude-sonnet-4-6");
+        assert_eq!(sonnet.editor_edit_format, "editor-diff");
+        let gpt = ModelSettings::from_name("4o", None, None);
+        assert!(gpt.lazy);
+        assert!(gpt.examples_as_sys_msg);
+        let mini = ModelSettings::from_name("4o-mini", None, None);
+        assert_eq!(mini.edit_format, "whole");
+        assert!(mini.lazy);
+        assert!(mini.use_repo_map);
+        let turbo = ModelSettings::from_name("4-turbo", None, None);
+        assert_eq!(turbo.edit_format, "udiff");
+        assert!(turbo.lazy);
+        let model = ModelSettings::from_name("vendor/unknown", None, None);
+        assert_eq!(model.edit_format, "whole");
+        assert_eq!(model.weak_model, "vendor/unknown");
+        assert!(model.use_repo_map);
+    }
+}

@@ -1,0 +1,341 @@
+# Aider-Rust
+
+A Rust port of [aider](https://github.com/Aider-AI/aider): AI pair programming in your terminal.
+
+You chat with an LLM about the files you add to the session. The tool applies the edits the model
+returns to your files and, when run inside a git repository, commits each change automatically so
+you can review or undo it.
+
+> Status: this is a working core, not full parity with upstream aider. It has no tree-sitter repo map
+> (it extracts tags with regexes), no images, voice, web scraping or browser UI.
+
+## Installing release builds
+
+Release artifacts are built for Linux, macOS (Intel and Apple Silicon), and 64-bit Windows. The
+release workflow produces shell and PowerShell installers that install `persuader` under the user's
+Cargo home, without requiring administrator permissions.
+
+After replacing `OWNER/REPO` with this project's published GitHub repository, install with:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/OWNER/REPO/releases/latest/download/Aider-Rust-installer.sh | sh
+```
+
+```powershell
+irm https://github.com/OWNER/REPO/releases/latest/download/Aider-Rust-installer.ps1 | iex
+```
+
+The repository URL in `Cargo.toml` is currently a placeholder, so the release URL must be updated
+before publishing installers.
+
+## Building
+
+You need a recent stable Rust toolchain (edition 2024, so Rust 1.85 or newer). Git is optional but
+recommended.
+
+```sh
+cargo build --release
+```
+
+The binary is written to `target/release/persuader` (`persuader.exe` on Windows). You can also
+install it into `~/.cargo/bin` (or `%USERPROFILE%\.cargo\bin` on Windows):
+
+```sh
+cargo install --path .
+```
+
+To run the tests:
+
+```sh
+cargo test
+```
+
+## Configuration files
+
+On first run, `persuader` creates a default YAML config in a user-writable directory:
+
+| Platform | Default path |
+|----------|--------------|
+| Linux | `$XDG_CONFIG_HOME/persuader/aider.conf.yml`, or `~/.config/persuader/aider.conf.yml` when `XDG_CONFIG_HOME` is unset |
+| macOS | `~/Library/Application Support/persuader/aider.conf.yml` |
+| Windows | `%APPDATA%\persuader\aider.conf.yml` |
+
+The installed default can be edited without `sudo` or administrator access. `AIDER_RUST_CONFIG_DIR`
+can override the config directory on any platform. To create the file before the first normal run,
+use `persuader --init-config`; it prints the path and never overwrites an existing file.
+
+Each project can provide `.aider.conf.yml` at its Git root or in the current directory. If both are
+present, the current-directory file wins. `--config PATH` loads that project config instead of the
+automatically discovered project files; the user default is still loaded underneath it. The
+precedence is command-line options, environment variables, project config, then user default config.
+Config keys follow the [Aider 0.82 SchemaStore schema](https://www.schemastore.org/aider-0.82.json);
+unsupported keys are ignored and are listed when verbose output is enabled.
+
+For example, a project can choose a model and add files to the chat:
+
+```yaml
+model: sonnet
+file:
+  - src/main.rs
+read:
+  - README.md
+```
+
+## Configuring an API key
+
+LLM requests go through [`liter-llm`](https://crates.io/crates/liter-llm). Set the environment variable
+for your provider:
+
+```sh
+# Linux / macOS
+export ANTHROPIC_API_KEY=sk-ant-...
+export OPENAI_API_KEY=sk-...
+export DEEPSEEK_API_KEY=...
+export GEMINI_API_KEY=...        # or GOOGLE_API_KEY
+```
+
+```powershell
+# Windows PowerShell
+$env:ANTHROPIC_API_KEY = "sk-ant-..."
+```
+
+You can also pass a key and a custom endpoint directly, for example to use an OpenAI-compatible server:
+
+```sh
+persuader --api-key <KEY> --api-base http://localhost:8000/v1 --model openai/my-model
+```
+
+If no key is found, the tool still starts. The error, with a hint about the missing key, appears when
+the first request is sent.
+
+## Quick start
+
+Run the tool from the root of your project, ideally a git repository:
+
+```sh
+cd my-project
+persuader src/main.rs src/lib.rs
+```
+
+The files you name on the command line are added to the chat. Then type a request:
+
+```
+persuader> add a --verbose flag and print the parsed config when it is set
+```
+
+The model's reply is streamed to the terminal. Its edits are applied to the files, and when git is
+available and auto-commits are on, they are committed with a message written by the weak model.
+
+### One-shot mode
+
+Use `--message` (or `-m`) to send one request and exit. This is useful in scripts:
+
+```sh
+persuader -m "rename the function foo to bar" src/lib.rs
+```
+
+### Read-only context
+
+Files passed with `--read` are shown to the model, but it may not edit them:
+
+```sh
+persuader --read docs/CONVENTIONS.md src/main.rs
+```
+
+## Models
+
+Choose a model with `--model` (default: `sonnet`). These aliases are built in:
+
+| Alias | Model |
+|-------|-------|
+| `sonnet` | `anthropic/claude-sonnet-4-6` |
+| `opus` | `anthropic/claude-opus-4-7` |
+| `haiku` | `anthropic/claude-haiku-4-5` |
+| `4o`, `gpt4o` | `gpt-4o` |
+| `4o-mini`, `mini` | `gpt-4o-mini` |
+| `4`, `4-turbo`, `3`, `35turbo`, `35-turbo` | matching GPT-3.5 / GPT-4 model |
+| `4.1`, `4.1-mini`, `4.1-nano` | matching GPT-4.1 model |
+| `o1`, `o1-mini`, `o3`, `o3-mini`, `o4-mini` | matching OpenAI reasoning model |
+| `deepseek` | `deepseek/deepseek-chat` |
+| `r1`, `deepseek-r1` | `deepseek/deepseek-reasoner` |
+| `flash` | `gemini/gemini-flash-latest` |
+| `flash-lite` | `gemini/gemini-2.5-flash-lite` |
+| `gemini-2.5-pro` | `gemini/gemini-2.5-pro` |
+| `gemini`, `gemini-3-pro-preview` | `gemini/gemini-3-pro-preview` |
+| `gemini-exp` | `gemini/gemini-2.5-pro-exp-03-25` |
+| `grok`, `grok3` | `xai/grok-3-beta` |
+| `quasar`, `optimus` | corresponding OpenRouter model |
+
+You can also give a full model name. Names that start with `claude-`, `deepseek-` or `gemini-` get
+their provider prefix added automatically. Any `provider/model` name is passed through unchanged.
+
+The built-in settings table supplies common models' edit format, weak/editor model, repo-map use,
+and prompt reminders. It is not the full upstream settings catalogue. For unrecognized names, the
+edit format defaults to `whole` and the weak model defaults to the selected model. The **weak model**
+(`--weak-model`) writes commit messages and summarizes long chat histories.
+
+Shortcut flags are also available: `--opus`, `--sonnet`, `--haiku`, `--4o`, `--mini`, `--deepseek`,
+and `--o1-mini`. Use either one shortcut or `--model <name>`.
+
+## Edit formats
+
+The edit format is how the model describes its changes. Choose one with `--edit-format`:
+
+- `diff`: SEARCH/REPLACE blocks. This is the default for Claude models.
+
+  ````
+  src/main.rs
+  ```rust
+  <<<<<<< SEARCH
+  fn main() {}
+  =======
+  fn main() { println!("hi"); }
+  >>>>>>> REPLACE
+  ```
+  ````
+
+  Matching first tries the exact text, then ignores differences in leading whitespace, then accepts
+  `...` elisions, and finally falls back to a fuzzy match.
+- `whole`: the model returns the complete new content of each file.
+- `udiff`: unified diff hunks inside a ```` ```diff ```` fence. This is the default for non-Claude models.
+
+If an edit cannot be applied, the error is sent back to the model so it can correct the edit. This
+happens at most `--max-reflections` times (default 3).
+
+## Chat modes
+
+- `code` (default): the model edits files.
+- `ask`: the model answers questions about the code without changing it.
+- `architect`: the model proposes a plan without editing files.
+
+Set the mode at startup with `--chat-mode ask`, or switch during a session with `/ask`, `/code`,
+`/architect` or `/chat-mode <mode>`.
+
+Architect mode uses the selected model to produce a plan. The tool asks before sending that plan to
+the editor model (`--editor-model`; the default is model-specific) with `--editor-edit-format`; the
+editor then applies changes in the normal way.
+
+## Suggested shell commands
+
+Code-mode prompts can suggest one-line commands in shell fences (enabled by default). The tool asks
+before running suggested commands, even when `--yes-always true` is set. Afterward, it asks whether
+to add their output to the conversation. Use `--suggest-shell-commands false` to disable suggestions.
+The `/run` and `/test` commands also offer to add their output to the chat. `--auto-test true` runs
+the configured `--test-cmd` after code edits; the default is `cargo test`.
+
+## In-chat commands
+
+| Command                 | Description                                                         |
+|-------------------------|---------------------------------------------------------------------|
+| `/add <files/globs>`    | Add files to the chat (supports `*`, `?`, `**`, e.g. `src/**/*.rs`) |
+| `/read-only <files>`    | Add files as read-only context                                      |
+| `/drop <files>`         | Remove files from the chat                                          |
+| `/ls`                   | List the files in the chat                                          |
+| `/clear`                | Clear the conversation history (keep the files)                     |
+| `/reset`                | Clear the history and drop all files                                |
+| `/tokens`               | Show the estimated context size and the last request's token usage  |
+| `/undo`                 | Undo the last commit made by aider                                  |
+| `/diff`                 | Show the working-tree diff                                          |
+| `/commit [message]`     | Commit all dirty files                                              |
+| `/run <command>`        | Run a shell command (asks for confirmation first)                   |
+| `/test [command]`       | Run tests (default `cargo test`)                                    |
+| `/git <args>`           | Run a git command in the repository                                 |
+| `/ask`, `/code`, `/architect` | Switch the chat mode                                          |
+| `/chat-mode [mode]`     | Show or set the chat mode                                           |
+| `/model [name]`         | Show or switch the main model                                       |
+| `/map`, `/map-refresh`  | Print the repository map                                            |
+| `/help`                 | List the commands                                                   |
+| `/exit`, `/quit`        | Leave (Ctrl-C and Ctrl-D also work)                                 |
+
+Press Tab to complete command names and file paths.
+
+## Repository map
+
+When git is available, the tool builds a compact map of the definitions in the tracked files
+(functions, structs, classes, traits, and so on). It ranks files with PageRank over cross-file symbol
+references and sends the highest-ranked part of the map to the model within a token budget, which
+you set with `--map-tokens` (default 1024). Use `--map-tokens 0` to turn the map off.
+
+## Git integration
+
+- The tool finds the repository that contains the current directory. Use `--no-git true` to work
+  without git.
+- `--auto-commits` (default `true`) commits every applied edit. Only the files that changed are
+  committed, so anything else you have staged stays staged.
+- `--dirty-commits` (default `false`) commits uncommitted changes before the model edits them.
+- `--dry-run true` shows the edits without writing any files.
+
+## Options reference
+
+Boolean behavior options take an explicit value, for example `--stream false`; model shortcut flags
+such as `--sonnet` are standalone. Options with an environment variable can also be set that way.
+
+| Option                          | Env var                    | Default |
+|---------------------------------|----------------------------|---------|
+| `--model <MODEL>`               | `AIDER_MODEL`              | `sonnet` |
+| `--weak-model <MODEL>`          | `AIDER_WEAK_MODEL`         | per model |
+| `--editor-model <MODEL>`        | `AIDER_EDITOR_MODEL`       | per model |
+| `--editor-edit-format <FMT>`    | `AIDER_EDITOR_EDIT_FORMAT` | per model |
+| `--api-key <KEY>`               | `AIDER_API_KEY`            | – |
+| `--api-base <URL>`              | `AIDER_API_BASE`           | – |
+| `--config <FILE>`               | –                          | auto-discovered project config |
+| `--init-config`                 | –                          | create/print user config path |
+| `--edit-format <FMT>`           | `AIDER_EDIT_FORMAT`        | per model |
+| `--chat-mode <MODE>`            | `AIDER_CHAT_MODE`          | `code` |
+| `--auto-commits <BOOL>`         | `AIDER_AUTO_COMMITS`       | `true` |
+| `--dirty-commits <BOOL>`        | `AIDER_DIRTY_COMMITS`      | `false` |
+| `--dry-run <BOOL>`              | `AIDER_DRY_RUN`            | `false` |
+| `--no-git <BOOL>`               | `AIDER_NO_GIT`             | `false` |
+| `--map-tokens <N>`              | `AIDER_MAP_TOKENS`         | `1024` |
+| `-y, --yes-always <BOOL>`       | `AIDER_YES_ALWAYS`         | `false` |
+| `-m, --message <TEXT>`          | `AIDER_MESSAGE`            | – |
+| `--read <FILE>` (repeatable)    | –                          | – |
+| `--input-history-file <PATH>`   | `AIDER_INPUT_HISTORY_FILE` | `~/.aider.input.history` |
+| `--chat-history-file <PATH>`    | `AIDER_CHAT_HISTORY_FILE`  | `.aider.chat.history.md` |
+| `--stream <BOOL>`               | `AIDER_STREAM`             | `true` |
+| `--pretty <BOOL>`               | `AIDER_PRETTY`             | `true` (coloured output) |
+| `-v, --verbose <BOOL>`          | `AIDER_VERBOSE`            | `false` |
+| `--max-reflections <N>`         | `AIDER_MAX_REFLECTIONS`    | `3` |
+| `--suggest-shell-commands <BOOL>` | `AIDER_SUGGEST_SHELL_COMMANDS` | `true` |
+| `--test-cmd <COMMAND>`          | `AIDER_TEST_CMD`           | `cargo test` for `/test` |
+| `--auto-test <BOOL>`            | `AIDER_AUTO_TEST`          | `false` |
+| `--commit-prompt <TEXT>`        | `AIDER_COMMIT_PROMPT`      | built-in prompt |
+| `--attribute-commit-message-author <BOOL>` | `AIDER_ATTRIBUTE_COMMIT_MESSAGE_AUTHOR` | `false` |
+| `--chat-language <LANGUAGE>`    | `AIDER_CHAT_LANGUAGE`      | `English` |
+| `--max-chat-history-tokens <N>` | `AIDER_MAX_CHAT_HISTORY_TOKENS` | `0` (model budget) |
+| `--show-diffs <BOOL>`           | `AIDER_SHOW_DIFFS`         | `false` |
+| `--lazy <BOOL>`                 | –                          | per model |
+| `--overeager <BOOL>`            | –                          | per model |
+| `--git-commit-verify <BOOL>`    | `AIDER_GIT_COMMIT_VERIFY`  | `true` |
+| `--timeout <SECONDS>`           | `AIDER_TIMEOUT`            | `120` |
+| `--encoding <NAME>`             | `AIDER_ENCODING`           | – |
+
+`--timeout`, `--encoding`, and `--verbose` are accepted but do not currently alter behavior. Run
+`persuader --help` for the full list.
+
+## Files written by the tool
+
+- `.aider.chat.history.md`: a Markdown log of the conversation, in the current directory.
+- `~/.aider.input.history`: the history of your prompts, used for arrow-key recall.
+- The per-user `aider.conf.yml` described above, created on the first run.
+
+You may want to add `.aider*` to your `.gitignore`.
+
+## Project layout
+
+```
+src/
+  main.rs        entry point, interactive loop, slash commands
+  args.rs        command-line options (clap)
+  config.rs      YAML configuration loading and CLI precedence
+  models.rs      model aliases and per-model settings
+  llm.rs         LLM backend trait, liter-llm backend, test mock
+  io.rs          terminal input/output, completion, history
+  prompts.rs     system prompts
+  coders/        Coder loop and the diff / whole / udiff edit formats
+  repo.rs        git integration
+  repomap.rs     regex tag extraction and PageRank repo map
+  history.rs     chat history summarization
+  commands.rs    command parsing and glob expansion
+  utils.rs       helpers
+```

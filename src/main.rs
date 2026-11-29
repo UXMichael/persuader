@@ -1,0 +1,442 @@
+mod args;
+mod coders;
+mod commands;
+mod config;
+mod history;
+mod io;
+mod llm;
+mod models;
+mod prompts;
+mod repo;
+mod repomap;
+mod utils;
+
+use anyhow::{Context, Result, anyhow};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use args::Args;
+use coders::Coder;
+use io::InputOutput;
+use llm::{ChatMessage, LiterBackend};
+use models::ModelSettings;
+use prompts::{ADDED_FILES, RUN_OUTPUT};
+use repo::GitRepo;
+
+#[tokio::main]
+async fn main() {
+    if let Err(error) = run().await {
+        eprintln!("Error: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<()> {
+    let args = Args::parse_with_config()?;
+    if args.init_config {
+        let path = config::ensure_default_config()?;
+        println!("Default config: {}", path.display());
+        return Ok(());
+    }
+    let root = std::env::current_dir().context("could not determine current directory")?;
+    let repo = if args.no_git {
+        None
+    } else {
+        GitRepo::discover(&root)
+    };
+    let selected_model = args.selected_model().to_string();
+    let settings = ModelSettings::from_name_with_options(
+        &selected_model,
+        args.weak_model.as_deref(),
+        args.edit_format.as_deref(),
+        args.editor_model.as_deref(),
+        args.editor_edit_format.as_deref(),
+        args.lazy,
+        args.overeager,
+    );
+    let api_key_configured = args.api_key.is_some();
+    let mut io = InputOutput::new(
+        root.clone(),
+        args.yes_always,
+        args.pretty,
+        args.input_history_file.map(PathBuf::from),
+        args.chat_history_file.map(PathBuf::from),
+    )?;
+    let mut coder = Coder::new(
+        root.clone(),
+        settings,
+        Box::new(LiterBackend::new(args.api_key, args.api_base)),
+        repo,
+    );
+    coder.stream = args.stream;
+    coder.dry_run = args.dry_run;
+    coder.auto_commits = args.auto_commits;
+    coder.dirty_commits = args.dirty_commits;
+    coder.map_tokens = args.map_tokens;
+    coder.max_reflections = args.max_reflections;
+    coder.max_chat_history_tokens = args.max_chat_history_tokens;
+    coder.suggest_shell_commands = args.suggest_shell_commands;
+    coder.chat_language = args.chat_language;
+    coder.show_diffs = args.show_diffs;
+    coder.commit_prompt = args
+        .commit_prompt
+        .unwrap_or_else(|| prompts::COMMIT_MESSAGE.to_string());
+    coder.attribute_commit_message_author = args.attribute_commit_message_author;
+    coder.git_commit_verify = args.git_commit_verify;
+    coder.auto_test = args.auto_test;
+    coder.test_cmd = args.test_cmd;
+    coder.chat_mode = args.chat_mode;
+    for file in &args.files {
+        coder.add_file(file, false);
+    }
+    for file in &args.read {
+        coder.add_file(file, true);
+    }
+
+    if let Some(message) = args.message {
+        io.log_chat("user", &message)?;
+        coder.summarize_history().await?;
+        let response_mode = coder.chat_mode.clone();
+        match coder.send(&message).await {
+            Ok(response) => {
+                io.log_chat("assistant", &response)?;
+                display_response(&response, coder.stream, &io);
+                follow_up_after_response(&response, &response_mode, &mut coder, &mut io).await?;
+            }
+            Err(error) => {
+                return Err(with_api_key_hint(
+                    error,
+                    &coder.model.name,
+                    api_key_configured,
+                ));
+            }
+        }
+        io.save_history();
+        return Ok(());
+    }
+
+    io.tool_output(&format!(
+        "aider-rust | model: {} | edit format: {}",
+        coder.model.name, coder.model.edit_format
+    ));
+    if let Some(repo) = &coder.repo {
+        io.tool_output(&format!("Git repository: {}", repo.root.display()));
+    } else {
+        io.tool_warning("Git repository unavailable or disabled; continuing without git.");
+    }
+    io.tool_output("Enter a message, or use /help for commands. Ctrl-C or /exit to quit.");
+
+    loop {
+        let Some(line) = io.user_input("aider> ")? else {
+            break;
+        };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(command) = commands::parse_command(line) {
+            if handle_command(&command.name, &command.arguments, &mut coder, &mut io)? {
+                break;
+            }
+            continue;
+        }
+        io.log_chat("user", line)?;
+        coder.summarize_history().await?;
+        let response_mode = coder.chat_mode.clone();
+        match coder.send(line).await {
+            Ok(response) => {
+                io.log_chat("assistant", &response)?;
+                display_response(&response, coder.stream, &io);
+                if let Err(error) =
+                    follow_up_after_response(&response, &response_mode, &mut coder, &mut io).await
+                {
+                    io.tool_error(&error.to_string());
+                }
+            }
+            Err(error) => io.tool_error(
+                &with_api_key_hint(error, &coder.model.name, api_key_configured).to_string(),
+            ),
+        }
+    }
+    io.save_history();
+    Ok(())
+}
+
+fn with_api_key_hint(error: anyhow::Error, model: &str, api_key_configured: bool) -> anyhow::Error {
+    let keys_available = [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+    ]
+    .iter()
+    .any(|key| std::env::var_os(key).is_some());
+    if !api_key_configured
+        && !keys_available
+        && !model.contains("ollama")
+        && !model.contains("local")
+    {
+        anyhow!(
+            "{error:#}. No API key was found; pass --api-key or set the provider API-key environment variable"
+        )
+    } else {
+        error
+    }
+}
+
+fn handle_command(
+    name: &str,
+    arguments: &str,
+    coder: &mut Coder,
+    io: &mut InputOutput,
+) -> Result<bool> {
+    match name {
+        "exit" | "quit" => return Ok(true),
+        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /help /exit"),
+        "add" | "read-only" => {
+            let paths = commands::expand_paths(&coder.root, arguments);
+            if paths.is_empty() { io.tool_warning("No matching files were found."); }
+            let mut added_files = Vec::new();
+            for path in paths {
+                let ignored = coder.repo.as_ref()
+                    .and_then(|repo| repo.is_ignored(&path).ok())
+                    .unwrap_or(false);
+                if ignored { io.tool_warning(&format!("{} is git-ignored; adding it explicitly anyway.", path.display())); }
+                let read_only = name == "read-only";
+                let needs_notice = !coder.files.contains(&path)
+                    || (read_only && !coder.read_only_files.contains(&path))
+                    || (!read_only && coder.read_only_files.contains(&path));
+                if needs_notice {
+                    added_files.push(
+                        path.strip_prefix(&coder.root)
+                            .unwrap_or(&path)
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+                coder.add_file(path, read_only);
+            }
+            if !added_files.is_empty() {
+                let content = ADDED_FILES.replace("{fnames}", &added_files.join("\n"));
+                coder.messages.push(ChatMessage::new("user", &content));
+                io.log_chat("user", &content)?;
+            }
+        }
+        "drop" => for path in arguments.split_whitespace() { coder.drop_file(path); },
+        "ls" => {
+            if coder.files.is_empty() { io.tool_output("No files are in the chat."); }
+            for file in &coder.files {
+                let relative = file.strip_prefix(&coder.root).unwrap_or(file);
+                let marker = if coder.read_only_files.contains(file) { " (read-only)" } else { "" };
+                io.tool_output(&format!("{}{marker}", relative.display()));
+            }
+        }
+        "clear" => coder.reset(),
+        "reset" => { coder.reset(); coder.files.clear(); coder.read_only_files.clear(); }
+        "tokens" => io.tool_output(&format!(
+            "Estimated context: {} tokens; last request usage: {} prompt + {} completion tokens",
+            crate::utils::estimate_tokens(&coder.context_text()),
+            coder.last_prompt_tokens,
+            coder.last_completion_tokens
+        )),
+        "undo" => match &coder.repo {
+            Some(repo) => { repo.undo_last_aider_commit()?; io.tool_output("Undid the last aider commit."); }
+            None => io.tool_warning("Git is unavailable."),
+        },
+        "diff" => match &coder.repo {
+            Some(repo) => io.tool_output(&repo.diff()?),
+            None => io.tool_warning("Git is unavailable."),
+        },
+        "commit" => match &coder.repo {
+            Some(repo) => {
+                let files = repo.dirty_files()?;
+                let message = if arguments.is_empty() { "Manual commit" } else { arguments };
+                if repo.commit_with_verify(&files, message, coder.git_commit_verify)?.is_some() { io.tool_output("Committed changes."); }
+                else { io.tool_warning("There are no changed files to commit."); }
+            }
+            None => io.tool_warning("Git is unavailable."),
+        },
+        "run" | "test" => {
+            let command = if name == "test" && arguments.is_empty() {
+                coder.test_cmd.clone().unwrap_or_else(|| "cargo test".to_string())
+            } else {
+                arguments.to_string()
+            };
+            if command.trim().is_empty() {
+                io.tool_warning("A command is required.");
+            } else if io.confirm_ask(&format!("Run `{command}`?"))? {
+                let output = run_shell_command("shell", &command, &coder.root, io)?;
+                add_output_to_chat(coder, io, &command, &output)?;
+            }
+        }
+        "git" => {
+            let Some(repo) = &coder.repo else { io.tool_warning("Git is unavailable."); return Ok(false); };
+            let args: Vec<&str> = arguments.split_whitespace().collect();
+            let output = Command::new("git").arg("-C").arg(&repo.root).args(args).output()?;
+            io.tool_output(&String::from_utf8_lossy(&output.stdout));
+            if !output.status.success() { io.tool_error(&String::from_utf8_lossy(&output.stderr)); }
+        }
+        "ask" | "code" | "architect" => { coder.chat_mode = name.to_string(); io.tool_output(&format!("Chat mode: {name}")); }
+        "chat-mode" => {
+            if ["ask", "code", "architect"].contains(&arguments) { coder.chat_mode = arguments.to_string(); }
+            io.tool_output(&format!("Chat mode: {}", coder.chat_mode));
+        }
+        "model" => {
+            if arguments.is_empty() { io.tool_output(&format!("Model: {}", coder.model.name)); }
+            else { coder.model = ModelSettings::from_name(arguments, None, Some(&coder.model.edit_format)); io.tool_output(&format!("Model: {}", coder.model.name)); }
+        }
+        "map" | "map-refresh" => {
+            let paths = coder.repo.as_ref().and_then(|repo| repo.tracked_files().ok()).unwrap_or_default();
+            io.tool_output(&crate::repomap::RepoMap::build(&coder.root, &paths)?.render(coder.map_tokens));
+        }
+        other => io.tool_warning(&format!("Unknown command /{other}. Use /help for available commands.")),
+    }
+    Ok(false)
+}
+
+fn display_response(response: &str, stream: bool, io: &InputOutput) {
+    if stream {
+        println!();
+    } else {
+        io.tool_output(response);
+    }
+}
+
+async fn follow_up_after_response(
+    response: &str,
+    response_mode: &str,
+    coder: &mut Coder,
+    io: &mut InputOutput,
+) -> Result<()> {
+    let mut should_test = response_mode == "code";
+    if response_mode == "architect"
+        && io.confirm_ask_explicit("Implement this plan with the editor model?")?
+    {
+        should_test = true;
+        let editor_response = coder.implement_architect_plan(response).await?;
+        io.log_chat("assistant", &editor_response)?;
+        display_response(&editor_response, coder.stream, io);
+    }
+
+    if coder.show_diffs && !coder.last_diff.is_empty() {
+        io.tool_output(&coder.last_diff);
+    }
+
+    if coder.auto_test && should_test && !coder.dry_run {
+        let command = coder
+            .test_cmd
+            .clone()
+            .unwrap_or_else(|| "cargo test".to_string());
+        let output = run_shell_command("shell", &command, &coder.root, io)?;
+        add_output_to_chat(coder, io, &command, &output)?;
+    }
+
+    if !coder.pending_shell_commands.is_empty() {
+        let commands = std::mem::take(&mut coder.pending_shell_commands);
+        if io.confirm_ask_explicit(&format!(
+            "Run {} suggested shell command(s)?",
+            commands.len()
+        ))? {
+            let mut outputs = Vec::new();
+            for command in commands {
+                let output = run_shell_command(&command.shell, &command.command, &coder.root, io)?;
+                outputs.push((command.command, output));
+            }
+            let transcript = outputs
+                .iter()
+                .map(|(command, output)| format!("$ {command}\n{output}"))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if io.confirm_ask("Add command output to the chat?")? {
+                let content = RUN_OUTPUT
+                    .replace("{command}", "Suggested shell commands")
+                    .replace("{output}", &transcript);
+                coder.messages.push(ChatMessage::new("user", &content));
+                io.log_chat("user", &content)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn add_output_to_chat(
+    coder: &mut Coder,
+    io: &InputOutput,
+    command: &str,
+    output: &str,
+) -> Result<()> {
+    if io.confirm_ask("Add command output to the chat?")? {
+        let content = RUN_OUTPUT
+            .replace("{command}", command)
+            .replace("{output}", output);
+        coder.messages.push(ChatMessage::new("user", &content));
+        io.log_chat("user", &content)?;
+    }
+    Ok(())
+}
+
+fn run_shell_command(shell: &str, command: &str, root: &Path, io: &InputOutput) -> Result<String> {
+    if command.trim().is_empty() {
+        io.tool_warning("A command is required.");
+        return Ok(String::new());
+    }
+    #[cfg(windows)]
+    let output = match shell.to_ascii_lowercase().as_str() {
+        "powershell" | "pwsh" => Command::new(if shell.eq_ignore_ascii_case("pwsh") {
+            "pwsh"
+        } else {
+            "powershell"
+        })
+        .args(["-NoProfile", "-NonInteractive", "-Command", command])
+        .current_dir(root)
+        .output()?,
+        "bash" | "sh" | "zsh" => Command::new(shell)
+            .args(["-c", command])
+            .current_dir(root)
+            .output()?,
+        _ => Command::new("cmd")
+            .args(["/C", command])
+            .current_dir(root)
+            .output()?,
+    };
+    #[cfg(not(windows))]
+    let output = match shell.to_ascii_lowercase().as_str() {
+        "powershell" | "pwsh" => Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", command])
+            .current_dir(root)
+            .output()?,
+        "cmd" => Command::new("sh")
+            .args(["-c", command])
+            .current_dir(root)
+            .output()?,
+        _ => Command::new("sh")
+            .args(["-c", command])
+            .current_dir(root)
+            .output()?,
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    if !stdout.is_empty() {
+        io.tool_output(&stdout);
+    }
+    if !stderr.is_empty() {
+        if output.status.success() {
+            io.tool_output(&stderr);
+        } else {
+            io.tool_error(&stderr);
+        }
+    }
+    let status = output.status.code().map_or_else(
+        || "terminated by signal".to_string(),
+        |code| format!("exit code {code}"),
+    );
+    let mut transcript = format!("Command {status}.");
+    if !stdout.is_empty() {
+        transcript.push_str(&format!("\nstdout:\n{stdout}"));
+    }
+    if !stderr.is_empty() {
+        transcript.push_str(&format!("\nstderr:\n{stderr}"));
+    }
+    Ok(transcript)
+}
