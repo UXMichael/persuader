@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
-repository = "https://github.com/OWNER/Aider-Rust"
+repository = "https://github.com/UXMichael/persuader"
 autobins = false
 
 [[bin]]
