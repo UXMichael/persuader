@@ -167,9 +167,9 @@ mod tests {
 
     #[test]
     fn model_shortcut_flags_select_the_expected_alias() {
-        let args = Args::try_parse_from(["aider", "--4o"]).unwrap();
+        let args = Args::try_parse_from(["persuader", "--4o"]).unwrap();
         assert_eq!(args.selected_model(), "4o");
-        let args = Args::try_parse_from(["aider", "--o1-mini"]).unwrap();
+        let args = Args::try_parse_from(["persuader", "--o1-mini"]).unwrap();
         assert_eq!(args.selected_model(), "o1-mini");
     }
 }

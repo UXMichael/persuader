@@ -115,9 +115,9 @@ impl GitRepo {
 
     pub fn undo_last_persuader_commit(&self) -> Result<()> {
         let message = self.git(&["log", "-1", "--format=%s"])?;
-        if !message.to_ascii_lowercase().contains("aider") {
+        if !message.to_ascii_lowercase().contains("persuader") {
             return Err(anyhow!(
-                "the latest commit is not identified as an aider commit"
+                "the latest commit is not identified as an persuader commit"
             ));
         }
         self.git(&["reset", "--soft", "HEAD~1"])?;
@@ -163,7 +163,7 @@ mod tests {
         git(temp.path(), &["config", "user.name", "Persuador Test"]);
         git(
             temp.path(),
-            &["config", "user.email", "aider@example.invalid"],
+            &["config", "user.email", "persuader@example.invalid"],
         );
         fs::write(temp.path().join("edited.txt"), "before\n").unwrap();
         fs::write(temp.path().join("staged.txt"), "before\n").unwrap();

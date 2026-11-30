@@ -192,7 +192,7 @@ async fn run() -> Result<()> {
     io.tool_output("Enter a message, or use /help for commands. Ctrl-C or /exit to quit.");
 
     loop {
-        let Some(line) = io.user_input("aider> ")? else {
+        let Some(line) = io.user_input("persuader> ")? else {
             break;
         };
         let line = line.trim();
@@ -335,7 +335,7 @@ fn handle_command(
             coder.last_completion_tokens
         )),
         "undo" => match &coder.repo {
-            Some(repo) => { repo.undo_last_persuader_commit()?; io.tool_output("Undid the last aider commit."); }
+            Some(repo) => { repo.undo_last_persuader_commit()?; io.tool_output("Undid the last persuader commit."); }
             None => io.tool_warning("Git is unavailable."),
         },
         "diff" => match &coder.repo {

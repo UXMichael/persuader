@@ -508,9 +508,9 @@ impl Coder {
             message
         };
         let message = if self.attribute_commit_message_author {
-            format!("aider: {message}")
+            format!("persuader: {message}")
         } else {
-            format!("Persuador: {message}")
+            format!("persuader: {message}")
         };
         let mut files = changed.to_vec();
         if self.dirty_commits {
@@ -647,7 +647,8 @@ mod tests {
         }
     }
 
-    const EDIT: &str = "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() {}\n>>>>>>> REPLACE";
+    const EDIT: &str =
+        "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() {}\n>>>>>>> REPLACE";
 
     fn tool_coder(
         backend: Arc<MockBackend>,
@@ -700,7 +701,12 @@ mod tests {
         assert_eq!(result.content, "fn old() {}");
         assert_eq!(backend.tool_requests.lock().unwrap()[0][0].name, "fs__read");
         assert!(coder.messages.iter().all(|message| message.role != "tool"));
-        assert!(coder.messages.iter().all(|message| message.tool_calls.is_empty()));
+        assert!(
+            coder
+                .messages
+                .iter()
+                .all(|message| message.tool_calls.is_empty())
+        );
         assert_eq!(coder.messages.last().unwrap().content, EDIT);
     }
 

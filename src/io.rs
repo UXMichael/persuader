@@ -104,7 +104,7 @@ impl InputOutput {
         let mut editor = Editor::<PersuadorCompleter, DefaultHistory>::new()?;
         editor.set_helper(Some(PersuadorCompleter { root }));
         let input_history_file =
-            input_history.or_else(|| user_home().map(|home| home.join(".aider.input.history")));
+            input_history.or_else(|| user_home().map(|home| home.join(".persuader.input.history")));
         if let Some(path) = &input_history_file {
             let _ = editor.load_history(path);
         }
@@ -113,7 +113,7 @@ impl InputOutput {
             yes_always,
             input_history_file,
             chat_history_file: chat_history
-                .unwrap_or_else(|| PathBuf::from(".aider.chat.history.md")),
+                .unwrap_or_else(|| PathBuf::from(".persuader.chat.history.md")),
             pretty,
         })
     }
