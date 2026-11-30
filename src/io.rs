@@ -49,6 +49,7 @@ impl Completer for PersuadorCompleter {
                 "/model",
                 "/map",
                 "/map-refresh",
+                "/mcp",
                 "/help",
                 "/exit",
             ]

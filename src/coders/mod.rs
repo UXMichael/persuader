@@ -9,13 +9,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::history::ChatSummary;
-use crate::llm::{ChatMessage, LlmBackend};
+use crate::llm::{ChatMessage, LlmBackend, LlmResponse, ToolCallRequest, ToolSpec};
+use crate::mcp::ToolExecutor;
 use crate::models::ModelSettings;
 use crate::prompts::{self, COMMIT_MESSAGE, fmt_system_parts};
 use crate::repo::GitRepo;
 use crate::repomap::RepoMap;
 use crate::utils::{estimate_tokens, model_path, resolve_path};
 use similar::TextDiff;
+
+pub const TOOL_DECLINED: &str = "User declined the tool call";
+
+pub trait ToolApprover: Send + Sync {
+    fn approve(&self, server_tool: &str, args: &str) -> bool;
+}
+
+pub struct DenyTools;
+
+impl ToolApprover for DenyTools {
+    fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+        false
+    }
+}
 
 pub struct Coder {
     pub root: PathBuf,
@@ -45,6 +60,9 @@ pub struct Coder {
     pub test_cmd: Option<String>,
     pub last_prompt_tokens: u64,
     pub last_completion_tokens: u64,
+    pub mcp: Option<Box<dyn ToolExecutor>>,
+    pub tool_approver: Box<dyn ToolApprover>,
+    pub max_tool_calls: usize,
 }
 
 impl Coder {
@@ -82,6 +100,9 @@ impl Coder {
             test_cmd: None,
             last_prompt_tokens: 0,
             last_completion_tokens: 0,
+            mcp: None,
+            tool_approver: Box::new(DenyTools),
+            max_tool_calls: 10,
         }
     }
 
@@ -275,18 +296,7 @@ impl Coder {
         let mut last_error = None;
         for reflection in 0..=self.max_reflections {
             let messages = self.format_messages();
-            let callback = self.stream.then(|| {
-                Box::new(|chunk: String| {
-                    print!("{chunk}");
-                    let _ = std::io::Write::flush(&mut std::io::stdout());
-                }) as Box<dyn FnMut(String) + Send>
-            });
-            let response = self
-                .backend
-                .send(&self.model.name, &messages, self.stream, callback)
-                .await?;
-            self.last_prompt_tokens = response.prompt_tokens;
-            self.last_completion_tokens = response.completion_tokens;
+            let response = self.complete(messages).await?;
             self.messages
                 .push(ChatMessage::new("assistant", &response.text));
             if self.chat_mode == "ask" || self.chat_mode == "architect" {
@@ -315,6 +325,69 @@ impl Coder {
             self.max_reflections,
             last_error.unwrap_or_else(|| "unknown error".to_string())
         ))
+    }
+
+    async fn complete(&mut self, mut messages: Vec<ChatMessage>) -> Result<LlmResponse> {
+        let specs = self
+            .mcp
+            .as_ref()
+            .map(|mcp| mcp.tool_specs())
+            .unwrap_or_default();
+        let mut calls_made = 0;
+        loop {
+            let tools: &[ToolSpec] = if calls_made < self.max_tool_calls {
+                &specs
+            } else {
+                &[]
+            };
+            let callback = self.stream.then(|| {
+                Box::new(|chunk: String| {
+                    print!("{chunk}");
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                }) as Box<dyn FnMut(String) + Send>
+            });
+            let response = self
+                .backend
+                .send(&self.model.name, &messages, tools, self.stream, callback)
+                .await?;
+            self.last_prompt_tokens = response.prompt_tokens;
+            self.last_completion_tokens = response.completion_tokens;
+            if tools.is_empty() || response.tool_calls.is_empty() {
+                return Ok(response);
+            }
+            if self.stream && !response.text.is_empty() {
+                println!();
+            }
+            messages.push(ChatMessage::assistant_tool_calls(
+                response.text.clone(),
+                response.tool_calls.clone(),
+            ));
+            for call in &response.tool_calls {
+                let result = if calls_made < self.max_tool_calls {
+                    calls_made += 1;
+                    self.run_tool(call).await
+                } else {
+                    "Tool call limit reached; answer without further tool calls.".to_string()
+                };
+                messages.push(ChatMessage::tool_result(call.id.clone(), result));
+            }
+        }
+    }
+
+    async fn run_tool(&self, call: &ToolCallRequest) -> String {
+        let Some(mcp) = self.mcp.as_ref() else {
+            return format!("Error: unknown tool `{}`", call.name);
+        };
+        let Some(display) = mcp.display_name(&call.name) else {
+            return format!("Error: unknown tool `{}`", call.name);
+        };
+        if !self.tool_approver.approve(&display, &call.arguments) {
+            return TOOL_DECLINED.to_string();
+        }
+        match mcp.call(&call.name, &call.arguments).await {
+            Ok(text) => text,
+            Err(error) => format!("Error: {error:#}"),
+        }
     }
 
     fn apply_response(&mut self, response: &str) -> Result<Vec<PathBuf>> {
@@ -425,7 +498,7 @@ impl Coder {
         ];
         let message = self
             .backend
-            .send(&self.model.weak_model, &commit_prompt, false, None)
+            .send(&self.model.weak_model, &commit_prompt, &[], false, None)
             .await
             .map(|response| response.text.trim().to_string())
             .unwrap_or_else(|_| "Apply requested changes".to_string());
@@ -512,7 +585,193 @@ mod tests {
     use super::*;
     use crate::llm::MockBackend;
     use crate::models::ModelSettings;
+    use async_trait::async_trait;
     use std::fs;
+    use std::sync::{Arc, Mutex};
+
+    struct AllowTools;
+
+    impl ToolApprover for AllowTools {
+        fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+            true
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeTools {
+        calls: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    #[async_trait]
+    impl ToolExecutor for FakeTools {
+        fn tool_specs(&self) -> Vec<ToolSpec> {
+            vec![ToolSpec {
+                name: "fs__read".into(),
+                description: Some("Read a file".into()),
+                parameters: serde_json::json!({"type": "object"}),
+            }]
+        }
+
+        fn display_name(&self, exposed_name: &str) -> Option<String> {
+            (exposed_name == "fs__read").then(|| "fs/read".to_string())
+        }
+
+        async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((exposed_name.to_string(), args_json.to_string()));
+            Ok("fn old() {}".to_string())
+        }
+
+        fn describe(&self) -> String {
+            "fs (1 tools)".to_string()
+        }
+    }
+
+    fn tool_reply(id: &str, name: &str) -> LlmResponse {
+        LlmResponse {
+            tool_calls: vec![ToolCallRequest {
+                id: id.into(),
+                name: name.into(),
+                arguments: "{\"path\":\"main.rs\"}".into(),
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn text_reply(text: &str) -> LlmResponse {
+        LlmResponse {
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+
+    const EDIT: &str = "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() {}\n>>>>>>> REPLACE";
+
+    fn tool_coder(
+        backend: Arc<MockBackend>,
+        approver: Box<dyn ToolApprover>,
+    ) -> (tempfile::TempDir, Coder, Arc<Mutex<Vec<(String, String)>>>) {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+        let tools = FakeTools::default();
+        let calls = tools.calls.clone();
+        let mut coder = Coder::new(
+            temp.path().to_path_buf(),
+            ModelSettings::from_name("sonnet", None, Some("diff")),
+            Box::new(backend),
+            None,
+        );
+        coder.auto_commits = false;
+        coder.stream = false;
+        coder.mcp = Some(Box::new(tools));
+        coder.tool_approver = approver;
+        coder.add_file("main.rs", false);
+        (temp, coder, calls)
+    }
+
+    #[tokio::test]
+    async fn approved_tool_call_result_is_sent_back_before_edits_apply() {
+        let backend = Arc::new(MockBackend::with_responses([
+            tool_reply("call_1", "fs__read"),
+            text_reply(EDIT),
+        ]));
+        let (temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+        coder.send("rename the function").await.unwrap();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+            "fn new() {}\n"
+        );
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![("fs__read".to_string(), "{\"path\":\"main.rs\"}".to_string())]
+        );
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let second = &requests[1];
+        let assistant = &second[second.len() - 2];
+        assert_eq!(assistant.role, "assistant");
+        assert_eq!(assistant.tool_calls[0].id, "call_1");
+        let result = second.last().unwrap();
+        assert_eq!(result.role, "tool");
+        assert_eq!(result.tool_call_id.as_deref(), Some("call_1"));
+        assert_eq!(result.content, "fn old() {}");
+        assert_eq!(backend.tool_requests.lock().unwrap()[0][0].name, "fs__read");
+        assert!(coder.messages.iter().all(|message| message.role != "tool"));
+        assert!(coder.messages.iter().all(|message| message.tool_calls.is_empty()));
+        assert_eq!(coder.messages.last().unwrap().content, EDIT);
+    }
+
+    #[tokio::test]
+    async fn declined_tool_call_is_not_executed() {
+        let backend = Arc::new(MockBackend::with_responses([
+            tool_reply("call_1", "fs__read"),
+            text_reply(EDIT),
+        ]));
+        let (_temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(DenyTools));
+        coder.send("rename the function").await.unwrap();
+
+        assert!(calls.lock().unwrap().is_empty());
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(requests[1].last().unwrap().content, TOOL_DECLINED);
+    }
+
+    #[tokio::test]
+    async fn unknown_tool_returns_error_text() {
+        let backend = Arc::new(MockBackend::with_responses([
+            tool_reply("call_1", "nope__tool"),
+            text_reply(EDIT),
+        ]));
+        let (_temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+        coder.send("rename the function").await.unwrap();
+
+        assert!(calls.lock().unwrap().is_empty());
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(
+            requests[1].last().unwrap().content,
+            "Error: unknown tool `nope__tool`"
+        );
+    }
+
+    #[tokio::test]
+    async fn tool_call_limit_sends_a_final_request_without_tools() {
+        let backend = Arc::new(MockBackend::with_responses([
+            tool_reply("call_1", "fs__read"),
+            tool_reply("call_2", "fs__read"),
+            text_reply(EDIT),
+        ]));
+        let (temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+        coder.max_tool_calls = 2;
+        coder.send("rename the function").await.unwrap();
+
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        let tool_requests = backend.tool_requests.lock().unwrap();
+        assert_eq!(tool_requests.len(), 3);
+        assert_eq!(tool_requests[0].len(), 1);
+        assert_eq!(tool_requests[1].len(), 1);
+        assert!(tool_requests[2].is_empty());
+        assert_eq!(
+            fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+            "fn new() {}\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_mcp_no_tools_are_sent() {
+        let backend = Arc::new(MockBackend::new(["Just an answer."]));
+        let mut coder = Coder::new(
+            std::env::temp_dir(),
+            ModelSettings::from_name("sonnet", None, None),
+            Box::new(backend.clone()),
+            None,
+        );
+        coder.stream = false;
+        coder.chat_mode = "ask".to_string();
+        coder.send("hi").await.unwrap();
+        assert!(backend.tool_requests.lock().unwrap()[0].is_empty());
+    }
 
     #[tokio::test]
     async fn applies_mock_edits_and_reflects_after_a_failed_edit() {

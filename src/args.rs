@@ -101,6 +101,12 @@ pub struct Args {
     pub timeout: u64,
     #[arg(long, env = "PERSUADER_GIT_COMMIT_VERIFY", default_value_t = true, action = ArgAction::Set)]
     pub git_commit_verify: bool,
+    #[arg(long, env = "PERSUADER_MCP", default_value_t = true, action = ArgAction::Set)]
+    pub mcp: bool,
+    #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 10)]
+    pub max_tool_calls: usize,
+    #[arg(skip)]
+    pub mcp_servers: serde_yaml::Value,
 }
 
 impl Args {
@@ -124,7 +130,8 @@ impl Args {
         let mut combined = vec![raw_args[0].clone()];
         combined.extend(config_args.into_iter().map(OsString::from));
         combined.extend(raw_args.into_iter().skip(1));
-        let args = Self::try_parse_from(combined)?;
+        let mut args = Self::try_parse_from(combined)?;
+        args.mcp_servers = config.get("mcp_servers").cloned().unwrap_or_default();
         if args.verbose {
             for key in unknown {
                 eprintln!("Warning: ignoring unsupported config key `{key}`");

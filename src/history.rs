@@ -47,6 +47,7 @@ impl ChatSummary {
                     ChatMessage::new("system", SUMMARIZE),
                     ChatMessage::new("user", transcript),
                 ],
+                &[],
                 false,
                 None,
             )

@@ -5,8 +5,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const DEFAULT_CONFIG: &str = include_str!("../config/aider.conf.yml");
-const CONFIG_FILE: &str = "aider.conf.yml";
+const DEFAULT_CONFIG: &str = include_str!("../config/persuader.conf.yml");
+const CONFIG_FILE: &str = "persuader.conf.yml";
 
 pub fn default_config_path() -> Result<PathBuf> {
     if let Some(directory) = std::env::var_os("PERSUADER_RUST_CONFIG_DIR") {
@@ -79,9 +79,9 @@ pub fn load_config(
         paths.push((explicit, true));
     } else {
         if let Some(root) = git_root {
-            paths.push((root.join(".aider.conf.yml"), false));
+            paths.push((root.join(".persuader.conf.yml"), false));
         }
-        let cwd_config = cwd.join(".aider.conf.yml");
+        let cwd_config = cwd.join(".persuader.conf.yml");
         if git_root != Some(cwd) {
             paths.push((cwd_config, false));
         }
@@ -148,7 +148,7 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
             unknown.push(format!("{key:?}"));
             continue;
         };
-        if key == "config" {
+        if key == "config" || key == "mcp_servers" {
             continue;
         }
         if (key == "model"
@@ -327,6 +327,41 @@ mod tests {
         assert_eq!(args.read, ["README.md", "Cargo.toml"]);
         assert_eq!(args.files, ["src/main.rs"]);
         assert!(unknown.is_empty());
+    }
+
+    #[test]
+    fn mcp_servers_are_not_reported_as_unsupported() {
+        let config: Value = serde_yaml::from_str(
+            "mcp_servers:\n  fs:\n    command: npx\nmax-tool-calls: 3\nmcp: false\n",
+        )
+        .unwrap();
+        let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert!(unknown.is_empty(), "unexpected unknown keys: {unknown:?}");
+        let mut argv = vec![OsString::from("persuader")];
+        argv.extend(tokens.into_iter().map(OsString::from));
+        let args = Args::try_parse_from(argv).unwrap();
+        assert_eq!(args.max_tool_calls, 3);
+        assert!(!args.mcp);
+    }
+
+    #[test]
+    fn project_mcp_servers_override_user_servers_by_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let user = temp.path().join("user.yml");
+        let project = temp.path().join("project.yml");
+        fs::write(
+            &user,
+            "mcp_servers:\n  fs:\n    command: a\n  docs:\n    url: http://x\n",
+        )
+        .unwrap();
+        fs::write(&project, "mcp_servers:\n  fs:\n    command: b\n").unwrap();
+        let config = merge_config_files(&[(user, true), (project, true)]).unwrap();
+        assert_eq!(config["mcp_servers"]["fs"]["command"].as_str(), Some("b"));
+        assert_eq!(
+            config["mcp_servers"]["docs"]["url"].as_str(),
+            Some("http://x")
+        );
     }
 
     #[test]

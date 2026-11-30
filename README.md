@@ -223,6 +223,34 @@ to add their output to the conversation. Use `--suggest-shell-commands false` to
 The `/run` and `/test` commands also offer to add their output to the chat. `--auto-test true` runs
 the configured `--test-cmd` after code edits; the default is `cargo test`.
 
+## MCP tools
+
+The model can call tools from [Model Context Protocol](https://modelcontextprotocol.io) servers in
+`code`, `ask` and `architect` modes. Configure servers under `mcp_servers` in `aider.conf.yml` or a
+project `.aider.conf.yml` (project entries override user entries with the same name):
+
+```yaml
+mcp_servers:
+  fs:                       # stdio server, started as a child process
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
+    env: { FOO: bar }
+  docs:                     # streamable-HTTP server
+    url: https://example.com/mcp
+    headers: { Authorization: "Bearer ..." }
+```
+
+- Servers start concurrently at launch; each must initialize within `--timeout` seconds. A server
+  that fails prints a warning and the session continues without it.
+- Tools are exposed to the model as `<server>__<tool>`. Before every call the tool prints
+  `Tool call: server/tool <arguments>` and asks for approval. A declined call is reported to the
+  model as "User declined the tool call".
+- **`--yes-always true` approves every tool call automatically.** Only use it with servers you trust.
+- `--max-tool-calls` (default 10) limits tool calls per request; after that the model must answer
+  without tools.
+- `--mcp false` disables MCP entirely. Use `/mcp` to list connected servers and their tools.
+- Only tools are supported (no MCP resources, prompts, sampling or OAuth).
+
 ## In-chat commands
 
 | Command                 | Description                                                         |
@@ -244,6 +272,7 @@ the configured `--test-cmd` after code edits; the default is `cargo test`.
 | `/chat-mode [mode]`     | Show or set the chat mode                                           |
 | `/model [name]`         | Show or switch the main model                                       |
 | `/map`, `/map-refresh`  | Print the repository map                                            |
+| `/mcp`                  | List connected MCP servers and their tools                          |
 | `/help`                 | List the commands                                                   |
 | `/exit`, `/quit`        | Leave (Ctrl-C and Ctrl-D also work)                                 |
 
@@ -308,9 +337,12 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--overeager <BOOL>`            | –                          | per model |
 | `--git-commit-verify <BOOL>`    | `PERSUADER_GIT_COMMIT_VERIFY`  | `true` |
 | `--timeout <SECONDS>`           | `PERSUADER_TIMEOUT`            | `120` |
+| `--mcp <BOOL>`                  | `PERSUADER_MCP`                | `true` |
+| `--max-tool-calls <N>`          | `PERSUADER_MAX_TOOL_CALLS`     | `10` |
 | `--encoding <NAME>`             | `PERSUADER_ENCODING`           | – |
 
-`--timeout`, `--encoding`, and `--verbose` are accepted but do not currently alter behavior. Run
+`--timeout` currently applies only to MCP server startup and tool calls. `--encoding` and
+`--verbose` are accepted but do not currently alter behavior. Run
 `persuader --help` for the full list.
 
 ## Files written by the tool

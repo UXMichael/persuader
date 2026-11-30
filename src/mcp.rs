@@ -1,0 +1,514 @@
+use crate::llm::ToolSpec;
+use anyhow::{Context, Result, anyhow, bail};
+use async_trait::async_trait;
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::RunningService;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::process::Stdio;
+use std::time::Duration;
+
+const MAX_TOOL_NAME: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpServerConfig {
+    Stdio {
+        command: String,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    },
+    Http {
+        url: String,
+        headers: BTreeMap<String, String>,
+    },
+}
+
+pub fn parse_mcp_config(value: &serde_yaml::Value) -> Result<BTreeMap<String, McpServerConfig>> {
+    let mut servers = BTreeMap::new();
+    if value.is_null() {
+        return Ok(servers);
+    }
+    let map = value
+        .as_mapping()
+        .ok_or_else(|| anyhow!("mcp_servers must be a mapping of server names to settings"))?;
+    for (name, entry) in map {
+        let name = yaml_scalar(name).ok_or_else(|| anyhow!("mcp_servers keys must be strings"))?;
+        let entry = entry
+            .as_mapping()
+            .ok_or_else(|| anyhow!("mcp server `{name}` must be a mapping"))?;
+        let field = |key: &str| entry.get(serde_yaml::Value::String(key.to_string()));
+        let config = if let Some(command) = field("command") {
+            let command = yaml_scalar(command)
+                .ok_or_else(|| anyhow!("mcp server `{name}`: `command` must be a string"))?;
+            let args = match field("args") {
+                None | Some(serde_yaml::Value::Null) => Vec::new(),
+                Some(serde_yaml::Value::Sequence(items)) => items
+                    .iter()
+                    .map(|item| {
+                        yaml_scalar(item)
+                            .ok_or_else(|| anyhow!("mcp server `{name}`: `args` must be strings"))
+                    })
+                    .collect::<Result<_>>()?,
+                Some(_) => bail!("mcp server `{name}`: `args` must be a list"),
+            };
+            McpServerConfig::Stdio {
+                command,
+                args,
+                env: string_map(field("env"), &name, "env")?,
+            }
+        } else if let Some(url) = field("url") {
+            let url = yaml_scalar(url)
+                .ok_or_else(|| anyhow!("mcp server `{name}`: `url` must be a string"))?;
+            McpServerConfig::Http {
+                url,
+                headers: string_map(field("headers"), &name, "headers")?,
+            }
+        } else {
+            bail!("mcp server `{name}` needs either `command` (stdio) or `url` (http)");
+        };
+        servers.insert(name, config);
+    }
+    Ok(servers)
+}
+
+fn yaml_scalar(value: &serde_yaml::Value) -> Option<String> {
+    match value {
+        serde_yaml::Value::String(text) => Some(text.clone()),
+        serde_yaml::Value::Number(number) => Some(number.to_string()),
+        serde_yaml::Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+fn string_map(
+    value: Option<&serde_yaml::Value>,
+    server: &str,
+    key: &str,
+) -> Result<BTreeMap<String, String>> {
+    let mut result = BTreeMap::new();
+    match value {
+        None | Some(serde_yaml::Value::Null) => {}
+        Some(serde_yaml::Value::Mapping(map)) => {
+            for (name, value) in map {
+                let (Some(name), Some(value)) = (yaml_scalar(name), yaml_scalar(value)) else {
+                    bail!("mcp server `{server}`: `{key}` must map strings to strings");
+                };
+                result.insert(name, value);
+            }
+        }
+        Some(_) => bail!("mcp server `{server}`: `{key}` must be a mapping"),
+    }
+    Ok(result)
+}
+
+pub fn sanitize_tool_name(server: &str, tool: &str, taken: &HashSet<String>) -> String {
+    let clean = |text: &str| {
+        text.chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect::<String>()
+    };
+    let base: String = format!("{}__{}", clean(server), clean(tool))
+        .chars()
+        .take(MAX_TOOL_NAME)
+        .collect();
+    if !taken.contains(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| {
+            let suffix = format!("_{n}");
+            let keep = MAX_TOOL_NAME - suffix.len();
+            format!("{}{suffix}", base.chars().take(keep).collect::<String>())
+        })
+        .find(|candidate| !taken.contains(candidate))
+        .unwrap_or(base)
+}
+
+pub fn flatten_tool_result(result: &Value) -> String {
+    let mut parts = Vec::new();
+    for block in result
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let kind = block.get("type").and_then(Value::as_str).unwrap_or("unknown");
+        match kind {
+            "text" => parts.push(
+                block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+            "resource" => {
+                let resource = block.get("resource");
+                let uri = resource
+                    .and_then(|r| r.get("uri"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("?");
+                match resource.and_then(|r| r.get("text")).and_then(Value::as_str) {
+                    Some(text) => parts.push(format!("[resource {uri}]\n{text}")),
+                    None => parts.push(format!("[binary resource {uri}]")),
+                }
+            }
+            "resource_link" => {
+                let uri = block.get("uri").and_then(Value::as_str).unwrap_or("?");
+                parts.push(format!("[resource link {uri}]"));
+            }
+            other => {
+                let mime = block
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .map(|mime| format!(" {mime}"))
+                    .unwrap_or_default();
+                parts.push(format!("[{other} content{mime} omitted]"));
+            }
+        }
+    }
+    if parts.is_empty() {
+        if let Some(structured) = result.get("structuredContent").filter(|v| !v.is_null()) {
+            parts.push(structured.to_string());
+        }
+    }
+    let text = parts.join("\n");
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        format!("Tool error: {text}")
+    } else {
+        text
+    }
+}
+
+#[async_trait]
+pub trait ToolExecutor: Send + Sync {
+    fn tool_specs(&self) -> Vec<ToolSpec>;
+    fn display_name(&self, exposed_name: &str) -> Option<String>;
+    async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String>;
+    fn describe(&self) -> String;
+    async fn shutdown(&mut self) {}
+}
+
+struct ExposedTool {
+    server: usize,
+    tool: String,
+    spec: ToolSpec,
+}
+
+struct ConnectedServer {
+    name: String,
+    client: RunningService<RoleClient, ()>,
+}
+
+#[derive(Default)]
+pub struct McpManager {
+    servers: Vec<ConnectedServer>,
+    tools: Vec<ExposedTool>,
+    tool_index: HashMap<String, usize>,
+    timeout: Duration,
+}
+
+impl McpManager {
+    pub async fn connect_all(
+        config: BTreeMap<String, McpServerConfig>,
+        timeout: Duration,
+    ) -> (Self, Vec<String>) {
+        let attempts = config.into_iter().map(|(name, server)| async move {
+            let result = tokio::time::timeout(timeout, connect(&server))
+                .await
+                .map_err(|_| anyhow!("timed out after {}s", timeout.as_secs()))
+                .and_then(|result| result);
+            (name, result)
+        });
+        let mut manager = Self {
+            timeout,
+            ..Default::default()
+        };
+        let mut warnings = Vec::new();
+        for (name, result) in futures::future::join_all(attempts).await {
+            match result {
+                Ok((client, tools)) => {
+                    let index = manager.servers.len();
+                    manager.servers.push(ConnectedServer { name, client });
+                    for tool in tools {
+                        manager.add_tool(index, tool);
+                    }
+                }
+                Err(error) => warnings.push(format!("MCP server `{name}` unavailable: {error:#}")),
+            }
+        }
+        (manager, warnings)
+    }
+
+    fn add_tool(&mut self, server: usize, tool: Value) {
+        let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
+            return;
+        };
+        let taken: HashSet<String> = self.tool_index.keys().cloned().collect();
+        let exposed = sanitize_tool_name(&self.servers[server].name, tool_name, &taken);
+        let parameters = tool
+            .get("inputSchema")
+            .cloned()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}}));
+        self.tool_index.insert(exposed.clone(), self.tools.len());
+        self.tools.push(ExposedTool {
+            server,
+            tool: tool_name.to_string(),
+            spec: ToolSpec {
+                name: exposed,
+                description: tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                parameters,
+            },
+        });
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.servers.is_empty()
+    }
+}
+
+#[async_trait]
+impl ToolExecutor for McpManager {
+    fn tool_specs(&self) -> Vec<ToolSpec> {
+        self.tools.iter().map(|tool| tool.spec.clone()).collect()
+    }
+
+    fn display_name(&self, exposed_name: &str) -> Option<String> {
+        let tool = &self.tools[*self.tool_index.get(exposed_name)?];
+        Some(format!("{}/{}", self.servers[tool.server].name, tool.tool))
+    }
+
+    async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String> {
+        let tool = self
+            .tool_index
+            .get(exposed_name)
+            .map(|index| &self.tools[*index])
+            .ok_or_else(|| anyhow!("unknown tool `{exposed_name}`"))?;
+        let arguments = parse_arguments(args_json)?;
+        let mut params = CallToolRequestParams::new(tool.tool.clone());
+        if let Some(arguments) = arguments {
+            params = params.with_arguments(arguments);
+        }
+        let server = &self.servers[tool.server];
+        let result = tokio::time::timeout(self.timeout, server.client.call_tool(params))
+            .await
+            .map_err(|_| anyhow!("tool call timed out after {}s", self.timeout.as_secs()))?
+            .with_context(|| format!("MCP server `{}` returned an error", server.name))?;
+        Ok(flatten_tool_result(&serde_json::to_value(&result)?))
+    }
+
+    fn describe(&self) -> String {
+        if self.servers.is_empty() {
+            return "No MCP servers connected.".to_string();
+        }
+        let mut lines = Vec::new();
+        for (index, server) in self.servers.iter().enumerate() {
+            let tools: Vec<_> = self.tools.iter().filter(|tool| tool.server == index).collect();
+            lines.push(format!("{} ({} tools)", server.name, tools.len()));
+            for tool in tools {
+                let description = tool
+                    .spec
+                    .description
+                    .as_deref()
+                    .and_then(|text| text.lines().next())
+                    .map(|text| format!(" - {text}"))
+                    .unwrap_or_default();
+                lines.push(format!("  {}{description}", tool.tool));
+            }
+        }
+        lines.join("\n")
+    }
+
+    async fn shutdown(&mut self) {
+        self.tools.clear();
+        self.tool_index.clear();
+        for server in self.servers.drain(..) {
+            let _ = server.client.cancel().await;
+        }
+    }
+}
+
+fn parse_arguments(args_json: &str) -> Result<Option<serde_json::Map<String, Value>>> {
+    if args_json.trim().is_empty() {
+        return Ok(None);
+    }
+    match serde_json::from_str::<Value>(args_json).context("tool arguments are not valid JSON")? {
+        Value::Object(map) => Ok(Some(map)),
+        Value::Null => Ok(None),
+        _ => bail!("tool arguments must be a JSON object"),
+    }
+}
+
+async fn connect(config: &McpServerConfig) -> Result<(RunningService<RoleClient, ()>, Vec<Value>)> {
+    let client = match config {
+        McpServerConfig::Stdio { command, args, env } => {
+            let program = rmcp::transport::which_command(command)
+                .map(|cmd| cmd.as_std().get_program().to_os_string())
+                .unwrap_or_else(|_| command.into());
+            let mut cmd = tokio::process::Command::new(program);
+            cmd.args(args).envs(env);
+            let (transport, _) = TokioChildProcess::builder(cmd)
+                .stderr(Stdio::null())
+                .spawn()
+                .with_context(|| format!("could not start `{command}`"))?;
+            ().serve(transport).await.context("initialization failed")?
+        }
+        McpServerConfig::Http { url, headers } => {
+            let mut custom = HashMap::new();
+            let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
+            for (name, value) in headers {
+                if name.eq_ignore_ascii_case("authorization") {
+                    let token = value
+                        .strip_prefix("Bearer ")
+                        .or_else(|| value.strip_prefix("bearer "))
+                        .unwrap_or(value);
+                    config = config.auth_header(token);
+                    continue;
+                }
+                custom.insert(
+                    http::HeaderName::from_bytes(name.as_bytes())
+                        .with_context(|| format!("invalid header name `{name}`"))?,
+                    http::HeaderValue::from_str(value)
+                        .with_context(|| format!("invalid value for header `{name}`"))?,
+                );
+            }
+            let transport = StreamableHttpClientTransport::from_config(config.custom_headers(custom));
+            ().serve(transport).await.context("initialization failed")?
+        }
+    };
+    let tools = client.list_all_tools().await.context("could not list tools")?;
+    let tools = tools
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((client, tools))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_stdio_and_http_servers() {
+        let yaml: serde_yaml::Value = serde_yaml::from_str(
+            r#"
+fs:
+  command: npx
+  args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
+  env: { FOO: bar }
+docs:
+  url: https://example.com/mcp
+  headers: { Authorization: "Bearer abc" }
+"#,
+        )
+        .unwrap();
+        let servers = parse_mcp_config(&yaml).unwrap();
+        assert_eq!(
+            servers["fs"],
+            McpServerConfig::Stdio {
+                command: "npx".into(),
+                args: vec![
+                    "-y".into(),
+                    "@modelcontextprotocol/server-filesystem".into(),
+                    ".".into()
+                ],
+                env: BTreeMap::from([("FOO".into(), "bar".into())]),
+            }
+        );
+        assert_eq!(
+            servers["docs"],
+            McpServerConfig::Http {
+                url: "https://example.com/mcp".into(),
+                headers: BTreeMap::from([("Authorization".into(), "Bearer abc".into())]),
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_server_without_command_or_url() {
+        let yaml: serde_yaml::Value = serde_yaml::from_str("broken:\n  args: [x]\n").unwrap();
+        let error = parse_mcp_config(&yaml).unwrap_err().to_string();
+        assert!(error.contains("broken"));
+        assert!(error.contains("`command`"));
+    }
+
+    #[test]
+    fn null_config_has_no_servers() {
+        assert!(parse_mcp_config(&serde_yaml::Value::Null).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sanitizes_and_deduplicates_tool_names() {
+        let mut taken = HashSet::new();
+        let first = sanitize_tool_name("my server", "read.file", &taken);
+        assert_eq!(first, "my_server__read_file");
+        taken.insert(first);
+        assert_eq!(
+            sanitize_tool_name("my-server", "read/file", &taken),
+            "my-server__read_file"
+        );
+        assert_eq!(
+            sanitize_tool_name("my server", "read file", &taken),
+            "my_server__read_file_2"
+        );
+        let long = sanitize_tool_name(&"s".repeat(40), &"t".repeat(40), &HashSet::new());
+        assert_eq!(long.len(), 64);
+        let mut taken = HashSet::from([long.clone()]);
+        let second = sanitize_tool_name(&"s".repeat(40), &"t".repeat(40), &taken);
+        assert_eq!(second.len(), 64);
+        assert!(second.ends_with("_2"));
+        taken.insert(second);
+    }
+
+    #[test]
+    fn flattens_text_and_summarizes_other_content() {
+        let result = json!({
+            "content": [
+                {"type": "text", "text": "hello"},
+                {"type": "image", "data": "AAAA", "mimeType": "image/png"},
+                {"type": "resource", "resource": {"uri": "file:///a.txt", "text": "body"}},
+                {"type": "resource_link", "uri": "file:///b.txt", "name": "b"}
+            ]
+        });
+        assert_eq!(
+            flatten_tool_result(&result),
+            "hello\n[image content image/png omitted]\n[resource file:///a.txt]\nbody\n[resource link file:///b.txt]"
+        );
+    }
+
+    #[test]
+    fn flattens_errors_and_structured_content() {
+        assert_eq!(
+            flatten_tool_result(&json!({"content": [{"type": "text", "text": "boom"}], "isError": true})),
+            "Tool error: boom"
+        );
+        assert_eq!(
+            flatten_tool_result(&json!({"content": [], "structuredContent": {"a": 1}})),
+            "{\"a\":1}"
+        );
+    }
+
+    #[test]
+    fn parses_tool_arguments() {
+        assert_eq!(parse_arguments("").unwrap(), None);
+        assert_eq!(parse_arguments("null").unwrap(), None);
+        assert_eq!(parse_arguments("{\"a\":1}").unwrap().unwrap()["a"], json!(1));
+        assert!(parse_arguments("[1]").is_err());
+        assert!(parse_arguments("{bad").is_err());
+    }
+
+    #[test]
+    fn empty_manager_describes_no_servers() {
+        let manager = McpManager::default();
+        assert!(manager.is_empty());
+        assert!(manager.tool_specs().is_empty());
+        assert_eq!(manager.describe(), "No MCP servers connected.");
+    }
+}

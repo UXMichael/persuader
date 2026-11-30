@@ -5,6 +5,7 @@ mod config;
 mod history;
 mod io;
 mod llm;
+mod mcp;
 mod models;
 mod prompts;
 mod repo;
@@ -12,16 +13,79 @@ mod repomap;
 mod utils;
 
 use anyhow::{Context, Result, anyhow};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use args::Args;
-use coders::Coder;
+use coders::{Coder, ToolApprover};
 use io::InputOutput;
 use llm::{ChatMessage, LiterBackend};
 use models::ModelSettings;
 use prompts::{ADDED_FILES, RUN_OUTPUT};
 use repo::GitRepo;
+
+struct ConsoleToolApprover {
+    yes_always: bool,
+    pretty: bool,
+}
+
+impl ToolApprover for ConsoleToolApprover {
+    fn approve(&self, server_tool: &str, args: &str) -> bool {
+        let text = format!("Tool call: {server_tool} {args}");
+        if self.pretty {
+            println!("\x1b[33m{text}\x1b[0m");
+        } else {
+            println!("{text}");
+        }
+        if self.yes_always {
+            return true;
+        }
+        print!("Allow this tool call? [y/N] ");
+        let _ = std::io::stdout().flush();
+        let mut response = String::new();
+        if std::io::stdin().read_line(&mut response).is_err() {
+            return false;
+        }
+        matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    }
+}
+
+async fn connect_mcp(
+    enabled: bool,
+    config: &serde_yaml::Value,
+    timeout: Duration,
+    coder: &mut Coder,
+    io: &InputOutput,
+) {
+    if !enabled {
+        return;
+    }
+    let servers = match mcp::parse_mcp_config(config) {
+        Ok(servers) => servers,
+        Err(error) => {
+            io.tool_warning(&format!("Ignoring mcp_servers: {error:#}"));
+            return;
+        }
+    };
+    if servers.is_empty() {
+        return;
+    }
+    let (manager, warnings) = mcp::McpManager::connect_all(servers, timeout).await;
+    for warning in warnings {
+        io.tool_warning(&warning);
+    }
+    if !manager.is_empty() {
+        coder.mcp = Some(Box::new(manager));
+    }
+}
+
+async fn shutdown_mcp(coder: &mut Coder) {
+    if let Some(mut mcp) = coder.mcp.take() {
+        mcp.shutdown().await;
+    }
+}
 
 #[tokio::main]
 async fn main() {
@@ -85,7 +149,20 @@ async fn run() -> Result<()> {
     coder.git_commit_verify = args.git_commit_verify;
     coder.auto_test = args.auto_test;
     coder.test_cmd = args.test_cmd;
-    coder.chat_mode = args.chat_mode;
+    coder.chat_mode = args.chat_mode.clone();
+    coder.max_tool_calls = args.max_tool_calls;
+    coder.tool_approver = Box::new(ConsoleToolApprover {
+        yes_always: args.yes_always,
+        pretty: args.pretty,
+    });
+    connect_mcp(
+        args.mcp,
+        &args.mcp_servers,
+        Duration::from_secs(args.timeout),
+        &mut coder,
+        &io,
+    )
+    .await;
     for file in &args.files {
         coder.add_file(file, false);
     }
@@ -94,35 +171,23 @@ async fn run() -> Result<()> {
     }
 
     if let Some(message) = args.message {
-        io.log_chat("user", &message)?;
-        coder.summarize_history().await?;
-        let response_mode = coder.chat_mode.clone();
-        match coder.send(&message).await {
-            Ok(response) => {
-                io.log_chat("assistant", &response)?;
-                display_response(&response, coder.stream, &io);
-                follow_up_after_response(&response, &response_mode, &mut coder, &mut io).await?;
-            }
-            Err(error) => {
-                return Err(with_api_key_hint(
-                    error,
-                    &coder.model.name,
-                    api_key_configured,
-                ));
-            }
-        }
+        let result = run_message(&message, &mut coder, &mut io, api_key_configured).await;
+        shutdown_mcp(&mut coder).await;
         io.save_history();
-        return Ok(());
+        return result;
     }
 
     io.tool_output(&format!(
-        "aider-rust | model: {} | edit format: {}",
+        "persuader | model: {} | edit format: {}",
         coder.model.name, coder.model.edit_format
     ));
     if let Some(repo) = &coder.repo {
         io.tool_output(&format!("Git repository: {}", repo.root.display()));
     } else {
         io.tool_warning("Git repository unavailable or disabled; continuing without git.");
+    }
+    if let Some(mcp) = &coder.mcp {
+        io.tool_output(&format!("MCP tools available: {}", mcp.tool_specs().len()));
     }
     io.tool_output("Enter a message, or use /help for commands. Ctrl-C or /exit to quit.");
 
@@ -135,8 +200,13 @@ async fn run() -> Result<()> {
             continue;
         }
         if let Some(command) = commands::parse_command(line) {
-            if handle_command(&command.name, &command.arguments, &mut coder, &mut io)? {
-                break;
+            match handle_command(&command.name, &command.arguments, &mut coder, &mut io) {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(error) => {
+                    shutdown_mcp(&mut coder).await;
+                    return Err(error);
+                }
             }
             continue;
         }
@@ -158,8 +228,32 @@ async fn run() -> Result<()> {
             ),
         }
     }
+    shutdown_mcp(&mut coder).await;
     io.save_history();
     Ok(())
+}
+
+async fn run_message(
+    message: &str,
+    coder: &mut Coder,
+    io: &mut InputOutput,
+    api_key_configured: bool,
+) -> Result<()> {
+    io.log_chat("user", message)?;
+    coder.summarize_history().await?;
+    let response_mode = coder.chat_mode.clone();
+    match coder.send(message).await {
+        Ok(response) => {
+            io.log_chat("assistant", &response)?;
+            display_response(&response, coder.stream, io);
+            follow_up_after_response(&response, &response_mode, coder, io).await
+        }
+        Err(error) => Err(with_api_key_hint(
+            error,
+            &coder.model.name,
+            api_key_configured,
+        )),
+    }
 }
 
 fn with_api_key_hint(error: anyhow::Error, model: &str, api_key_configured: bool) -> anyhow::Error {
@@ -193,7 +287,7 @@ fn handle_command(
 ) -> Result<bool> {
     match name {
         "exit" | "quit" => return Ok(true),
-        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /help /exit"),
+        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /help /exit"),
         "add" | "read-only" => {
             let paths = commands::expand_paths(&coder.root, arguments);
             if paths.is_empty() { io.tool_warning("No matching files were found."); }
@@ -290,6 +384,10 @@ fn handle_command(
             let paths = coder.repo.as_ref().and_then(|repo| repo.tracked_files().ok()).unwrap_or_default();
             io.tool_output(&crate::repomap::RepoMap::build(&coder.root, &paths)?.render(coder.map_tokens));
         }
+        "mcp" => match &coder.mcp {
+            Some(mcp) => io.tool_output(&mcp.describe()),
+            None => io.tool_output("No MCP servers connected."),
+        },
         other => io.tool_warning(&format!("Unknown command /{other}. Use /help for available commands.")),
     }
     Ok(false)
