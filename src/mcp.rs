@@ -1,4 +1,5 @@
 use crate::llm::ToolSpec;
+use crate::mcp_sse::SseClientTransport;
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use rmcp::model::CallToolRequestParams;
@@ -24,28 +25,41 @@ pub enum McpServerConfig {
         url: String,
         headers: BTreeMap<String, String>,
     },
+    Sse {
+        url: String,
+        headers: BTreeMap<String, String>,
+    },
 }
 
-pub fn parse_mcp_config(value: &serde_yaml::Value) -> Result<BTreeMap<String, McpServerConfig>> {
+pub fn parse_mcp_config(value: &Value) -> Result<BTreeMap<String, McpServerConfig>> {
     let mut servers = BTreeMap::new();
     if value.is_null() {
         return Ok(servers);
     }
     let map = value
-        .as_mapping()
+        .as_object()
         .ok_or_else(|| anyhow!("mcp_servers must be a mapping of server names to settings"))?;
     for (name, entry) in map {
-        let name = yaml_scalar(name).ok_or_else(|| anyhow!("mcp_servers keys must be strings"))?;
+        let name = name.clone();
         let entry = entry
-            .as_mapping()
+            .as_object()
             .ok_or_else(|| anyhow!("mcp server `{name}` must be a mapping"))?;
-        let field = |key: &str| entry.get(serde_yaml::Value::String(key.to_string()));
+        let field = |key: &str| entry.get(key);
+        let kind = match field("type").or_else(|| field("transport")) {
+            None | Some(Value::Null) => None,
+            Some(kind) => Some(
+                yaml_scalar(kind)
+                    .ok_or_else(|| anyhow!("mcp server `{name}`: `type` must be a string"))?
+                    .to_ascii_lowercase()
+                    .replace(['-', '_'], ""),
+            ),
+        };
         let config = if let Some(command) = field("command") {
             let command = yaml_scalar(command)
                 .ok_or_else(|| anyhow!("mcp server `{name}`: `command` must be a string"))?;
             let args = match field("args") {
-                None | Some(serde_yaml::Value::Null) => Vec::new(),
-                Some(serde_yaml::Value::Sequence(items)) => items
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) => items
                     .iter()
                     .map(|item| {
                         yaml_scalar(item)
@@ -62,9 +76,13 @@ pub fn parse_mcp_config(value: &serde_yaml::Value) -> Result<BTreeMap<String, Mc
         } else if let Some(url) = field("url") {
             let url = yaml_scalar(url)
                 .ok_or_else(|| anyhow!("mcp server `{name}`: `url` must be a string"))?;
-            McpServerConfig::Http {
-                url,
-                headers: string_map(field("headers"), &name, "headers")?,
+            let headers = string_map(field("headers"), &name, "headers")?;
+            match kind.as_deref() {
+                Some("sse") => McpServerConfig::Sse { url, headers },
+                None | Some("http" | "streamablehttp") => McpServerConfig::Http { url, headers },
+                Some(other) => bail!(
+                    "mcp server `{name}`: unknown type `{other}` (expected `http` or `sse`)"
+                ),
             }
         } else {
             bail!("mcp server `{name}` needs either `command` (stdio) or `url` (http)");
@@ -74,26 +92,26 @@ pub fn parse_mcp_config(value: &serde_yaml::Value) -> Result<BTreeMap<String, Mc
     Ok(servers)
 }
 
-fn yaml_scalar(value: &serde_yaml::Value) -> Option<String> {
+fn yaml_scalar(value: &Value) -> Option<String> {
     match value {
-        serde_yaml::Value::String(text) => Some(text.clone()),
-        serde_yaml::Value::Number(number) => Some(number.to_string()),
-        serde_yaml::Value::Bool(flag) => Some(flag.to_string()),
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(flag.to_string()),
         _ => None,
     }
 }
 
 fn string_map(
-    value: Option<&serde_yaml::Value>,
+    value: Option<&Value>,
     server: &str,
     key: &str,
 ) -> Result<BTreeMap<String, String>> {
     let mut result = BTreeMap::new();
     match value {
-        None | Some(serde_yaml::Value::Null) => {}
-        Some(serde_yaml::Value::Mapping(map)) => {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(map)) => {
             for (name, value) in map {
-                let (Some(name), Some(value)) = (yaml_scalar(name), yaml_scalar(value)) else {
+                let (name, Some(value)) = (name.clone(), yaml_scalar(value)) else {
                     bail!("mcp server `{server}`: `{key}` must map strings to strings");
                 };
                 result.insert(name, value);
@@ -381,6 +399,19 @@ async fn connect(config: &McpServerConfig) -> Result<(RunningService<RoleClient,
             let transport = StreamableHttpClientTransport::from_config(config.custom_headers(custom));
             ().serve(transport).await.context("initialization failed")?
         }
+        McpServerConfig::Sse { url, headers } => {
+            let mut header_map = http::HeaderMap::new();
+            for (name, value) in headers {
+                header_map.insert(
+                    http::HeaderName::from_bytes(name.as_bytes())
+                        .with_context(|| format!("invalid header name `{name}`"))?,
+                    http::HeaderValue::from_str(value)
+                        .with_context(|| format!("invalid value for header `{name}`"))?,
+                );
+            }
+            let transport = SseClientTransport::connect(url, header_map).await?;
+            ().serve(transport).await.context("initialization failed")?
+        }
     };
     let tools = client.list_all_tools().await.context("could not list tools")?;
     let tools = tools
@@ -397,7 +428,7 @@ mod tests {
 
     #[test]
     fn parses_stdio_and_http_servers() {
-        let yaml: serde_yaml::Value = serde_yaml::from_str(
+        let yaml: Value = serde_saphyr::from_str(
             r#"
 fs:
   command: npx
@@ -433,15 +464,43 @@ docs:
 
     #[test]
     fn rejects_server_without_command_or_url() {
-        let yaml: serde_yaml::Value = serde_yaml::from_str("broken:\n  args: [x]\n").unwrap();
+        let yaml: Value = serde_saphyr::from_str("broken:\n  args: [x]\n").unwrap();
         let error = parse_mcp_config(&yaml).unwrap_err().to_string();
         assert!(error.contains("broken"));
         assert!(error.contains("`command`"));
     }
 
     #[test]
+    fn parses_sse_server_and_rejects_unknown_type() {
+        let yaml: Value = serde_saphyr::from_str(
+            r#"
+ide:
+  type: sse
+  url: http://127.0.0.1:64522/sse
+  headers: { X-Project: "C:/work" }
+stream:
+  type: streamable-http
+  url: http://127.0.0.1:64522/stream
+"#,
+        )
+        .unwrap();
+        let servers = parse_mcp_config(&yaml).unwrap();
+        assert_eq!(
+            servers["ide"],
+            McpServerConfig::Sse {
+                url: "http://127.0.0.1:64522/sse".into(),
+                headers: BTreeMap::from([("X-Project".into(), "C:/work".into())]),
+            }
+        );
+        assert!(matches!(servers["stream"], McpServerConfig::Http { .. }));
+
+        let yaml: Value = serde_saphyr::from_str("x:\n  type: ws\n  url: ws://h\n").unwrap();
+        assert!(parse_mcp_config(&yaml).unwrap_err().to_string().contains("`ws`"));
+    }
+
+    #[test]
     fn null_config_has_no_servers() {
-        assert!(parse_mcp_config(&serde_yaml::Value::Null).unwrap().is_empty());
+        assert!(parse_mcp_config(&Value::Null).unwrap().is_empty());
     }
 
     #[test]

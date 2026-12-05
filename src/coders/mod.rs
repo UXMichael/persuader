@@ -9,7 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::history::ChatSummary;
-use crate::llm::{ChatMessage, LlmBackend, LlmResponse, ToolCallRequest, ToolSpec};
+use crate::llm::{
+    ChatMessage, ContextWindowExceeded, LlmBackend, LlmResponse, ToolCallRequest, ToolSpec,
+};
 use crate::mcp::ToolExecutor;
 use crate::models::ModelSettings;
 use crate::prompts::{self, COMMIT_MESSAGE, fmt_system_parts};
@@ -63,6 +65,8 @@ pub struct Coder {
     pub mcp: Option<Box<dyn ToolExecutor>>,
     pub tool_approver: Box<dyn ToolApprover>,
     pub max_tool_calls: usize,
+    /// Messages for the user produced while sending (e.g. automatic compaction).
+    pub notices: Vec<String>,
 }
 
 impl Coder {
@@ -103,6 +107,7 @@ impl Coder {
             mcp: None,
             tool_approver: Box::new(DenyTools),
             max_tool_calls: 10,
+            notices: Vec::new(),
         }
     }
 
@@ -292,11 +297,12 @@ impl Coder {
     pub async fn send(&mut self, user_text: &str) -> Result<String> {
         self.pending_shell_commands.clear();
         self.last_diff.clear();
+        let mut turn_start = self.messages.len();
         self.messages.push(ChatMessage::new("user", user_text));
         let mut last_error = None;
+        let mut compacted = false;
         for reflection in 0..=self.max_reflections {
-            let messages = self.format_messages();
-            let response = self.complete(messages).await?;
+            let response = self.complete_fitting(&mut turn_start, &mut compacted).await?;
             self.messages
                 .push(ChatMessage::new("assistant", &response.text));
             if self.chat_mode == "ask" || self.chat_mode == "architect" {
@@ -325,6 +331,69 @@ impl Coder {
             self.max_reflections,
             last_error.unwrap_or_else(|| "unknown error".to_string())
         ))
+    }
+
+    /// Completes the current chat. When the request exceeds the context window,
+    /// the reported context size is adopted, the history before the current
+    /// turn is compacted into a summary and the request is retried once. If it
+    /// still does not fit, the current turn is dropped and the error returned.
+    async fn complete_fitting(
+        &mut self,
+        turn_start: &mut usize,
+        compacted: &mut bool,
+    ) -> Result<LlmResponse> {
+        loop {
+            let error = match self.complete(self.format_messages()).await {
+                Ok(response) => return Ok(response),
+                Err(error) => error,
+            };
+            let Some(exceeded) = error.downcast_ref::<ContextWindowExceeded>() else {
+                return Err(error);
+            };
+            if let Some(size) = exceeded.context_size.filter(|size| *size > 0) {
+                self.model.context_window = size;
+            }
+            if !*compacted && *turn_start > 0 {
+                *compacted = true;
+                match self.compact_history(*turn_start).await {
+                    Ok(kept) => {
+                        self.notices.push(format!(
+                            "The chat exceeded the context window ({} tokens); the chat history was compacted into a summary.",
+                            self.model.context_window
+                        ));
+                        *turn_start = kept;
+                        continue;
+                    }
+                    Err(compact_error) => self.notices.push(format!(
+                        "Could not compact the chat history: {compact_error:#}"
+                    )),
+                }
+            }
+            self.messages.truncate(*turn_start);
+            return Err(error);
+        }
+    }
+
+    /// Replaces the messages before `turn_start` by a summary and returns the
+    /// new start index of the current turn.
+    pub async fn compact_history(&mut self, turn_start: usize) -> Result<usize> {
+        let turn_start = turn_start.min(self.messages.len());
+        if turn_start == 0 {
+            return Ok(0);
+        }
+        let chunk_tokens = (self.model.context_window / 2)
+            .saturating_sub(estimate_tokens(prompts::SUMMARIZE));
+        let summary = ChatSummary::compact(
+            &self.messages[..turn_start],
+            chunk_tokens,
+            &self.model.weak_model,
+            self.backend.as_ref(),
+        )
+        .await?
+        .messages;
+        let kept = summary.len();
+        self.messages.splice(..turn_start, summary);
+        Ok(kept)
     }
 
     async fn complete(&mut self, mut messages: Vec<ChatMessage>) -> Result<LlmResponse> {
@@ -777,6 +846,65 @@ mod tests {
         coder.chat_mode = "ask".to_string();
         coder.send("hi").await.unwrap();
         assert!(backend.tool_requests.lock().unwrap()[0].is_empty());
+    }
+
+    #[tokio::test]
+    async fn context_window_errors_compact_the_history_and_retry() {
+        let backend = Arc::new(MockBackend::new(["Summary of earlier.", "First answer."]));
+        *backend.error.lock().unwrap() = Some(r#"Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":94066,"n_ctx":65536}}"#.to_string());
+        let mut coder = Coder::new(
+            std::env::temp_dir(),
+            ModelSettings::from_name("sonnet", None, None),
+            Box::new(backend.clone()),
+            None,
+        );
+        coder.stream = false;
+        coder.chat_mode = "ask".to_string();
+        coder.messages.push(ChatMessage::new("user", "earlier"));
+        coder.messages.push(ChatMessage::new("assistant", "earlier answer"));
+
+        assert_eq!(coder.send("huge request").await.unwrap(), "First answer.");
+        assert_eq!(coder.model.context_window, 65_536);
+        assert_eq!(
+            coder.messages,
+            vec![
+                ChatMessage::new(
+                    "assistant",
+                    format!("{}Summary of earlier.", prompts::SUMMARY_PREFIX)
+                ),
+                ChatMessage::new("user", "huge request"),
+                ChatMessage::new("assistant", "First answer."),
+            ]
+        );
+        assert_eq!(coder.notices.len(), 1);
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[1][1].content.contains("earlier answer"));
+        assert!(!requests[2].iter().any(|message| message.content == "earlier"));
+    }
+
+    #[tokio::test]
+    async fn context_window_errors_without_history_drop_the_turn() {
+        let backend = Arc::new(MockBackend::new(["Second answer."]));
+        *backend.error.lock().unwrap() = Some(r#"context window exceeded: Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":94066,"n_ctx":65536}}"#.to_string());
+        let mut coder = Coder::new(
+            std::env::temp_dir(),
+            ModelSettings::from_name("sonnet", None, None),
+            Box::new(backend.clone()),
+            None,
+        );
+        coder.stream = false;
+        coder.chat_mode = "ask".to_string();
+
+        let error = coder.send("huge request").await.unwrap_err();
+        let exceeded = error.downcast_ref::<ContextWindowExceeded>().unwrap();
+        assert_eq!(exceeded.prompt_tokens, Some(94_066));
+        assert_eq!(coder.model.context_window, 65_536);
+        assert!(coder.messages.is_empty());
+        assert!(coder.notices.is_empty());
+
+        assert_eq!(coder.send("small request").await.unwrap(), "Second answer.");
+        assert_eq!(coder.messages.len(), 2);
     }
 
     #[tokio::test]

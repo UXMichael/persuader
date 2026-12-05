@@ -1,0 +1,175 @@
+# Developing and Testing `persuader` Without Installing It
+
+This document explains how to build, run, test, and debug the `persuader` binary (package `Persuader`, edition 2024)
+directly from the source tree — no `cargo install`,
+no system-wide binary. Everything below works with a plain `cargo` checkout.
+
+## Prerequisites
+
+- A recent stable Rust toolchain. The crate uses **edition 2024**, so you need **Rust 1.85 or newer** (see `README.md`).
+  There is no `rust-toolchain.toml` pin.
+- `cargo` (ships with the Rust toolchain).
+- Git is optional but recommended: the tool auto-commits edits when run inside a
+  git repository, and some tests exercise git behavior.
+- For real LLM runs, an API key for your provider (see "Debugging" below).
+
+## Building Without Installing
+
+```sh
+# Debug build (fast to compile, slower to run)
+cargo build
+
+# Release build (optimized)
+cargo build --release
+```
+
+The binary lands in the target directory (note the `.exe` on Windows):
+
+| Build   | Binary path                      |
+|---------|----------------------------------|
+| debug   | `target/debug/persuader(.exe)`   |
+| release | `target/release/persuader(.exe)` |
+
+You can execute the built binary directly, exactly like an installed one:
+
+```sh
+target/debug/persuader --help
+target/release/persuader -m "hello" src/main.rs
+```
+
+There is also a `[profile.dist]` (inherits `release`, thin LTO, 1 codegen unit)
+for distribution builds: `cargo build --profile dist`.
+
+## Running the Tool During Development
+
+`cargo run` builds (if needed) and runs the binary. Pass CLI arguments **after `--`**:
+
+```sh
+# Interactive session with files added to the chat
+cargo run -- src/main.rs src/llm.rs
+
+# One-shot mode: send one message and exit (great for quick dev checks)
+cargo run -- -m "add a --verbose flag" src/main.rs
+
+# Verbose output, no git commits, auto-approve tool calls
+cargo run -- -v --no-git -y src/main.rs
+
+# Release build for performance-sensitive testing
+cargo run --release -- src/main.rs
+```
+
+Useful flags for development (all also settable via `PERSUADER_*` env vars):
+
+- `-m, --message <TEXT>` — one-shot mode, then exit.
+- `-v, --verbose` — verbose logging.
+- `--dry-run` — show what would be done without applying.
+- `--no-git` — disable git integration.
+- `-y, --yes-always` — auto-approve tool calls.
+- `--init-config` — create the default config file and print its path.
+- `--model <name>` / `--weak-model <name>` — pick models (default: `sonnet`).
+
+## Unit Tests
+
+All tests are `#[cfg(test)]` unit tests inside the binary crate (there is no
+library target, so `cargo test --lib` is not applicable). Test modules exist in:
+`args.rs`, `config.rs`, `commands.rs`, `llm.rs`, `mcp.rs`, `models.rs`,
+`prompts.rs`, `repo.rs`, `repomap.rs`, `utils.rs`, and `coders/mod.rs`,
+`coders/editblock.rs`, `coders/shell.rs`, `coders/udiff.rs`, `coders/wholefile.rs`.
+Some are async (`#[tokio::test]`); the dev-dependency `tempfile` backs the
+filesystem-based tests.
+
+```sh
+# Run all tests
+cargo test
+
+# Run tests whose name matches a substring
+cargo test editblock
+
+# Run one exact test (module path + name)
+cargo test coders::editblock::tests::parses_multiple_blocks_and_filenames -- --exact
+
+# Show test stdout/stderr (e.g. for println! debugging)
+cargo test -- --nocapture
+
+# Run a single test with output
+cargo test token_estimate_and_fences_are_stable -- --nocapture
+
+# Release-mode tests (faster for slow tests, e.g. git-based ones)
+cargo test --release
+```
+
+There is **no `tests/` integration-test directory** in this repository, so
+`cargo test --test <name>` does not apply.
+
+## Linting and Formatting
+
+```sh
+# Check formatting without writing
+cargo fmt --check
+
+# Apply formatting
+cargo fmt
+
+# Lint (warnings as errors for CI-style checks)
+cargo clippy
+cargo clippy -- -D warnings
+```
+
+## Debugging
+
+### Environment variables the tool reads
+
+- **Config location:** `PERSUADER_RUST_CONFIG_DIR` overrides the default config
+  directory (default file: `.persuader.conf.yml`). Point it at a temp directory to
+  test with an isolated config:
+
+  ```sh
+  PERSUADER_RUST_CONFIG_DIR=/tmp/persuader-dev target/debug/persuader --init-config
+  ```
+
+- **API keys** (checked by `src/main.rs` when a request fails without a key):
+  `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`,
+  `GOOGLE_API_KEY`. Or pass `--api-key <KEY>` / `--api-base <URL>` directly.
+
+- **CLI overrides:** nearly every flag has a `PERSUADER_*` environment variable (clap `env` feature), e.g.
+  `PERSUADER_MODEL`, `PERSUADER_API_KEY`,
+  `PERSUADER_API_BASE`, `PERSUADER_EDIT_FORMAT`, `PERSUADER_CHAT_MODE`,
+  `PERSUADER_TIMEOUT`, `PERSUADER_MAX_TOOL_CALLS`, `PERSUADER_MCP`.
+
+### Attaching a debugger
+
+Debug builds are unoptimized, so they debug well:
+
+```sh
+cargo build
+# Then attach with your debugger of choice, e.g.:
+rust-gdb target/debug/persuader
+rust-lldb target/debug/persuader
+```
+
+Or run under the debugger with arguments:
+
+```sh
+rust-gdb --args target/debug/persuader -m "hello" src/main.rs
+```
+
+### Debugging tests
+
+```sh
+cargo test -- --nocapture          # see test print output
+cargo test <name> -- --nocapture   # single test with output
+```
+
+## Common Development Workflow
+
+1. **Fast iteration loop:** edit code → `cargo build` → run `target/debug/persuader`
+   (or `cargo run -- ...`). Debug builds compile quickly; use them for most work.
+2. **Performance-sensitive testing** (e.g. repo map generation, large diffs):
+   `cargo build --release` and run `target/release/persuader`.
+3. **Before committing:** `cargo fmt --check && cargo clippy -- -D warnings && cargo test`.
+4. **Stale build artifacts:** `cargo clean` (or `cargo clean -p Persuader`) to force
+   a full rebuild.
+5. **Isolated config testing:** set `PERSUADER_RUST_CONFIG_DIR` to a scratch
+   directory so you never touch your real `.persuader.conf.yml`.
+6. **One-shot smoke tests** without a terminal session:
+   `cargo run -- -m "say hi" --dry-run --no-git`.

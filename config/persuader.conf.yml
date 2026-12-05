@@ -1,6 +1,6 @@
 # User defaults for persuader. This file is created in your user config
 # directory on first run and can be edited without administrator privileges.
-# Project-level .persuader.conf.yml settings override these values.
+# Project-level ..persuader.conf.yml settings override these values.
 # yaml-language-server: $schema=https://www.schemastore.org/persuader-0.82.json
 
 model: sonnet

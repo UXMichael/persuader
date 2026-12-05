@@ -357,7 +357,13 @@ pub fn resolve_model(name: &str) -> String {
     }
 }
 
+/// Context window of `model`: model metadata (LiteLLM database and local
+/// metadata files) first, then a heuristic based on the model name.
 pub fn context_window(model: &str) -> usize {
+    crate::model_info::context_window(model).unwrap_or_else(|| fallback_context_window(model))
+}
+
+fn fallback_context_window(model: &str) -> usize {
     let lower = model.to_ascii_lowercase();
     if lower.contains("claude") {
         200_000

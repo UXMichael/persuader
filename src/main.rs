@@ -6,6 +6,8 @@ mod history;
 mod io;
 mod llm;
 mod mcp;
+mod mcp_sse;
+mod model_info;
 mod models;
 mod prompts;
 mod repo;
@@ -21,7 +23,7 @@ use std::time::Duration;
 use args::Args;
 use coders::{Coder, ToolApprover};
 use io::InputOutput;
-use llm::{ChatMessage, LiterBackend};
+use llm::{ChatMessage, ContextWindowExceeded, LiterBackend};
 use models::ModelSettings;
 use prompts::{ADDED_FILES, RUN_OUTPUT};
 use repo::GitRepo;
@@ -54,7 +56,7 @@ impl ToolApprover for ConsoleToolApprover {
 
 async fn connect_mcp(
     enabled: bool,
-    config: &serde_yaml::Value,
+    config: &serde_json::Value,
     timeout: Duration,
     coder: &mut Coder,
     io: &InputOutput,
@@ -108,8 +110,16 @@ async fn run() -> Result<()> {
     } else {
         GitRepo::discover(&root)
     };
+    let (metadata, metadata_warnings) = model_info::load(
+        &root,
+        repo.as_ref().map(|repo| repo.root.as_path()),
+        args.model_metadata_file.as_deref().map(Path::new),
+        args.verbose,
+    )
+    .await;
+    model_info::init(metadata);
     let selected_model = args.selected_model().to_string();
-    let settings = ModelSettings::from_name_with_options(
+    let mut settings = ModelSettings::from_name_with_options(
         &selected_model,
         args.weak_model.as_deref(),
         args.edit_format.as_deref(),
@@ -118,7 +128,17 @@ async fn run() -> Result<()> {
         args.lazy,
         args.overeager,
     );
-    let api_key_configured = args.api_key.is_some();
+    let (api_key, api_base) = args.credentials_for(&settings.name);
+    let api_key_configured = api_key.is_some();
+    let provider_context = model_info::query_provider_context_window(
+        &settings.name,
+        api_base.as_deref(),
+        api_key.as_deref(),
+    )
+    .await;
+    if let Some(size) = provider_context {
+        settings.context_window = size;
+    }
     let mut io = InputOutput::new(
         root.clone(),
         args.yes_always,
@@ -126,10 +146,24 @@ async fn run() -> Result<()> {
         args.input_history_file.map(PathBuf::from),
         args.chat_history_file.map(PathBuf::from),
     )?;
+    for warning in &metadata_warnings {
+        io.tool_warning(warning);
+    }
+    if args.verbose {
+        match provider_context {
+            Some(size) => io.tool_output(&format!(
+                "Context window reported by the model provider: {size} tokens"
+            )),
+            None => io.tool_output(&format!(
+                "Context window from model metadata: {} tokens",
+                settings.context_window
+            )),
+        }
+    }
     let mut coder = Coder::new(
         root.clone(),
         settings,
-        Box::new(LiterBackend::new(args.api_key, args.api_base)),
+        Box::new(LiterBackend::new(api_key, api_base).with_timeout(args.timeout)),
         repo,
     );
     coder.stream = args.stream;
@@ -211,9 +245,16 @@ async fn run() -> Result<()> {
             continue;
         }
         io.log_chat("user", line)?;
-        coder.summarize_history().await?;
+        if let Err(error) = coder.summarize_history().await {
+            io.tool_warning(&format!(
+                "Could not summarize the chat history: {}",
+                describe_send_error(error, &coder, api_key_configured)
+            ));
+        }
         let response_mode = coder.chat_mode.clone();
-        match coder.send(line).await {
+        let result = coder.send(line).await;
+        show_notices(&mut coder, &io);
+        match result {
             Ok(response) => {
                 io.log_chat("assistant", &response)?;
                 display_response(&response, coder.stream, &io);
@@ -223,9 +264,7 @@ async fn run() -> Result<()> {
                     io.tool_error(&error.to_string());
                 }
             }
-            Err(error) => io.tool_error(
-                &with_api_key_hint(error, &coder.model.name, api_key_configured).to_string(),
-            ),
+            Err(error) => io.tool_error(&describe_send_error(error, &coder, api_key_configured)),
         }
     }
     shutdown_mcp(&mut coder).await;
@@ -242,18 +281,64 @@ async fn run_message(
     io.log_chat("user", message)?;
     coder.summarize_history().await?;
     let response_mode = coder.chat_mode.clone();
-    match coder.send(message).await {
+    let result = coder.send(message).await;
+    show_notices(coder, io);
+    match result {
         Ok(response) => {
             io.log_chat("assistant", &response)?;
             display_response(&response, coder.stream, io);
             follow_up_after_response(&response, &response_mode, coder, io).await
         }
-        Err(error) => Err(with_api_key_hint(
-            error,
-            &coder.model.name,
-            api_key_configured,
+        Err(error) => Err(anyhow!(
+            "{}",
+            describe_send_error(error, coder, api_key_configured)
         )),
     }
+}
+
+fn show_notices(coder: &mut Coder, io: &InputOutput) {
+    for notice in coder.notices.drain(..) {
+        io.tool_warning(&notice);
+    }
+}
+
+fn describe_send_error(error: anyhow::Error, coder: &Coder, api_key_configured: bool) -> String {
+    match error.downcast_ref::<ContextWindowExceeded>() {
+        Some(exceeded) => context_window_message(exceeded, coder),
+        None => format!(
+            "{:#}",
+            with_api_key_hint(error, &coder.model.name, api_key_configured)
+        ),
+    }
+}
+
+fn context_window_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> String {
+    let mut lines = vec![format!(
+        "The chat session is larger than the context window of {}!",
+        coder.model.name
+    )];
+    if let Some(prompt) = exceeded.prompt_tokens {
+        lines.push(format!("Request size: {prompt} tokens"));
+    }
+    lines.push(format!(
+        "Context window: {} tokens",
+        exceeded.context_size.unwrap_or(coder.model.context_window)
+    ));
+    lines.push(format!(
+        "Estimated chat context: {} tokens",
+        crate::utils::estimate_tokens(&coder.context_text())
+    ));
+    lines.push("Even with a compacted chat history the request does not fit.".to_string());
+    lines.push("The last message was not added to the chat history. To reduce the context:".to_string());
+    lines.push("- Use /drop to remove unneeded files from the chat".to_string());
+    lines.push("- Use /clear to clear the chat history".to_string());
+    lines.push("- Lower --map-tokens or break your code into smaller files".to_string());
+    lines.push("- For local servers, increase the context size (e.g. llama.cpp --ctx-size)".to_string());
+    lines.push(format!(
+        "The context window can be configured in {} or via --model-metadata-file.",
+        model_info::METADATA_FILE
+    ));
+    lines.join("\n")
 }
 
 fn with_api_key_hint(error: anyhow::Error, model: &str, api_key_configured: bool) -> anyhow::Error {
@@ -329,8 +414,9 @@ fn handle_command(
         "clear" => coder.reset(),
         "reset" => { coder.reset(); coder.files.clear(); coder.read_only_files.clear(); }
         "tokens" => io.tool_output(&format!(
-            "Estimated context: {} tokens; last request usage: {} prompt + {} completion tokens",
+            "Estimated context: {} of {} tokens; last request usage: {} prompt + {} completion tokens",
             crate::utils::estimate_tokens(&coder.context_text()),
+            coder.model.context_window,
             coder.last_prompt_tokens,
             coder.last_completion_tokens
         )),
@@ -367,7 +453,10 @@ fn handle_command(
         "git" => {
             let Some(repo) = &coder.repo else { io.tool_warning("Git is unavailable."); return Ok(false); };
             let args: Vec<&str> = arguments.split_whitespace().collect();
-            let output = Command::new("git").arg("-C").arg(&repo.root).args(args).output()?;
+            let output = match Command::new("git").arg("-C").arg(&repo.root).args(args).output() {
+                Ok(output) => output,
+                Err(_) => { io.tool_warning("/git requires a git executable in PATH; use /diff, /commit and /undo for built-in git support."); return Ok(false); }
+            };
             io.tool_output(&String::from_utf8_lossy(&output.stdout));
             if !output.status.success() { io.tool_error(&String::from_utf8_lossy(&output.stderr)); }
         }

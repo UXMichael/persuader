@@ -1,12 +1,12 @@
 use anyhow::{Context, Result, anyhow};
 use clap::{ArgAction, ArgMatches, CommandFactory, parser::ValueSource};
-use serde_yaml::{Mapping, Value};
+use serde_json::{Map, Value};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_CONFIG: &str = include_str!("../config/persuader.conf.yml");
-const CONFIG_FILE: &str = "persuader.conf.yml";
+const CONFIG_FILE: &str = ".persuader.conf.yml";
 
 pub fn default_config_path() -> Result<PathBuf> {
     if let Some(directory) = std::env::var_os("PERSUADER_RUST_CONFIG_DIR") {
@@ -79,9 +79,9 @@ pub fn load_config(
         paths.push((explicit, true));
     } else {
         if let Some(root) = git_root {
-            paths.push((root.join(".persuader.conf.yml"), false));
+            paths.push((root.join(CONFIG_FILE), false));
         }
-        let cwd_config = cwd.join(".persuader.conf.yml");
+        let cwd_config = cwd.join(CONFIG_FILE);
         if git_root != Some(cwd) {
             paths.push((cwd_config, false));
         }
@@ -91,7 +91,7 @@ pub fn load_config(
 }
 
 fn merge_config_files(paths: &[(PathBuf, bool)]) -> Result<Value> {
-    let mut result = Value::Mapping(Mapping::new());
+    let mut result = Value::Object(Map::new());
     for (path, required) in paths {
         let contents = match fs::read_to_string(path) {
             Ok(contents) => contents,
@@ -101,9 +101,9 @@ fn merge_config_files(paths: &[(PathBuf, bool)]) -> Result<Value> {
                     .with_context(|| format!("could not read config {}", path.display()));
             }
         };
-        let value: Value = serde_yaml::from_str(&contents)
+        let value: Value = serde_saphyr::from_str(&contents)
             .with_context(|| format!("invalid YAML in config {}", path.display()))?;
-        if !value.is_mapping() {
+        if !value.is_object() {
             return Err(anyhow!(
                 "config {} must contain a YAML mapping",
                 path.display()
@@ -116,7 +116,7 @@ fn merge_config_files(paths: &[(PathBuf, bool)]) -> Result<Value> {
 
 fn merge_yaml(base: &mut Value, overlay: Value) {
     match (base, overlay) {
-        (Value::Mapping(base), Value::Mapping(overlay)) => {
+        (Value::Object(base), Value::Object(overlay)) => {
             for (key, value) in overlay {
                 if let Some(existing) = base.get_mut(&key) {
                     merge_yaml(existing, value);
@@ -139,15 +139,12 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
         ]
         .iter()
         .any(|id| has_explicit_value(matches, id));
-    let Some(entries) = config.as_mapping() else {
+    let Some(entries) = config.as_object() else {
         return (args, unknown);
     };
 
     for (key, value) in entries {
-        let Some(key) = key.as_str() else {
-            unknown.push(format!("{key:?}"));
-            continue;
-        };
+        let key = key.as_str();
         if key == "config" || key == "mcp_servers" {
             continue;
         }
@@ -206,7 +203,7 @@ fn has_explicit_value(matches: &ArgMatches, id: &str) -> bool {
 
 fn append_positional_values(value: &Value, args: &mut Vec<String>) -> bool {
     match value {
-        Value::Sequence(values) => values
+        Value::Array(values) => values
             .iter()
             .map(yaml_scalar)
             .collect::<Option<Vec<_>>>()
@@ -255,7 +252,7 @@ fn append_option_values(
         return false;
     }
     match value {
-        Value::Sequence(values) if matches!(action, ArgAction::Append) => {
+        Value::Array(values) if matches!(action, ArgAction::Append) => {
             let Some(values) = values.iter().map(yaml_scalar).collect::<Option<Vec<_>>>() else {
                 return false;
             };
@@ -265,7 +262,7 @@ fn append_option_values(
             }
             true
         }
-        Value::Sequence(_) => false,
+        Value::Array(_) => false,
         value => yaml_scalar(value).is_some_and(|value| {
             args.push(option);
             args.push(value);
@@ -312,7 +309,7 @@ mod tests {
 
     #[test]
     fn converts_bool_list_git_and_file_configuration() {
-        let config: Value = serde_yaml::from_str(
+        let config: Value = serde_saphyr::from_str(
             "lazy: true\ngit: false\nread: [README.md, Cargo.toml]\nfile: [src/main.rs]\n",
         )
         .unwrap();
@@ -331,7 +328,7 @@ mod tests {
 
     #[test]
     fn mcp_servers_are_not_reported_as_unsupported() {
-        let config: Value = serde_yaml::from_str(
+        let config: Value = serde_saphyr::from_str(
             "mcp_servers:\n  fs:\n    command: npx\nmax-tool-calls: 3\nmcp: false\n",
         )
         .unwrap();
@@ -366,7 +363,7 @@ mod tests {
 
     #[test]
     fn explicit_cli_values_override_config() {
-        let config: Value = serde_yaml::from_str("model: opus\nmap-tokens: 200\n").unwrap();
+        let config: Value = serde_saphyr::from_str("model: opus\nmap-tokens: 200\n").unwrap();
         let raw = [
             OsString::from("persuader"),
             OsString::from("--model"),
@@ -387,7 +384,7 @@ mod tests {
 
     #[test]
     fn cli_model_and_shortcut_override_model_config() {
-        let config: Value = serde_yaml::from_str("model: sonnet\nopus: true\n").unwrap();
+        let config: Value = serde_saphyr::from_str("model: sonnet\nopus: true\n").unwrap();
         let raw = [
             OsString::from("persuader"),
             OsString::from("--model"),
@@ -408,7 +405,7 @@ mod tests {
         let matches = Args::command()
             .try_get_matches_from(raw.iter().cloned())
             .unwrap();
-        let config: Value = serde_yaml::from_str("model: sonnet\n").unwrap();
+        let config: Value = serde_saphyr::from_str("model: sonnet\n").unwrap();
         let (tokens, _) = config_to_args(&config, &matches);
         let mut argv = vec![raw[0].clone()];
         argv.extend(tokens.into_iter().map(OsString::from));
@@ -443,7 +440,7 @@ mod tests {
         if std::env::var_os("PERSUADER_CONFIG_ENV_PROBE").is_none() {
             return;
         }
-        let config: Value = serde_yaml::from_str("map-tokens: 200\n").unwrap();
+        let config: Value = serde_saphyr::from_str("map-tokens: 200\n").unwrap();
         let raw = [OsString::from("persuader")];
         let matches = Args::command()
             .try_get_matches_from(raw.iter().cloned())

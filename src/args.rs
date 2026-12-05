@@ -35,10 +35,19 @@ pub struct Args {
     pub api_key: Option<String>,
     #[arg(long, env = "PERSUADER_API_BASE")]
     pub api_base: Option<String>,
+    #[arg(long, env = "PERSUADER_OPENAI_API_KEY")]
+    pub openai_api_key: Option<String>,
+    #[arg(long, env = "PERSUADER_OPENAI_API_BASE")]
+    pub openai_api_base: Option<String>,
+    #[arg(long, env = "PERSUADER_ANTHROPIC_API_KEY")]
+    pub anthropic_api_key: Option<String>,
     #[arg(long, value_name = "FILE")]
     pub config: Option<String>,
     #[arg(long, action = ArgAction::SetTrue)]
     pub init_config: bool,
+    /// JSON file with model metadata (context window, ...) in the LiteLLM format
+    #[arg(long, env = "PERSUADER_MODEL_METADATA_FILE", value_name = "FILE")]
+    pub model_metadata_file: Option<String>,
     #[arg(long, env = "PERSUADER_EDIT_FORMAT")]
     pub edit_format: Option<String>,
     #[arg(long, env = "PERSUADER_EDITOR_EDIT_FORMAT")]
@@ -106,7 +115,7 @@ pub struct Args {
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 10)]
     pub max_tool_calls: usize,
     #[arg(skip)]
-    pub mcp_servers: serde_yaml::Value,
+    pub mcp_servers: serde_json::Value,
 }
 
 impl Args {
@@ -140,6 +149,33 @@ impl Args {
         Ok(args)
     }
 
+    /// Resolves the API key and base URL for `model`, preferring the generic
+    /// `--api-key`/`--api-base` over provider specific settings.
+    pub fn credentials_for(&self, model: &str) -> (Option<String>, Option<String>) {
+        let provider = model.split_once('/').map(|(provider, _)| provider);
+        let is_anthropic = provider == Some("anthropic")
+            || (provider.is_none() && model.contains("claude"));
+        let is_openai = provider == Some("openai")
+            || (provider.is_none()
+                && ["gpt-", "o1", "o3", "o4", "chatgpt"]
+                    .iter()
+                    .any(|prefix| model.starts_with(prefix)));
+        let key = self.api_key.clone().or_else(|| {
+            if is_anthropic {
+                self.anthropic_api_key.clone()
+            } else if is_openai {
+                self.openai_api_key.clone()
+            } else {
+                None
+            }
+        });
+        let base = self
+            .api_base
+            .clone()
+            .or_else(|| is_openai.then(|| self.openai_api_base.clone()).flatten());
+        (key, base)
+    }
+
     pub fn selected_model(&self) -> &str {
         if self.opus {
             "opus"
@@ -171,5 +207,38 @@ mod tests {
         assert_eq!(args.selected_model(), "4o");
         let args = Args::try_parse_from(["persuader", "--o1-mini"]).unwrap();
         assert_eq!(args.selected_model(), "o1-mini");
+    }
+
+    #[test]
+    fn provider_credentials_follow_the_model_provider() {
+        let args = Args::try_parse_from([
+            "persuader",
+            "--openai-api-key",
+            "sk-openai",
+            "--openai-api-base",
+            "http://localhost:1234/v1",
+            "--anthropic-api-key",
+            "sk-ant",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.credentials_for("openai/qwen/qwen3-coder-30b"),
+            (Some("sk-openai".into()), Some("http://localhost:1234/v1".into()))
+        );
+        assert_eq!(
+            args.credentials_for("anthropic/claude-sonnet-4-5"),
+            (Some("sk-ant".into()), None)
+        );
+        assert_eq!(args.credentials_for("deepseek/deepseek-chat"), (None, None));
+
+        let args = Args::try_parse_from([
+            "persuader",
+            "--api-key",
+            "generic",
+            "--openai-api-key",
+            "sk-openai",
+        ])
+        .unwrap();
+        assert_eq!(args.credentials_for("openai/gpt-4o").0.as_deref(), Some("generic"));
     }
 }

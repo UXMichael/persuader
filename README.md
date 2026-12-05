@@ -177,6 +177,46 @@ edit format defaults to `whole` and the weak model defaults to the selected mode
 Shortcut flags are also available: `--opus`, `--sonnet`, `--haiku`, `--4o`, `--mini`, `--deepseek`,
 and `--o1-mini`. Use either one shortcut or `--model <name>`.
 
+### Model metadata and context window
+
+Like aider, persuader reads model metadata (context window, output limits, prices) from LiteLLM's
+[`model_prices_and_context_window.json`](https://raw.githubusercontent.com/BerriAI/litellm/refs/heads/main/model_prices_and_context_window.json).
+The file is downloaded once a day and cached in the `caches` folder next to the user config; when
+offline, the cached copy (or a name-based estimate) is used. Download problems are shown with
+`--verbose true`.
+
+Models that LiteLLM does not know, such as local models behind llama.cpp, LM Studio or Ollama, can be
+described in `.persuader.model.metadata.json`. The file is read from your home directory, the Git root
+and the current directory (later files win), plus the file given with `--model-metadata-file` /
+`PERSUADER_MODEL_METADATA_FILE`. Entries use the LiteLLM format and override or extend its values:
+
+```json
+{
+  "openai/qwen/qwen3-coder-30b": {
+    "max_input_tokens": 65536,
+    "max_output_tokens": 8192,
+    "input_cost_per_token": 0,
+    "output_cost_per_token": 0,
+    "litellm_provider": "openai",
+    "mode": "chat"
+  }
+}
+```
+
+Lookups try the full name, the name without the provider prefix and the bare model name.
+
+If the model provider reports its context window, that value takes precedence over the metadata. With
+`--api-base` (and for `openrouter/` models) persuader asks the server at startup: llama.cpp `/props`
+(`n_ctx`), the OpenAI compatible `/v1/models` list (`context_length`, vLLM `max_model_len`), LM Studio
+`/api/v0/models` (`loaded_context_length`) and Ollama `/api/ps` / `/api/show` (`num_ctx`). `--verbose`
+shows which value is used.
+
+The context window bounds the chat history before it is summarized; `/tokens` shows the current value.
+If a request still exceeds the context window, persuader adopts the context size reported in the error,
+compacts the chat history into a summary (in chunks that fit the context) and retries the request once.
+If it does not fit even then, persuader reports the request and context sizes, keeps the chat without
+the rejected message and suggests `/drop`, `/clear` or a larger server context.
+
 ## Edit formats
 
 The edit format is how the model describes its changes. Choose one with `--edit-format`:
@@ -226,7 +266,7 @@ the configured `--test-cmd` after code edits; the default is `cargo test`.
 ## MCP tools
 
 The model can call tools from [Model Context Protocol](https://modelcontextprotocol.io) servers in
-`code`, `ask` and `architect` modes. Configure servers under `mcp_servers` in `persuader.conf.yml` or a
+`code`, `ask` and `architect` modes. Configure servers under `mcp_servers` in `.persuader.conf.yml` or a
 project `.persuader.conf.yml` (project entries override user entries with the same name):
 
 ```yaml
@@ -349,7 +389,7 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 
 - `.persuader.chat.history.md`: a Markdown log of the conversation, in the current directory.
 - `~/.persuader.input.history`: the history of your prompts, used for arrow-key recall.
-- The per-user `persuader.conf.yml` described above, created on the first run.
+- The per-user `.persuader.conf.yml` described above, created on the first run.
 
 You may want to add `.persuader*` to your `.gitignore`.
 

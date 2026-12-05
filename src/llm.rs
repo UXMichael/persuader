@@ -67,11 +67,89 @@ pub struct LlmResponse {
     pub tool_calls: Vec<ToolCallRequest>,
 }
 
+/// The request did not fit into the model's context window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextWindowExceeded {
+    /// Tokens of the rejected request, when the provider reported them.
+    pub prompt_tokens: Option<usize>,
+    /// Context size of the model/server, when the provider reported it.
+    pub context_size: Option<usize>,
+}
+
+impl std::fmt::Display for ContextWindowExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "context window exceeded")?;
+        match (self.prompt_tokens, self.context_size) {
+            (Some(prompt), Some(context)) => {
+                write!(f, ": request has {prompt} tokens, context size is {context} tokens")
+            }
+            (None, Some(context)) => write!(f, ": context size is {context} tokens"),
+            (Some(prompt), None) => write!(f, ": request has {prompt} tokens"),
+            (None, None) => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for ContextWindowExceeded {}
+
+const CONTEXT_ERROR_MARKERS: &[&str] = &[
+    "context window exceeded",
+    "context_window_exceeded",
+    "context_length_exceeded",
+    "exceed_context_size",
+    "exceeds the available context size",
+    "maximum context length",
+    "context length exceeded",
+    "exceeds the context window",
+    "prompt is too long",
+    "input is too long",
+    "reduce the length of the messages",
+];
+
+fn capture_number(text: &str, pattern: &str) -> Option<usize> {
+    regex::Regex::new(pattern)
+        .ok()?
+        .captures(text)?
+        .get(1)?
+        .as_str()
+        .parse()
+        .ok()
+}
+
+/// Recognizes provider errors caused by an exhausted context window.
+pub fn context_window_error(message: &str) -> Option<ContextWindowExceeded> {
+    let lower = message.to_ascii_lowercase();
+    if !CONTEXT_ERROR_MARKERS.iter().any(|marker| lower.contains(marker)) {
+        return None;
+    }
+    let prompt_tokens = capture_number(&lower, r#""n_prompt_tokens"\s*:\s*(\d+)"#)
+        .or_else(|| capture_number(&lower, r"request \((\d+) tokens\)"))
+        .or_else(|| capture_number(&lower, r"resulted in (\d+) tokens"))
+        .or_else(|| capture_number(&lower, r"prompt is too long: (\d+) tokens"));
+    let context_size = capture_number(&lower, r#""n_ctx"\s*:\s*(\d+)"#)
+        .or_else(|| capture_number(&lower, r"context size \((\d+) tokens\)"))
+        .or_else(|| capture_number(&lower, r"maximum context length is (\d+) tokens"))
+        .or_else(|| capture_number(&lower, r"tokens > (\d+) maximum"));
+    Some(ContextWindowExceeded {
+        prompt_tokens,
+        context_size,
+    })
+}
+
+fn llm_error(prefix: &str, error: impl std::fmt::Display) -> anyhow::Error {
+    let message = error.to_string();
+    match context_window_error(&message) {
+        Some(error) => anyhow::Error::new(error),
+        None => anyhow!("{prefix}: {message}"),
+    }
+}
+
 pub fn convert_message(message: &ChatMessage) -> Message {
     match message.role.as_str() {
         "system" => Message::System(SystemMessage {
             content: UserContent::Text(message.content.clone()),
             name: None,
+            cache_control: None,
         }),
         "assistant" => {
             let tool_calls = (!message.tool_calls.is_empty()).then(|| {
@@ -103,6 +181,7 @@ pub fn convert_message(message: &ChatMessage) -> Message {
             content: UserContent::Text(message.content.clone()),
             tool_call_id: message.tool_call_id.clone().unwrap_or_default(),
             name: None,
+            is_error: None,
         }),
         _ => Message::User(UserMessage {
             content: UserContent::Text(message.content.clone()),
@@ -123,6 +202,7 @@ pub fn convert_tools(tools: &[ToolSpec]) -> Option<Vec<ChatCompletionTool>> {
                     parameters: Some(tool.parameters.clone()),
                     strict: None,
                 },
+                cache_control: None,
             })
             .collect()
     })
@@ -205,11 +285,23 @@ pub trait LlmBackend: Send + Sync {
 pub struct LiterBackend {
     pub api_key: Option<String>,
     pub api_base: Option<String>,
+    /// Request timeout; for streams the longest allowed silence between chunks
+    /// (including the wait for the first token).
+    pub timeout: Option<std::time::Duration>,
 }
 
 impl LiterBackend {
     pub fn new(api_key: Option<String>, api_base: Option<String>) -> Self {
-        Self { api_key, api_base }
+        Self {
+            api_key,
+            api_base,
+            timeout: None,
+        }
+    }
+
+    pub fn with_timeout(mut self, secs: u64) -> Self {
+        self.timeout = (secs > 0).then(|| std::time::Duration::from_secs(secs));
+        self
     }
 }
 
@@ -231,6 +323,9 @@ impl LlmBackend for LiterBackend {
         if let Some(base) = &self.api_base {
             builder = builder.base_url(base);
         }
+        if let Some(timeout) = self.timeout {
+            builder = builder.timeout(timeout);
+        }
         let client = DefaultClient::new(builder.build(), Some(model))
             .context("could not initialize LLM client")?;
         let request = build_request(model, messages, tools);
@@ -238,13 +333,13 @@ impl LlmBackend for LiterBackend {
             let mut chunks = client
                 .chat_stream(request)
                 .await
-                .map_err(|error| anyhow!("LLM stream failed: {error}"))?;
+                .map_err(|error| llm_error("LLM stream failed", error))?;
             let mut text = String::new();
             let mut prompt_tokens = 0;
             let mut completion_tokens = 0;
             let mut accumulator = ToolCallAccumulator::default();
             while let Some(chunk) = chunks.next().await {
-                let chunk = chunk.map_err(|error| anyhow!("LLM stream failed: {error}"))?;
+                let chunk = chunk.map_err(|error| llm_error("LLM stream failed", error))?;
                 if let Some(usage) = chunk.usage {
                     prompt_tokens = usage.prompt_tokens;
                     completion_tokens = usage.completion_tokens;
@@ -271,7 +366,7 @@ impl LlmBackend for LiterBackend {
             let response = client
                 .chat(request)
                 .await
-                .map_err(|error| anyhow!("LLM request failed: {error}"))?;
+                .map_err(|error| llm_error("LLM request failed", error))?;
             let message = response.choices.first().map(|choice| &choice.message);
             let text = message
                 .and_then(|message| message.content.as_ref())
@@ -307,6 +402,8 @@ pub struct MockBackend {
     replies: Mutex<VecDeque<LlmResponse>>,
     pub requests: Mutex<Vec<Vec<ChatMessage>>>,
     pub tool_requests: Mutex<Vec<Vec<ToolSpec>>>,
+    /// Provider error returned (once) before any queued reply.
+    pub error: Mutex<Option<String>>,
 }
 
 #[cfg(test)]
@@ -345,6 +442,14 @@ impl LlmBackend for MockBackend {
             .lock()
             .map_err(|_| anyhow!("mock request lock poisoned"))?
             .push(tools.to_vec());
+        if let Some(error) = self
+            .error
+            .lock()
+            .map_err(|_| anyhow!("mock error lock poisoned"))?
+            .take()
+        {
+            return Err(llm_error("LLM request failed", error));
+        }
         let response = self
             .replies
             .lock()
@@ -453,6 +558,7 @@ mod tests {
                 name: name.map(Into::into),
                 arguments: args.map(Into::into),
             }),
+            thought_signature: None,
         }
     }
 
@@ -497,6 +603,27 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].id, "call_1");
         assert_eq!(calls[0].arguments, "{\"path\":\"src\"}");
+    }
+
+    #[test]
+    fn recognizes_llama_cpp_context_errors() {
+        let message = r#"context window exceeded: Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":94066,"n_ctx":65536}}"#;
+        let error = context_window_error(message).unwrap();
+        assert_eq!(error.prompt_tokens, Some(94_066));
+        assert_eq!(error.context_size, Some(65_536));
+        let error = llm_error("LLM stream failed", message);
+        assert!(error.downcast_ref::<ContextWindowExceeded>().is_some());
+    }
+
+    #[test]
+    fn recognizes_openai_context_errors_and_ignores_others() {
+        let error = context_window_error("This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens.").unwrap();
+        assert_eq!(error.prompt_tokens, Some(9000));
+        assert_eq!(error.context_size, Some(8192));
+        assert!(context_window_error("401 invalid api key").is_none());
+        let error = llm_error("LLM request failed", "401 invalid api key");
+        assert!(error.downcast_ref::<ContextWindowExceeded>().is_none());
+        assert_eq!(error.to_string(), "LLM request failed: 401 invalid api key");
     }
 
     #[test]

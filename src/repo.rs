@@ -1,6 +1,13 @@
 use anyhow::{Context, Result, anyhow};
+use gix::bstr::{BStr, BString, ByteSlice};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const FALLBACK_NAME: &str = "Persuader";
+const FALLBACK_EMAIL: &str = "persuader@localhost";
+
+type StagedPath = (String, Option<(gix::ObjectId, gix::object::tree::EntryKind)>);
 
 #[derive(Debug, Clone)]
 pub struct GitRepo {
@@ -9,61 +16,109 @@ pub struct GitRepo {
 
 impl GitRepo {
     pub fn discover(path: &Path) -> Option<Self> {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(path)
-            .args(["rev-parse", "--show-toplevel"])
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        Some(Self {
-            root: PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()),
-        })
+        let repo = gix::discover(path).ok()?;
+        let workdir = repo.workdir()?;
+        let root = std::path::absolute(workdir).unwrap_or_else(|_| workdir.to_path_buf());
+        Some(Self { root })
     }
 
-    fn git(&self, args: &[&str]) -> Result<String> {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(args)
-            .output()
-            .context("failed to start git")?;
-        if !output.status.success() {
-            return Err(anyhow!(
-                "git {} failed: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    fn open(&self) -> Result<gix::Repository> {
+        gix::open(&self.root)
+            .with_context(|| format!("failed to open git repository at {}", self.root.display()))
+    }
+
+    fn relative_path(&self, path: &Path) -> String {
+        path.strip_prefix(&self.root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
     }
 
     pub fn tracked_files(&self) -> Result<Vec<PathBuf>> {
-        Ok(self
-            .git(&["ls-files"])?
-            .lines()
-            .map(PathBuf::from)
-            .collect())
+        let repo = self.open()?;
+        let index = repo.index_or_empty()?;
+        let mut files: Vec<PathBuf> = Vec::new();
+        for entry in index.entries() {
+            let path = PathBuf::from(entry.path(&index).to_str_lossy().as_ref());
+            if files.last() != Some(&path) {
+                files.push(path);
+            }
+        }
+        Ok(files)
     }
 
     pub fn dirty_files(&self) -> Result<Vec<PathBuf>> {
-        Ok(self
-            .git(&["status", "--porcelain"])?
-            .lines()
-            .filter_map(|line| {
-                let path = line.get(3..)?.split(" -> ").last()?;
-                Some(PathBuf::from(path.trim_matches('"')))
-            })
-            .collect())
+        let repo = self.open()?;
+        let items = repo
+            .status(gix::progress::Discard)?
+            .untracked_files(gix::status::UntrackedFiles::Files)
+            .into_iter(Vec::<BString>::new())?;
+        let mut files = Vec::new();
+        for item in items {
+            let item = item?;
+            if let gix::status::Item::IndexWorktree(
+                gix::status::index_worktree::Item::DirectoryContents { entry, .. },
+            ) = &item
+                && entry.status != gix::dir::entry::Status::Untracked
+            {
+                continue;
+            }
+            let path = PathBuf::from(item.location().to_str_lossy().as_ref());
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        Ok(files)
     }
 
     pub fn diff(&self) -> Result<String> {
-        self.git(&["diff", "--"])
+        use gix::status::index_worktree::Item;
+        use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
+
+        let repo = self.open()?;
+        let items = repo
+            .status(gix::progress::Discard)?
+            .index_worktree_rewrites(None)
+            .index_worktree_submodules(gix::status::Submodule::Given {
+                ignore: gix::submodule::config::Ignore::All,
+                check_dirty: false,
+            })
+            .untracked_files(gix::status::UntrackedFiles::None)
+            .into_index_worktree_iter(Vec::<BString>::new())?;
+        let mut changes = Vec::new();
+        for item in items {
+            if let Item::Modification {
+                entry,
+                rela_path,
+                status: EntryStatus::Change(change),
+                ..
+            } = item?
+            {
+                let removed = matches!(change, Change::Removed);
+                if removed || matches!(change, Change::Modification { .. } | Change::Type { .. }) {
+                    changes.push((rela_path, entry.id, removed));
+                }
+            }
+        }
+        changes.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let (mut pipeline, index) = repo.filter_pipeline(None)?;
+        let mut output = String::new();
+        for (rela_path, id, removed) in changes {
+            let old = repo.find_blob(id)?.data.clone();
+            let new = if removed {
+                Vec::new()
+            } else {
+                worktree_content(&mut pipeline, &self.root, rela_path.as_ref(), &index)?
+            };
+            output.push_str(&unified_diff(&rela_path.to_str_lossy(), &old, &new, removed));
+        }
+        Ok(output)
     }
+
+    #[allow(dead_code)]
     pub fn last_commit(&self) -> Result<String> {
-        Ok(self.git(&["rev-parse", "HEAD"])?.trim().to_string())
+        Ok(self.open()?.head_id()?.to_string())
     }
 
     pub fn commit(&self, files: &[PathBuf], message: &str) -> Result<Option<String>> {
@@ -79,61 +134,249 @@ impl GitRepo {
         if files.is_empty() {
             return Ok(None);
         }
-        let paths: Vec<String> = files
-            .iter()
-            .map(|file| {
-                file.strip_prefix(&self.root)
-                    .unwrap_or(file)
-                    .to_string_lossy()
-                    .replace('\\', "/")
-            })
-            .collect();
-        for path in &paths {
-            self.git(&["add", "--", path])?;
+        let paths: Vec<String> = files.iter().map(|file| self.relative_path(file)).collect();
+        let mut repo = self.open()?;
+        if repo.committer().is_none() || repo.author().is_none() {
+            use gix::config::tree::{Key, User};
+            let mut config = repo.config_snapshot_mut();
+            if config.string(User::NAME.logical_name().as_str()).is_none() {
+                config.set_raw_value(User::NAME, FALLBACK_NAME)?;
+            }
+            if config.string(User::EMAIL.logical_name().as_str()).is_none() {
+                config.set_raw_value(User::EMAIL, FALLBACK_EMAIL)?;
+            }
+            config.commit()?;
         }
-        let mut command = Command::new("git");
-        command
-            .arg("-C")
-            .arg(&self.root)
-            .args(["commit", "--only", "-m", message]);
-        if !verify {
-            command.arg("--no-verify");
+
+        let head_tree = repo.head_tree_id_or_empty()?.detach();
+        let mut editor = repo.edit_tree(head_tree)?;
+        for (path, object) in self.stage(&repo, &paths)? {
+            match object {
+                Some((id, kind)) => editor.upsert(path.as_str(), kind, id)?,
+                None => editor.remove(path.as_str())?,
+            };
         }
+        let tree = editor.write()?.detach();
+        if tree == head_tree {
+            return Ok(None);
+        }
+
+        let mut message = message.to_string();
+        if verify {
+            self.run_hook(&repo, "pre-commit", &[])?;
+            let message_file = repo.git_dir().join("COMMIT_EDITMSG");
+            std::fs::write(&message_file, &message)?;
+            if self.run_hook(&repo, "commit-msg", &[message_file.as_os_str()])? {
+                message = std::fs::read_to_string(&message_file)?;
+            }
+        }
+
+        let parents: Vec<gix::ObjectId> = match repo.head_id() {
+            Ok(id) => vec![id.detach()],
+            Err(_) if repo.head()?.is_unborn() => Vec::new(),
+            Err(err) => return Err(err.into()),
+        };
+        let id = repo.commit("HEAD", message, tree, parents)?;
+        Ok(Some(id.to_string()))
+    }
+
+    /// Adds the worktree state of `paths` to the index, like `git add -- <paths>`,
+    /// and returns the resulting object for each path (`None` if it was deleted).
+    fn stage(
+        &self,
+        repo: &gix::Repository,
+        paths: &[String],
+    ) -> Result<Vec<StagedPath>> {
+        use gix::index::entry::{Flags, Mode, Stage, Stat};
+
+        let snapshot = repo.index_or_empty()?;
+        let mut index: gix::index::File = (**snapshot).clone();
+        let (mut pipeline, _) = repo.filter_pipeline(None)?;
+        let mut staged = Vec::new();
+        let mut needs_sort = false;
+        for path in paths {
+            let rela_path: &BStr = path.as_bytes().as_bstr();
+            match pipeline.worktree_file_to_object(rela_path, &index)? {
+                Some((id, kind, metadata)) => {
+                    let stat = Stat::from_fs(&gix::index::fs::Metadata::from(metadata))?;
+                    let mode = Mode::from(gix::object::tree::EntryMode::from(kind));
+                    index.remove_entries(|_, entry_path, entry| {
+                        entry_path == rela_path && entry.stage() != Stage::Unconflicted
+                    });
+                    match index.entry_mut_by_path_and_stage(rela_path, Stage::Unconflicted) {
+                        Some(entry) => {
+                            entry.id = id;
+                            entry.mode = mode;
+                            entry.stat = stat;
+                        }
+                        None => {
+                            index.dangerously_push_entry(stat, id, Flags::empty(), mode, rela_path);
+                            needs_sort = true;
+                        }
+                    }
+                    staged.push((path.clone(), Some((id, kind))));
+                }
+                None => {
+                    index.remove_entries(|_, entry_path, _| entry_path == rela_path);
+                    staged.push((path.clone(), None));
+                }
+            }
+        }
+        if needs_sort {
+            index.sort_entries();
+        }
+        index.write(Default::default(), Default::default())?;
+        Ok(staged)
+    }
+
+    /// Runs the hook `name` if it exists. Returns whether the hook was executed.
+    fn run_hook(
+        &self,
+        repo: &gix::Repository,
+        name: &str,
+        args: &[&std::ffi::OsStr],
+    ) -> Result<bool> {
+        let hooks_dir = repo
+            .config_snapshot()
+            .string("core.hooksPath")
+            .map(|path| self.root.join(path.to_str_lossy().as_ref()))
+            .unwrap_or_else(|| repo.common_dir().join("hooks"));
+        let hook = hooks_dir.join(name);
+        if !hook.is_file() {
+            return Ok(false);
+        }
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("sh");
+            command.arg(&hook);
+            command
+        } else {
+            Command::new(&hook)
+        };
         let output = command
-            .arg("--")
-            .args(&paths)
+            .args(args)
+            .current_dir(&self.root)
             .output()
-            .context("failed to start git commit")?;
+            .with_context(|| {
+                format!(
+                    "failed to run the git hook {} (a shell is required to run hooks)",
+                    hook.display()
+                )
+            })?;
         if !output.status.success() {
             return Err(anyhow!(
-                "git commit failed: {}",
+                "git hook {name} failed: {}{}",
+                String::from_utf8_lossy(&output.stdout).trim(),
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        Ok(Some(self.last_commit()?))
+        Ok(true)
     }
 
     pub fn undo_last_persuader_commit(&self) -> Result<()> {
-        let message = self.git(&["log", "-1", "--format=%s"])?;
-        if !message.to_ascii_lowercase().contains("persuader") {
+        let repo = self.open()?;
+        let head = repo.head_commit()?;
+        let message = head.message_raw()?.to_str_lossy().to_string();
+        let subject = message.lines().next().unwrap_or_default();
+        if !subject.to_ascii_lowercase().contains("persuader") {
             return Err(anyhow!(
                 "the latest commit is not identified as an persuader commit"
             ));
         }
-        self.git(&["reset", "--soft", "HEAD~1"])?;
+        let parent = head
+            .parent_ids()
+            .next()
+            .ok_or_else(|| anyhow!("the latest commit has no parent to reset to"))?
+            .detach();
+        let reference = repo
+            .head_name()?
+            .map(|name| name.as_bstr().to_string())
+            .unwrap_or_else(|| "HEAD".to_string());
+        repo.reference(
+            reference.as_str(),
+            parent,
+            gix::refs::transaction::PreviousValue::MustExistAndMatch(gix::refs::Target::Object(
+                head.id,
+            )),
+            "reset: moving to HEAD~1",
+        )?;
         Ok(())
     }
 
     pub fn is_ignored(&self, path: &Path) -> Result<bool> {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(["check-ignore", "-q", "--"])
-            .arg(path)
-            .status()
-            .context("failed to start git")?;
-        Ok(output.success())
+        let repo = self.open()?;
+        let worktree = repo
+            .worktree()
+            .ok_or_else(|| anyhow!("the repository has no worktree"))?;
+        let relative = self.relative_path(path);
+        let index = repo.index_or_empty()?;
+        if index
+            .entry_by_path(relative.as_bytes().as_bstr())
+            .is_some()
+        {
+            return Ok(false);
+        }
+        let mut excludes = worktree.excludes(None)?;
+        let full_path = self.root.join(&relative);
+        let mode = full_path.is_dir().then_some(gix::index::entry::Mode::DIR);
+        let platform = excludes.at_entry(Path::new(&relative), mode)?;
+        Ok(platform.is_excluded())
     }
+}
+
+fn worktree_content(
+    pipeline: &mut gix::filter::Pipeline<'_>,
+    root: &Path,
+    rela_path: &BStr,
+    index: &gix::index::State,
+) -> Result<Vec<u8>> {
+    use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+
+    let relative = PathBuf::from(rela_path.to_str_lossy().as_ref());
+    let full_path = root.join(&relative);
+    let metadata = std::fs::symlink_metadata(&full_path)?;
+    if metadata.is_symlink() {
+        let target = std::fs::read_link(&full_path)?;
+        return Ok(target.to_string_lossy().replace('\\', "/").into_bytes());
+    }
+    let file = std::fs::File::open(&full_path)
+        .with_context(|| format!("failed to read {}", full_path.display()))?;
+    let mut content = Vec::new();
+    match pipeline.convert_to_git(file, &relative, index)? {
+        ToGitOutcome::Unchanged(mut file) => {
+            file.read_to_end(&mut content)?;
+        }
+        ToGitOutcome::Buffer(buffer) => content.extend_from_slice(buffer),
+        ToGitOutcome::Process(mut read) => {
+            read.read_to_end(&mut content)?;
+        }
+    }
+    Ok(content)
+}
+
+fn unified_diff(path: &str, old: &[u8], new: &[u8], removed: bool) -> String {
+    let mut output = format!("diff --git a/{path} b/{path}\n");
+    if removed {
+        output.push_str("deleted file\n");
+    }
+    if old.contains(&0) || new.contains(&0) {
+        output.push_str(&format!("Binary files a/{path} and b/{path} differ\n"));
+        return output;
+    }
+    let old = String::from_utf8_lossy(old);
+    let new = String::from_utf8_lossy(new);
+    let new_header = if removed {
+        "/dev/null".to_string()
+    } else {
+        format!("b/{path}")
+    };
+    output.push_str(
+        &similar::TextDiff::from_lines(old.as_ref(), new.as_ref())
+            .unified_diff()
+            .context_radius(3)
+            .header(&format!("a/{path}"), &new_header)
+            .to_string(),
+    );
+    output
 }
 
 #[cfg(test)]
@@ -141,53 +384,103 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn git(root: &Path, args: &[&str]) {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr)
-        );
+    fn init_repo(root: &Path) -> GitRepo {
+        gix::init(root).unwrap();
+        let config = root.join(".git").join("config");
+        let mut content = fs::read_to_string(&config).unwrap();
+        content.push_str("[user]\n\tname = Persuador Test\n\temail = persuader@example.invalid\n");
+        fs::write(&config, content).unwrap();
+        GitRepo::discover(root).unwrap()
+    }
+
+    fn blob_at(repo: &gix::Repository, tree: gix::ObjectId, path: &str) -> String {
+        let tree = repo.find_tree(tree).unwrap();
+        let entry = tree.lookup_entry_by_path(path).unwrap().unwrap();
+        String::from_utf8(repo.find_blob(entry.object_id()).unwrap().data.clone()).unwrap()
     }
 
     #[test]
     fn commits_only_requested_paths_and_preserves_other_staged_changes() {
         let temp = tempfile::tempdir().unwrap();
-        git(temp.path(), &["init", "-q"]);
-        git(temp.path(), &["config", "user.name", "Persuador Test"]);
-        git(
-            temp.path(),
-            &["config", "user.email", "persuader@example.invalid"],
-        );
+        let repo = init_repo(temp.path());
         fs::write(temp.path().join("edited.txt"), "before\n").unwrap();
         fs::write(temp.path().join("staged.txt"), "before\n").unwrap();
-        git(temp.path(), &["add", "--all"]);
-        git(temp.path(), &["commit", "-m", "initial"]);
+        let initial = repo
+            .commit(
+                &[temp.path().join("edited.txt"), temp.path().join("staged.txt")],
+                "initial",
+            )
+            .unwrap()
+            .unwrap();
 
         fs::write(temp.path().join("edited.txt"), "after\n").unwrap();
         fs::write(temp.path().join("staged.txt"), "staged change\n").unwrap();
-        git(temp.path(), &["add", "--", "staged.txt"]);
-        let repo = GitRepo::discover(temp.path()).unwrap();
+        repo.stage(&repo.open().unwrap(), &["staged.txt".to_string()])
+            .unwrap();
+        let commit = repo
+            .commit(
+                &[temp.path().join("edited.txt")],
+                "Persuader: Update edited file",
+            )
+            .unwrap()
+            .unwrap();
+        assert_ne!(commit, initial);
+
+        let git = repo.open().unwrap();
+        let head_tree = git.head_tree_id().unwrap().detach();
+        assert_eq!(blob_at(&git, head_tree, "edited.txt"), "after\n");
+        assert_eq!(blob_at(&git, head_tree, "staged.txt"), "before\n");
+        let index = git.index_or_empty().unwrap();
+        let staged = index
+            .entry_by_path("staged.txt".as_bytes().as_bstr())
+            .unwrap();
+        assert_eq!(
+            git.find_blob(staged.id).unwrap().data.as_slice(),
+            b"staged change\n"
+        );
+        assert_eq!(repo.dirty_files().unwrap(), vec![PathBuf::from("staged.txt")]);
+        assert_eq!(repo.last_commit().unwrap(), commit);
+
+        repo.undo_last_persuader_commit().unwrap();
+        assert_eq!(repo.last_commit().unwrap(), initial);
+        assert!(repo.undo_last_persuader_commit().is_err());
+    }
+
+    #[test]
+    fn lists_tracked_files_diffs_and_ignores() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = init_repo(temp.path());
+        fs::create_dir(temp.path().join("src")).unwrap();
+        fs::write(temp.path().join("src").join("lib.rs"), "one\ntwo\n").unwrap();
+        fs::write(temp.path().join(".gitignore"), "*.log\n").unwrap();
         repo.commit(
-            &[temp.path().join("edited.txt")],
-            "Persuador: Update edited file",
+            &[temp.path().join("src/lib.rs"), temp.path().join(".gitignore")],
+            "initial",
         )
         .unwrap();
-
-        let changed = repo
-            .git(&["show", "--format=", "--name-only", "HEAD"])
-            .unwrap();
-        assert_eq!(changed.trim(), "edited.txt");
-        assert!(
-            repo.git(&["diff", "--cached", "--name-only"])
-                .unwrap()
-                .contains("staged.txt")
+        assert_eq!(
+            repo.tracked_files().unwrap(),
+            vec![PathBuf::from(".gitignore"), PathBuf::from("src/lib.rs")]
         );
+        assert!(repo.diff().unwrap().is_empty());
+
+        fs::write(temp.path().join("src").join("lib.rs"), "one\nthree\n").unwrap();
+        fs::write(temp.path().join("debug.log"), "log\n").unwrap();
+        fs::write(temp.path().join("new.txt"), "new\n").unwrap();
+        let diff = repo.diff().unwrap();
+        assert!(diff.contains("--- a/src/lib.rs"), "{diff}");
+        assert!(diff.contains("-two\n+three\n"), "{diff}");
+        assert!(!diff.contains("new.txt"), "{diff}");
+
+        let mut dirty = repo.dirty_files().unwrap();
+        dirty.sort();
+        assert_eq!(dirty, vec![PathBuf::from("new.txt"), PathBuf::from("src/lib.rs")]);
+        assert!(repo.is_ignored(&temp.path().join("debug.log")).unwrap());
+        assert!(!repo.is_ignored(&temp.path().join("new.txt")).unwrap());
+        assert!(
+            repo.commit(&[temp.path().join("debug.log")], "Persuador: noop")
+                .is_ok()
+        );
+        assert!(repo.commit(&[], "Persuador: nothing").unwrap().is_none());
     }
 }
