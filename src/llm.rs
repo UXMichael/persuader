@@ -404,6 +404,8 @@ pub struct MockBackend {
     pub tool_requests: Mutex<Vec<Vec<ToolSpec>>>,
     /// Provider error returned (once) before any queued reply.
     pub error: Mutex<Option<String>>,
+    /// Provider error returned (once) for the request with the given index.
+    pub error_at: Mutex<Option<(usize, String)>>,
 }
 
 #[cfg(test)]
@@ -434,10 +436,29 @@ impl LlmBackend for MockBackend {
         _stream: bool,
         mut on_chunk: Option<Box<dyn FnMut(String) + Send>>,
     ) -> Result<LlmResponse> {
-        self.requests
-            .lock()
-            .map_err(|_| anyhow!("mock request lock poisoned"))?
-            .push(messages.to_vec());
+        let index = {
+            let mut requests = self
+                .requests
+                .lock()
+                .map_err(|_| anyhow!("mock request lock poisoned"))?;
+            requests.push(messages.to_vec());
+            requests.len() - 1
+        };
+        {
+            let mut error_at = self
+                .error_at
+                .lock()
+                .map_err(|_| anyhow!("mock error lock poisoned"))?;
+            if error_at.as_ref().is_some_and(|(at, _)| *at == index) {
+                let (_, error) = error_at.take().unwrap();
+                drop(error_at);
+                self.tool_requests
+                    .lock()
+                    .map_err(|_| anyhow!("mock request lock poisoned"))?
+                    .push(tools.to_vec());
+                return Err(llm_error("LLM request failed", error));
+            }
+        }
         self.tool_requests
             .lock()
             .map_err(|_| anyhow!("mock request lock poisoned"))?

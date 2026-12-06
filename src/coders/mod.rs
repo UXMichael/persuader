@@ -8,19 +8,106 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::context::{
+    self, DEFAULT_COMPACTION_THRESHOLD, DEFAULT_OFFLOAD_TOKENS, OffloadStore, PREVIEW_TOKENS,
+    READ_TOOL, evict_stale_tool_context, offload_reference,
+};
 use crate::history::ChatSummary;
 use crate::llm::{
     ChatMessage, ContextWindowExceeded, LlmBackend, LlmResponse, ToolCallRequest, ToolSpec,
 };
 use crate::mcp::ToolExecutor;
 use crate::models::ModelSettings;
-use crate::prompts::{self, COMMIT_MESSAGE, fmt_system_parts};
+use crate::prompts::{self, COMMIT_MESSAGE, SUMMARY_PREFIX, fmt_system_parts};
 use crate::repo::GitRepo;
-use crate::repomap::RepoMap;
+use crate::repomap::{RepoMapCache, mentioned_words};
 use crate::utils::{estimate_tokens, model_path, resolve_path};
 use similar::TextDiff;
 
 pub const TOOL_DECLINED: &str = "User declined the tool call";
+
+/// Smallest size (in estimated tokens) a tool result is truncated to.
+const MIN_TOOL_RESULT_TOKENS: usize = 256;
+/// How often tool results are shrunk after a context-window error.
+const MAX_TOOL_RESULT_SHRINKS: usize = 3;
+
+/// Estimated tokens of a request's messages, including tool calls.
+pub fn messages_tokens(messages: &[ChatMessage]) -> usize {
+    messages
+        .iter()
+        .map(|message| {
+            estimate_tokens(&message.content)
+                + message
+                    .tool_calls
+                    .iter()
+                    .map(|call| estimate_tokens(&call.name) + estimate_tokens(&call.arguments))
+                    .sum::<usize>()
+        })
+        .sum()
+}
+
+/// Estimated tokens of the tool definitions sent with each request.
+pub fn tool_specs_tokens(specs: &[ToolSpec]) -> usize {
+    specs
+        .iter()
+        .map(|spec| {
+            estimate_tokens(&spec.name)
+                + spec.description.as_deref().map(estimate_tokens).unwrap_or(0)
+                + estimate_tokens(&spec.parameters.to_string())
+        })
+        .sum()
+}
+
+/// Truncates tool output to about `max_tokens` estimated tokens.
+pub fn truncate_tool_output(text: &str, max_tokens: usize) -> String {
+    let total = estimate_tokens(text);
+    if total <= max_tokens {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max_tokens * 4).collect();
+    format!(
+        "{kept}\n\n[... tool output truncated: about {} of {total} tokens omitted to fit the context window. Request a smaller part if you need more.]",
+        total.saturating_sub(max_tokens)
+    )
+}
+
+/// Shrinks the tool results of a rejected request. Returns false when they
+/// cannot be reduced any further.
+fn shrink_tool_results(
+    messages: &mut [ChatMessage],
+    spec_tokens: usize,
+    exceeded: &ContextWindowExceeded,
+    context_window: usize,
+) -> bool {
+    let tool_tokens: usize = messages
+        .iter()
+        .filter(|message| message.role == "tool")
+        .map(|message| estimate_tokens(&message.content))
+        .sum();
+    if tool_tokens == 0 {
+        return false;
+    }
+    let estimated = (messages_tokens(messages) + spec_tokens).max(1);
+    let keep = match exceeded.prompt_tokens.filter(|prompt| *prompt > 0) {
+        Some(prompt) => {
+            // Scale the estimate to the real token count reported by the server.
+            let tool_real = tool_tokens as f64 * prompt as f64 / estimated as f64;
+            let excess = prompt.saturating_sub(context_window * 3 / 4) as f64;
+            ((tool_real - excess) / tool_real).clamp(0.0, 0.5)
+        }
+        None => 0.5,
+    };
+    let mut changed = false;
+    for message in messages.iter_mut().filter(|message| message.role == "tool") {
+        let tokens = estimate_tokens(&message.content);
+        let limit = ((tokens as f64 * keep) as usize).max(MIN_TOOL_RESULT_TOKENS);
+        if limit < tokens {
+            message.content = truncate_tool_output(&message.content, limit);
+            changed = true;
+        }
+    }
+    changed
+}
 
 pub trait ToolApprover: Send + Sync {
     fn approve(&self, server_tool: &str, args: &str) -> bool;
@@ -67,6 +154,16 @@ pub struct Coder {
     pub max_tool_calls: usize,
     /// Messages for the user produced while sending (e.g. automatic compaction).
     pub notices: Vec<String>,
+    /// Large tool results, old tool arguments and summarized transcripts.
+    pub offload: OffloadStore,
+    /// Fraction of the context window at which the context is compressed.
+    pub compaction_threshold: f64,
+    /// Tool results above this many tokens are offloaded (0 disables).
+    pub tool_offload_tokens: usize,
+    /// Real tokens per estimated token, calibrated from provider usage.
+    pub token_ratio: f64,
+    /// Parsed files and the last rendered repository map.
+    pub repo_map_cache: std::sync::Mutex<RepoMapCache>,
 }
 
 impl Coder {
@@ -108,6 +205,11 @@ impl Coder {
             tool_approver: Box::new(DenyTools),
             max_tool_calls: 10,
             notices: Vec::new(),
+            offload: OffloadStore::default(),
+            compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
+            tool_offload_tokens: DEFAULT_OFFLOAD_TOKENS,
+            token_ratio: 1.0,
+            repo_map_cache: std::sync::Mutex::new(RepoMapCache::default()),
         }
     }
 
@@ -154,9 +256,23 @@ impl Coder {
             .as_ref()
             .and_then(|repo| repo.tracked_files().ok())
             .unwrap_or_default();
-        RepoMap::build(&self.root, &file_list)
-            .map(|map| map.render(self.map_tokens))
-            .unwrap_or_default()
+        let chat_files: Vec<PathBuf> = self
+            .files
+            .iter()
+            .map(|file| file.strip_prefix(&self.root).unwrap_or(file).to_path_buf())
+            .collect();
+        let mentioned = self
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "user")
+            .map(|message| mentioned_words(&message.content))
+            .unwrap_or_default();
+        let mut cache = self
+            .repo_map_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.render(&self.root, &file_list, &chat_files, &mentioned, self.map_tokens)
     }
 
     fn files_content(&self, read_only: Option<bool>) -> String {
@@ -301,6 +417,22 @@ impl Coder {
         self.messages.push(ChatMessage::new("user", user_text));
         let mut last_error = None;
         let mut compacted = false;
+        if turn_start > 0 && self.exceeds_compaction_limit() {
+            match self.compact_history(turn_start).await {
+                Ok(kept) => {
+                    self.notices.push(format!(
+                        "The chat reached {:.0}% of the context window ({} tokens); the chat history was compacted into a summary.",
+                        self.compaction_threshold * 100.0,
+                        self.model.context_window
+                    ));
+                    turn_start = kept;
+                    compacted = true;
+                }
+                Err(error) => self.notices.push(format!(
+                    "Could not compact the chat history: {error:#}"
+                )),
+            }
+        }
         for reflection in 0..=self.max_reflections {
             let response = self.complete_fitting(&mut turn_start, &mut compacted).await?;
             self.messages
@@ -381,9 +513,10 @@ impl Coder {
         if turn_start == 0 {
             return Ok(0);
         }
-        let chunk_tokens = (self.model.context_window / 2)
+        let chunk_tokens = self
+            .estimated(self.model.context_window / 2)
             .saturating_sub(estimate_tokens(prompts::SUMMARIZE));
-        let summary = ChatSummary::compact(
+        let mut summary = ChatSummary::compact(
             &self.messages[..turn_start],
             chunk_tokens,
             &self.model.weak_model,
@@ -391,19 +524,146 @@ impl Coder {
         )
         .await?
         .messages;
+        let transcript = context::transcript(&self.messages[..turn_start]);
+        if let (Some(note), Some(first)) = (self.preserve_transcript(&transcript), summary.first_mut()) {
+            first.content.push_str(&note);
+        }
         let kept = summary.len();
         self.messages.splice(..turn_start, summary);
         Ok(kept)
     }
 
+    /// Converts an estimate into provider tokens using the calibrated ratio.
+    fn real_tokens(&self, estimate: usize) -> usize {
+        (estimate as f64 * self.token_ratio).ceil() as usize
+    }
+
+    /// Converts provider tokens into the internal estimate.
+    fn estimated(&self, real: usize) -> usize {
+        (real as f64 / self.token_ratio) as usize
+    }
+
+    /// Adopts the ratio between real and estimated tokens of a request.
+    fn calibrate(&mut self, real: usize, estimated: usize) {
+        if real > 0 && estimated > 0 {
+            self.token_ratio = (real as f64 / estimated as f64).clamp(0.5, 4.0);
+        }
+    }
+
+    /// Tokens at which the context gets compressed.
+    fn compaction_limit(&self) -> usize {
+        (self.model.context_window as f64 * self.compaction_threshold.clamp(0.1, 1.0)) as usize
+    }
+
+    fn exceeds_compaction_limit(&self) -> bool {
+        self.model.context_window > 0
+            && self.real_tokens(
+                messages_tokens(&self.format_messages()) + tool_specs_tokens(&self.tool_specs()),
+            ) > self.compaction_limit()
+    }
+
+    /// Tool results above this size are offloaded to files.
+    fn offload_limit(&self) -> usize {
+        if self.tool_offload_tokens == 0 {
+            return usize::MAX;
+        }
+        if self.model.context_window == 0 {
+            return self.tool_offload_tokens;
+        }
+        self.tool_offload_tokens
+            .min((self.model.context_window / 8).max(PREVIEW_TOKENS * 2))
+    }
+
+    /// MCP tools plus the built-in reader once content was offloaded.
+    fn tool_specs(&self) -> Vec<ToolSpec> {
+        let Some(mcp) = self.mcp.as_ref() else {
+            return Vec::new();
+        };
+        let mut specs = mcp.tool_specs();
+        if !self.offload.is_empty() {
+            specs.push(OffloadStore::tool_spec());
+        }
+        specs
+    }
+
+    /// Saves a transcript so the model can recover details after a summary.
+    /// Returns a note for the summary message.
+    fn preserve_transcript(&mut self, transcript: &str) -> Option<String> {
+        self.mcp.as_ref()?;
+        match self.offload.save("history", transcript) {
+            Ok(id) => Some(format!(
+                "\n\n(The full conversation before this summary was saved as `{id}`; use `{READ_TOOL}` to look up details.)"
+            )),
+            Err(error) => {
+                self.notices
+                    .push(format!("Could not save the chat transcript: {error:#}"));
+                None
+            }
+        }
+    }
+
+    /// Replaces a large tool result by a file reference with a preview.
+    fn offload_tool_output(&mut self, call: &ToolCallRequest, output: String) -> String {
+        let tokens = self.real_tokens(estimate_tokens(&output));
+        if call.name == READ_TOOL || tokens <= self.offload_limit() {
+            return output;
+        }
+        match self.offload.save("tool", &output) {
+            Ok(id) => {
+                self.notices.push(format!(
+                    "The output of tool `{}` (about {tokens} tokens) was offloaded to {} as `{id}`.",
+                    call.name,
+                    self.offload.dir().display()
+                ));
+                offload_reference(&id, &output, PREVIEW_TOKENS)
+            }
+            Err(error) => {
+                self.notices
+                    .push(format!("Could not offload tool output: {error:#}"));
+                output
+            }
+        }
+    }
+
+    /// Offloads stale tool results and arguments when the request crosses
+    /// the compaction threshold (or always with `force`). The latest tool
+    /// exchange stays untouched.
+    fn evict_stale_context(
+        &mut self,
+        messages: &mut [ChatMessage],
+        spec_tokens: usize,
+        force: bool,
+    ) {
+        if self.model.context_window == 0
+            || (!force
+                && self.real_tokens(messages_tokens(messages) + spec_tokens)
+                    <= self.compaction_limit())
+        {
+            return;
+        }
+        let protect_from = messages
+            .iter()
+            .rposition(|message| !message.tool_calls.is_empty())
+            .unwrap_or(0);
+        match evict_stale_tool_context(messages, protect_from, &mut self.offload) {
+            Ok(0) => {}
+            Ok(count) => self.notices.push(format!(
+                "The context window ({} tokens) is getting full; {count} older tool result(s)/argument(s) were offloaded to files.",
+                self.model.context_window
+            )),
+            Err(error) => self
+                .notices
+                .push(format!("Could not offload old tool context: {error:#}")),
+        }
+    }
+
     async fn complete(&mut self, mut messages: Vec<ChatMessage>) -> Result<LlmResponse> {
-        let specs = self
-            .mcp
-            .as_ref()
-            .map(|mcp| mcp.tool_specs())
-            .unwrap_or_default();
         let mut calls_made = 0;
+        let mut shrinks = 0;
         loop {
+            let specs = self.tool_specs();
+            let spec_tokens = tool_specs_tokens(&specs);
+            self.evict_stale_context(&mut messages, spec_tokens, false);
             let tools: &[ToolSpec] = if calls_made < self.max_tool_calls {
                 &specs
             } else {
@@ -415,12 +675,47 @@ impl Coder {
                     let _ = std::io::Write::flush(&mut std::io::stdout());
                 }) as Box<dyn FnMut(String) + Send>
             });
-            let response = self
+            let response = match self
                 .backend
                 .send(&self.model.name, &messages, tools, self.stream, callback)
-                .await?;
+                .await
+            {
+                Ok(response) => response,
+                Err(error) => {
+                    let Some(exceeded) = error.downcast_ref::<ContextWindowExceeded>().cloned()
+                    else {
+                        return Err(error);
+                    };
+                    if let Some(size) = exceeded.context_size.filter(|size| *size > 0) {
+                        self.model.context_window = size;
+                    }
+                    if let Some(prompt) = exceeded.prompt_tokens {
+                        self.calibrate(prompt, messages_tokens(&messages) + tool_specs_tokens(tools));
+                    }
+                    if shrinks < MAX_TOOL_RESULT_SHRINKS
+                        && shrink_tool_results(
+                            &mut messages,
+                            spec_tokens,
+                            &exceeded,
+                            self.model.context_window,
+                        )
+                    {
+                        shrinks += 1;
+                        self.notices.push(format!(
+                            "The MCP tool output exceeded the context window ({} tokens); it was truncated and the request retried.",
+                            self.model.context_window
+                        ));
+                        continue;
+                    }
+                    return Err(error);
+                }
+            };
             self.last_prompt_tokens = response.prompt_tokens;
             self.last_completion_tokens = response.completion_tokens;
+            self.calibrate(
+                response.prompt_tokens as usize,
+                messages_tokens(&messages) + tool_specs_tokens(tools),
+            );
             if tools.is_empty() || response.tool_calls.is_empty() {
                 return Ok(response);
             }
@@ -434,13 +729,45 @@ impl Coder {
             for call in &response.tool_calls {
                 let result = if calls_made < self.max_tool_calls {
                     calls_made += 1;
-                    self.run_tool(call).await
+                    let output = if call.name == READ_TOOL && !self.offload.is_empty() {
+                        self.offload.call(&call.arguments)
+                    } else {
+                        self.run_tool(call).await
+                    };
+                    let output = self.offload_tool_output(call, output);
+                    let tokens = self.real_tokens(estimate_tokens(&output));
+                    let mut budget = self.tool_result_budget(&messages, spec_tokens);
+                    if self.model.context_window > 0 && tokens > budget {
+                        // Make room by offloading older tool context first.
+                        self.evict_stale_context(&mut messages, spec_tokens, true);
+                        budget = self.tool_result_budget(&messages, spec_tokens);
+                    }
+                    if self.model.context_window > 0 && tokens > budget {
+                        self.notices.push(format!(
+                            "The output of tool `{}` (about {tokens} tokens) was truncated to fit the context window.",
+                            call.name
+                        ));
+                        truncate_tool_output(
+                            &output,
+                            self.estimated(budget).max(MIN_TOOL_RESULT_TOKENS),
+                        )
+                    } else {
+                        output
+                    }
                 } else {
                     "Tool call limit reached; answer without further tool calls.".to_string()
                 };
                 messages.push(ChatMessage::tool_result(call.id.clone(), result));
             }
         }
+    }
+
+    /// Tokens left for a new tool result in the request.
+    fn tool_result_budget(&self, messages: &[ChatMessage], spec_tokens: usize) -> usize {
+        let used = self.real_tokens(messages_tokens(messages) + spec_tokens);
+        (self.model.context_window * 3 / 4)
+            .saturating_sub(used)
+            .max(MIN_TOOL_RESULT_TOKENS)
     }
 
     async fn run_tool(&self, call: &ToolCallRequest) -> String {
@@ -602,32 +929,56 @@ impl Coder {
         Ok(())
     }
 
+    /// Estimated tokens of the chat history.
+    pub fn history_tokens(&self) -> usize {
+        messages_tokens(&self.messages)
+    }
+
+    /// Estimated tokens of the tool definitions sent with each request.
+    pub fn mcp_tool_tokens(&self) -> usize {
+        tool_specs_tokens(&self.tool_specs())
+    }
+
+    /// Summarizes older chat history once the request would cross the
+    /// compaction threshold (or `max_chat_history_tokens`).
     pub async fn summarize_history(&mut self) -> Result<()> {
-        let context_budget = self
-            .model
-            .context_window
-            .saturating_sub(self.map_tokens + estimate_tokens(&self.context_text()));
-        let budget = if self.max_chat_history_tokens == 0 {
-            context_budget
-        } else {
-            context_budget.min(self.max_chat_history_tokens)
-        };
-        if self
-            .messages
-            .iter()
-            .map(|message| estimate_tokens(&message.content))
-            .sum::<usize>()
-            > budget
-        {
-            self.messages = ChatSummary::fit(
-                &self.messages,
-                budget,
-                &self.model.weak_model,
-                self.backend.as_ref(),
-            )
-            .await?
-            .messages;
+        let history = self.history_tokens();
+        if history == 0 {
+            return Ok(());
         }
+        let fixed = messages_tokens(&self.format_messages()).saturating_sub(history)
+            + self.mcp_tool_tokens();
+        let limit = if self.model.context_window == 0 {
+            usize::MAX
+        } else {
+            self.estimated(self.compaction_limit())
+        };
+        let mut budget = limit.saturating_sub(fixed);
+        if self.max_chat_history_tokens > 0 {
+            budget = budget.min(self.max_chat_history_tokens);
+        }
+        if history <= budget {
+            return Ok(());
+        }
+        let note = self.preserve_transcript(&context::transcript(&self.messages));
+        let mut messages = ChatSummary::fit(
+            &self.messages,
+            budget,
+            &self.model.weak_model,
+            self.backend.as_ref(),
+        )
+        .await?
+        .messages;
+        if let (Some(note), Some(first)) = (note, messages.first_mut()) {
+            if first.role == "assistant" && first.content.starts_with(SUMMARY_PREFIX) {
+                first.content.push_str(&note);
+            }
+        }
+        self.messages = messages;
+        self.notices.push(format!(
+            "The chat history (about {history} tokens) was summarized to stay below {:.0}% of the context window.",
+            self.compaction_threshold * 100.0
+        ));
         Ok(())
     }
 
@@ -669,6 +1020,7 @@ mod tests {
     #[derive(Default)]
     struct FakeTools {
         calls: Arc<Mutex<Vec<(String, String)>>>,
+        output: Option<String>,
     }
 
     #[async_trait]
@@ -690,7 +1042,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((exposed_name.to_string(), args_json.to_string()));
-            Ok("fn old() {}".to_string())
+            Ok(self
+                .output
+                .clone()
+                .unwrap_or_else(|| "fn old() {}".to_string()))
         }
 
         fn describe(&self) -> String {
@@ -777,6 +1132,208 @@ mod tests {
                 .all(|message| message.tool_calls.is_empty())
         );
         assert_eq!(coder.messages.last().unwrap().content, EDIT);
+    }
+
+    #[tokio::test]
+    async fn large_tool_output_is_offloaded_and_can_be_read_back() {
+        let output: String = (1..=20_000).map(|line| format!("line {line}\n")).collect();
+        let backend = Arc::new(MockBackend::with_responses([
+            tool_reply("call_1", "fs__read"),
+            LlmResponse {
+                tool_calls: vec![ToolCallRequest {
+                    id: "call_2".into(),
+                    name: READ_TOOL.into(),
+                    arguments: r#"{"id": "tool-1", "pattern": "^line 12345$"}"#.into(),
+                }],
+                ..Default::default()
+            },
+            text_reply(EDIT),
+        ]));
+        let (temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+        coder.offload = OffloadStore::new(temp.path().join("offload"));
+        coder.mcp = Some(Box::new(FakeTools {
+            output: Some(output.clone()),
+            calls: calls.clone(),
+        }));
+        coder.model.context_window = 65_536;
+        coder.send("rename the function").await.unwrap();
+
+        let requests = backend.requests.lock().unwrap();
+        let reference = &requests[1].last().unwrap().content;
+        assert!(context::is_offloaded(reference));
+        assert!(reference.starts_with("[Offloaded to `tool-1`"));
+        assert!(estimate_tokens(reference) < PREVIEW_TOKENS + 200);
+        assert_eq!(
+            fs::read_to_string(temp.path().join("offload").join("tool-1.txt")).unwrap(),
+            output
+        );
+        let tool_requests = backend.tool_requests.lock().unwrap();
+        assert_eq!(tool_requests[0].len(), 1);
+        assert!(tool_requests[1].iter().any(|spec| spec.name == READ_TOOL));
+        let read = requests[2].last().unwrap();
+        assert_eq!(read.tool_call_id.as_deref(), Some("call_2"));
+        assert!(read.content.starts_with("12345: line 12345\n"));
+        assert_eq!(calls.lock().unwrap().len(), 1, "the reader is not an MCP call");
+        assert_eq!(coder.notices.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn large_tool_output_is_truncated_to_the_context_window() {
+        let backend = Arc::new(MockBackend::with_responses([
+            tool_reply("call_1", "fs__read"),
+            text_reply(EDIT),
+        ]));
+        let (_temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+        coder.mcp = Some(Box::new(FakeTools {
+            output: Some("x".repeat(400_000)),
+            ..Default::default()
+        }));
+        coder.model.context_window = 65_536;
+        coder.tool_offload_tokens = 0;
+        coder.send("rename the function").await.unwrap();
+
+        let requests = backend.requests.lock().unwrap();
+        let result = requests[1].last().unwrap();
+        assert_eq!(result.role, "tool");
+        assert!(result.content.contains("tool output truncated"));
+        assert!(messages_tokens(&requests[1]) <= 65_536 * 3 / 4 + 100);
+        assert_eq!(coder.notices.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn context_window_error_after_tool_call_shrinks_tool_output_and_retries() {
+        let backend = Arc::new(MockBackend::with_responses([
+            tool_reply("call_1", "fs__read"),
+            text_reply(EDIT),
+        ]));
+        *backend.error_at.lock().unwrap() = Some((1, r#"request (117570 tokens) exceeds the available context size (65536 tokens), try increasing it"#.to_string()));
+        let (temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+        coder.mcp = Some(Box::new(FakeTools {
+            output: Some("x".repeat(200_000)),
+            ..Default::default()
+        }));
+        coder.model.context_window = 1_000_000;
+        coder.tool_offload_tokens = 0;
+        coder.send("rename the function").await.unwrap();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+            "fn new() {}\n"
+        );
+        assert_eq!(coder.model.context_window, 65_536);
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        let before = estimate_tokens(&requests[1].last().unwrap().content);
+        let after = &requests[2].last().unwrap().content;
+        assert!(after.contains("tool output truncated"));
+        assert!(estimate_tokens(after) * 2 < before);
+        assert!(coder.notices.iter().any(|notice| notice.contains("MCP tool output")));
+    }
+
+    #[tokio::test]
+    async fn stale_tool_results_are_offloaded_near_the_context_limit() {
+        let backend = Arc::new(MockBackend::with_responses([
+            tool_reply("call_1", "fs__read"),
+            tool_reply("call_2", "fs__read"),
+            text_reply(EDIT),
+        ]));
+        let (temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+        coder.offload = OffloadStore::new(temp.path().join("offload"));
+        coder.mcp = Some(Box::new(FakeTools {
+            output: Some("y".repeat(16_000)),
+            ..Default::default()
+        }));
+        coder.tool_offload_tokens = 0;
+        let base = messages_tokens(&coder.format_messages()) + coder.mcp_tool_tokens();
+        // Two results (4000 tokens each) cross the threshold, one does not.
+        coder.model.context_window = ((base + 6_000) as f64 / 0.85) as usize;
+        coder.send("rename the function").await.unwrap();
+
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        let third = &requests[2];
+        let results: Vec<_> = third.iter().filter(|message| message.role == "tool").collect();
+        assert_eq!(results.len(), 2);
+        assert!(context::is_offloaded(&results[0].content));
+        assert_eq!(results[1].content, "y".repeat(16_000));
+        assert!(messages_tokens(third) < messages_tokens(&requests[1]) + 1_000);
+        assert!(coder.notices.iter().any(|notice| notice.contains("older tool result")));
+        assert!(!coder.notices.iter().any(|notice| notice.contains("truncated")));
+    }
+
+    #[tokio::test]
+    async fn history_is_summarized_before_the_threshold_and_transcript_kept() {
+        let backend = Arc::new(MockBackend::new(["Partial summary.", "Short summary."]));
+        let (temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+        coder.offload = OffloadStore::new(temp.path().join("offload"));
+        coder.messages.push(ChatMessage::new("user", "needle: the port is 4711"));
+        coder.messages.push(ChatMessage::new("assistant", "z".repeat(40_000)));
+        let fixed = messages_tokens(&coder.format_messages()) - coder.history_tokens()
+            + coder.mcp_tool_tokens();
+        coder.model.context_window = fixed + 8_000;
+        coder.summarize_history().await.unwrap();
+
+        assert_eq!(coder.messages.len(), 1);
+        let summary = &coder.messages[0].content;
+        assert!(summary.starts_with(&format!("{SUMMARY_PREFIX}Short summary.")));
+        assert!(summary.contains("`history-1`"));
+        assert!(coder.offload.call(r#"{"id": "history-1", "pattern": "needle"}"#).contains("port is 4711"));
+        assert_eq!(coder.notices.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn send_compacts_proactively_when_the_new_turn_crosses_the_threshold() {
+        let backend = Arc::new(MockBackend::new(["Summary.", "Answer."]));
+        let mut coder = Coder::new(
+            std::env::temp_dir(),
+            ModelSettings::from_name("sonnet", None, None),
+            Box::new(backend.clone()),
+            None,
+        );
+        coder.stream = false;
+        coder.chat_mode = "ask".to_string();
+        coder.messages.push(ChatMessage::new("user", "earlier"));
+        coder.messages.push(ChatMessage::new("assistant", "earlier answer"));
+        coder.model.context_window = messages_tokens(&coder.format_messages()) + 100;
+
+        assert_eq!(coder.send(&"q".repeat(400)).await.unwrap(), "Answer.");
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2, "no rejected request was needed");
+        assert_eq!(coder.messages[0].content, format!("{SUMMARY_PREFIX}Summary."));
+        assert!(coder.notices[0].contains("compacted"));
+    }
+
+    #[tokio::test]
+    async fn token_estimates_are_calibrated_from_reported_usage() {
+        let backend = Arc::new(MockBackend::with_responses([LlmResponse {
+            text: "ok".into(),
+            prompt_tokens: 1,
+            ..Default::default()
+        }]));
+        let mut coder = Coder::new(
+            std::env::temp_dir(),
+            ModelSettings::from_name("sonnet", None, None),
+            Box::new(backend.clone()),
+            None,
+        );
+        coder.stream = false;
+        coder.chat_mode = "ask".to_string();
+        coder.send("hi").await.unwrap();
+        let estimated = messages_tokens(&backend.requests.lock().unwrap()[0]);
+        assert!(estimated > 2);
+        assert_eq!(coder.token_ratio, 0.5, "ratio is clamped");
+        coder.calibrate(estimated * 2, estimated);
+        assert_eq!(coder.token_ratio, 2.0);
+        assert_eq!(coder.real_tokens(100), 200);
+        assert_eq!(coder.estimated(200), 100);
+    }
+
+    #[test]
+    fn truncate_tool_output_keeps_short_text() {
+        assert_eq!(truncate_tool_output("short", 10), "short");
+        let truncated = truncate_tool_output(&"ä".repeat(100), 5);
+        assert!(truncated.starts_with(&"ä".repeat(20)));
+        assert!(truncated.contains("about 20 of 25 tokens omitted"));
     }
 
     #[tokio::test]

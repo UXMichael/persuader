@@ -2,6 +2,7 @@ mod args;
 mod coders;
 mod commands;
 mod config;
+mod context;
 mod history;
 mod io;
 mod llm;
@@ -185,6 +186,8 @@ async fn run() -> Result<()> {
     coder.test_cmd = args.test_cmd;
     coder.chat_mode = args.chat_mode.clone();
     coder.max_tool_calls = args.max_tool_calls;
+    coder.compaction_threshold = args.context_compaction_threshold;
+    coder.tool_offload_tokens = args.tool_offload_tokens;
     coder.tool_approver = Box::new(ConsoleToolApprover {
         yes_always: args.yes_always,
         pretty: args.pretty,
@@ -324,13 +327,29 @@ fn context_window_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> St
         "Context window: {} tokens",
         exceeded.context_size.unwrap_or(coder.model.context_window)
     ));
+    let files_tokens = crate::utils::estimate_tokens(&coder.context_text());
+    let history_tokens = coder.history_tokens();
+    let tool_tokens = coder.mcp_tool_tokens();
     lines.push(format!(
-        "Estimated chat context: {} tokens",
-        crate::utils::estimate_tokens(&coder.context_text())
+        "Estimated files and repository map: {files_tokens} tokens"
     ));
-    lines.push("Even with a compacted chat history the request does not fit.".to_string());
+    lines.push(format!("Estimated chat history: {history_tokens} tokens"));
+    if coder.mcp.is_some() {
+        lines.push(format!("Estimated MCP tool definitions: {tool_tokens} tokens"));
+    }
+    let known = files_tokens + history_tokens + tool_tokens;
+    if let Some(prompt) = exceeded.prompt_tokens.filter(|prompt| *prompt > known * 2) {
+        lines.push(format!(
+            "About {} tokens of the request are not explained by the chat; they most likely come from MCP tool output or the system prompt.",
+            prompt.saturating_sub(known)
+        ));
+    }
+    lines.push("Even after compacting the chat history and truncating MCP tool output the request does not fit.".to_string());
     lines.push("The last message was not added to the chat history. To reduce the context:".to_string());
     lines.push("- Use /drop to remove unneeded files from the chat".to_string());
+    if coder.mcp.is_some() {
+        lines.push("- Ask for smaller MCP tool results or disable MCP servers with large tools".to_string());
+    }
     lines.push("- Use /clear to clear the chat history".to_string());
     lines.push("- Lower --map-tokens or break your code into smaller files".to_string());
     lines.push("- For local servers, increase the context size (e.g. llama.cpp --ctx-size)".to_string());

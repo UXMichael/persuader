@@ -23,6 +23,12 @@ The summary *MUST* include the function names, libraries, packages that are bein
 The summary *MUST* include the filenames that are being referenced by the assistant inside the ```...``` fenced code blocks!
 The summaries *MUST NOT* include ```...``` fenced code blocks!
 
+The summary replaces the conversation, so the work must be able to continue from it alone. It *MUST* cover:
+- my overall goal and intent for this session and any constraints or preferences I stated,
+- the files, functions and artifacts that were created, changed or inspected,
+- important findings, decisions and results of tool calls or commands,
+- what is still open: the current task, unresolved errors and the next steps.
+
 Phrase the summary with the USER in first person, telling the ASSISTANT about the conversation.
 Write *as* the user.
 The user should refer to the assistant as *you*.

@@ -114,6 +114,14 @@ pub struct Args {
     pub mcp: bool,
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 10)]
     pub max_tool_calls: usize,
+    /// Fraction of the context window at which old tool context is offloaded
+    /// and the chat history is summarized.
+    #[arg(long, env = "PERSUADER_CONTEXT_COMPACTION_THRESHOLD", default_value_t = crate::context::DEFAULT_COMPACTION_THRESHOLD)]
+    pub context_compaction_threshold: f64,
+    /// Tool results larger than this many tokens are offloaded to files and
+    /// replaced by a preview (0 disables offloading).
+    #[arg(long, env = "PERSUADER_TOOL_OFFLOAD_TOKENS", default_value_t = crate::context::DEFAULT_OFFLOAD_TOKENS)]
+    pub tool_offload_tokens: usize,
     #[arg(skip)]
     pub mcp_servers: serde_json::Value,
 }

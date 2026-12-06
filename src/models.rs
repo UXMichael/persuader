@@ -502,4 +502,47 @@ mod tests {
         assert_eq!(model.weak_model, "vendor/unknown");
         assert!(model.use_repo_map);
     }
+
+    /// Dummy integration test: the default `.persuader.model.metadata.json`
+    /// of the project configures `openai/qwen/qwen3-coder-30b`.
+    #[test]
+    fn project_model_metadata_configures_the_default_model() {
+        const MODEL: &str = "openai/qwen/qwen3-coder-30b";
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let path = crate::model_info::default_metadata_files(root, Some(root))
+            .pop()
+            .unwrap();
+        assert_eq!(path, root.join(crate::model_info::METADATA_FILE));
+        assert!(path.is_file(), "missing {}", path.display());
+
+        let mut info = crate::model_info::ModelInfo::default();
+        info.merge_file(&path).unwrap();
+        assert_eq!(info.context_window(MODEL), Some(65_535));
+        let entry = info.get(MODEL).unwrap();
+        assert_eq!(entry["litellm_provider"], "openai");
+        assert_eq!(entry["mode"], "chat");
+        assert!(entry["max_output_tokens"].as_u64().unwrap() < 65_535);
+
+        assert_eq!(fallback_context_window(MODEL), 32_000);
+        crate::model_info::init(info);
+        let settings = ModelSettings::from_name_with_options(
+            MODEL,
+            Some(MODEL),
+            None,
+            Some(MODEL),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(settings.name, MODEL);
+        assert_eq!(settings.context_window, 65_535);
+        assert_eq!(settings.weak_model, MODEL);
+        assert_eq!(settings.editor_model, MODEL);
+        assert_eq!(settings.edit_format, "whole");
+        assert_eq!(settings.editor_edit_format, "whole");
+        assert!(settings.use_repo_map);
+        assert!(!settings.lazy);
+        assert!(!settings.overeager);
+        assert_eq!(settings.reminder, "sys");
+    }
 }

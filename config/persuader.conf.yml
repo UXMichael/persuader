@@ -18,6 +18,8 @@ auto-test: false
 attribute-commit-message-author: false
 chat-language: English
 max-chat-history-tokens: 0
+context-compaction-threshold: 0.85
+tool-offload-tokens: 20000
 show-diffs: false
 git-commit-verify: true
 
