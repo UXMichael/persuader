@@ -412,6 +412,12 @@ impl Coder {
         messages
     }
 
+    fn collect_shell_commands(&mut self, text: &str) {
+        if self.suggest_shell_commands && !self.dry_run {
+            self.pending_shell_commands = shell::find_shell_commands(text);
+        }
+    }
+
     pub async fn send(&mut self, user_text: &str) -> Result<String> {
         self.pending_shell_commands.clear();
         self.last_diff.clear();
@@ -440,6 +446,7 @@ impl Coder {
             self.messages
                 .push(ChatMessage::new("assistant", &response.text));
             if self.chat_mode == "ask" || self.chat_mode == "architect" {
+                self.collect_shell_commands(&response.text);
                 return Ok(response.text);
             }
             match self.apply_response(&response.text) {
@@ -447,9 +454,7 @@ impl Coder {
                     if self.auto_commits && !self.dry_run {
                         self.auto_commit(&changed, user_text).await?;
                     }
-                    if self.suggest_shell_commands && !self.dry_run {
-                        self.pending_shell_commands = shell::find_shell_commands(&response.text);
-                    }
+                    self.collect_shell_commands(&response.text);
                     return Ok(response.text);
                 }
                 Err(error) => {
@@ -1019,9 +1024,13 @@ impl Coder {
             self.model.editor_edit_format.clone(),
         );
         let previous_mode = std::mem::replace(&mut self.chat_mode, "code".to_string());
+        let plan_commands = std::mem::take(&mut self.pending_shell_commands);
         let result = self
             .send(&format!("Implement the following plan:\n\n{plan}"))
             .await;
+        if self.pending_shell_commands.is_empty() {
+            self.pending_shell_commands = plan_commands;
+        }
         self.model.name = previous_name;
         self.model.edit_format = previous_format;
         self.chat_mode = previous_mode;
@@ -1432,6 +1441,29 @@ mod tests {
         coder.chat_mode = "ask".to_string();
         coder.send("hi").await.unwrap();
         assert!(backend.tool_requests.lock().unwrap()[0].is_empty());
+    }
+
+    #[tokio::test]
+    async fn ask_mode_collects_suggested_shell_commands() {
+        let backend = Arc::new(MockBackend::new([
+            "Run this:\n```bash\ncargo test\n```",
+            "```bash\ncargo test\n```",
+        ]));
+        let mut coder = Coder::new(
+            std::env::temp_dir(),
+            ModelSettings::from_name("sonnet", None, None),
+            Box::new(backend.clone()),
+            None,
+        );
+        coder.stream = false;
+        coder.chat_mode = "ask".to_string();
+        coder.send("how do I test?").await.unwrap();
+        assert_eq!(coder.pending_shell_commands.len(), 1);
+        assert_eq!(coder.pending_shell_commands[0].command, "cargo test");
+
+        coder.suggest_shell_commands = false;
+        coder.send("again").await.unwrap();
+        assert!(coder.pending_shell_commands.is_empty());
     }
 
     #[tokio::test]

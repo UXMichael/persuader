@@ -542,15 +542,23 @@ async fn follow_up_after_response(
 
     if !coder.pending_shell_commands.is_empty() {
         let commands = std::mem::take(&mut coder.pending_shell_commands);
-        if io.confirm_ask_explicit(&format!(
-            "Run {} suggested shell command(s)?",
+        io.tool_output(&format!(
+            "{} suggested shell command(s) shown dimmed: press Right to accept (then edit or Enter to run), Enter on an empty line skips, Ctrl-C skips the rest.",
             commands.len()
-        ))? {
-            let mut outputs = Vec::new();
-            for command in commands {
-                let output = run_shell_command(&command.shell, &command.command, &coder.root, io)?;
-                outputs.push((command.command, output));
+        ));
+        let mut outputs = Vec::new();
+        for command in commands {
+            let Some(line) = io.suggest_input(&format!("{}> ", command.shell), &command.command)? else {
+                break;
+            };
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
             }
+            let output = run_shell_command(&command.shell, line, &coder.root, io)?;
+            outputs.push((line.to_string(), output));
+        }
+        if !outputs.is_empty() {
             let transcript = outputs
                 .iter()
                 .map(|(command, output)| format!("$ {command}\n{output}"))

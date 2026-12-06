@@ -1,0 +1,217 @@
+# Persuader Configuration Template
+# 
+# Copy this file to `.persuader.conf.yml` in your project root or
+# `~/.config/persuader/persuader.conf.yml` for global defaults.
+#
+# Project-level settings override user-level settings.
+
+# ============================================================
+# LLM Model Settings
+# ============================================================
+
+# The LLM model to use (provider/model format)
+# Examples:
+#   anthropic/claude-3-5-sonnet
+#   openai/gpt-4o
+#   google/gemini-2.0-flash
+#   ollama/llama3
+model: "anthropic/claude-3-5-sonnet"
+
+# Cheaper model used for auxiliary tasks (defaults to the model's own weak model)
+# weak-model: haiku
+
+# Model used to apply the architect's plan to files
+# editor-model: sonnet
+
+# Chat mode (default: code)
+# chat-mode: code
+
+# How the model proposes file changes:
+# "diff", "udiff", "whole", "diff-fenced" or "editor-diff"
+# edit-format: diff
+
+# Edit format used by the editor model (defaults to edit-format)
+# editor-edit-format: editor-diff
+
+# Extra model behavior flags (default: false)
+# lazy: false
+# overeager: false
+
+# LLM request timeout in seconds (default: 120)
+# timeout: 120
+
+# File encoding used when reading and writing files
+# encoding: utf-8
+
+# ============================================================
+# API Credentials
+# ============================================================
+# Set API keys via environment variables so credentials are not
+# stored in a config file:
+#
+#   export ANTHROPIC_API_KEY="sk-ant-..."
+#   export OPENAI_API_KEY="sk-..."
+#   export GEMINI_API_KEY="..."
+#   export OLLAMA_HOST="http://localhost:11434"
+#
+# They can also be set in this file (not recommended):
+#   api-key: "..."
+#   api-base: "..."
+#   openai-api-key: "..."
+#   anthropic-api-key: "..."
+
+# ============================================================
+# Context
+# ============================================================
+
+# Files to add to the chat context for every run (editable)
+# file:
+#   - src/main.rs
+#   - Cargo.toml
+
+# Files to include in the context read-only
+# read:
+#   - README.md
+
+# Repository map size in tokens (default: 1024)
+# map-tokens: 1024
+
+# JSON file with model metadata (context window, ...) in the LiteLLM format
+# model-metadata-file: model-info.json
+
+# Maximum chat history tokens (0 = unlimited, default: 0)
+# max-chat-history-tokens: 0
+
+# Fraction of the context window at which old tool context is offloaded
+# and the chat history is summarized (default: 0.85)
+# context-compaction-threshold: 0.85
+
+# Tool results larger than this many tokens are offloaded to files and
+# replaced by a preview (0 disables offloading)
+# tool-offload-tokens: 20000
+
+# ============================================================
+# MCP (Model Context Protocol) Servers
+# ============================================================
+
+# Enable MCP tool support (default: true)
+# mcp: true
+
+# Maximum number of tool calls per turn (default: 10)
+# max-tool-calls: 10
+
+# Define MCP servers to connect to. Each server can be:
+#
+# 1. **Stdio** - runs a local process
+#    command: (string) - executable to run
+#    args: (list) - command-line arguments
+#    env: (map) - environment variables for the process
+#
+# 2. **HTTP (Streamable)** - connects to an HTTP endpoint
+#    url: (string) - server URL
+#    headers: (map) - HTTP headers
+#    type: http (optional, default when url is present)
+#
+# 3. **SSE** - connects via Server-Sent Events
+#    url: (string) - server URL
+#    headers: (map) - HTTP headers
+#    type: sse
+#
+# Examples:
+#
+# mcp_servers:
+#   # Local filesystem server (stdio)
+#   filesystem:
+#     command: npx
+#     args:
+#       - -y
+#       - "@modelcontextprotocol/server-filesystem"
+#       - /path/to/project
+#     env:
+#       FOO: bar
+#
+#   # Remote HTTP server (streamable)
+#   docs:
+#     url: https://example.com/mcp
+#     headers:
+#       Authorization: "Bearer your-token-here"
+#
+#   # SSE server
+#   ide:
+#     type: sse
+#     url: http://127.0.0.1:64522/sse
+#     headers:
+#       X-Project: /path/to/project
+#
+mcp_servers: {}
+
+# ============================================================
+# Output / Display
+# ============================================================
+
+# Enable pretty-printed output with syntax highlighting (default: true)
+# pretty: true
+
+# Stream model responses as they arrive (default: true)
+# stream: true
+
+# Verbose logging (default: false)
+# verbose: false
+
+# Show the diffs applied to files (default: false)
+# show-diffs: false
+
+# Maximum number of reflection rounds (default: 3)
+# max-reflections: 3
+
+# Suggest shell commands in the chat (default: true)
+# suggest-shell-commands: true
+
+# Language for chat messages (default: English)
+# chat-language: English
+
+# ============================================================
+# Testing
+# ============================================================
+
+# Run tests after changes (default: false)
+# auto-test: false
+
+# Command to run for tests (e.g. "cargo test")
+# test-cmd: cargo test
+
+# ============================================================
+# Git Integration
+# ============================================================
+
+# Use git for repository operations (default: true)
+# git: true
+
+# Auto-commit changes made by the coder (default: true)
+# auto-commits: true
+
+# Also commit files that were already dirty before the run (default: false)
+# dirty-commits: false
+
+# Verify changes before committing (default: true)
+# git-commit-verify: true
+
+# Attribute the commit message with the model author (default: false)
+# attribute-commit-message-author: false
+
+# Custom prompt for commit message generation
+# commit-prompt: "Write a concise commit message for these changes"
+
+# Preview changes without committing (default: false)
+# dry-run: false
+
+# Skip confirmation prompts (default: false)
+# yes-always: false
+
+# ============================================================
+# History
+# ============================================================
+
+# Input and chat history file locations
+# input-history-file: ~/.persuader/input-history
+# chat-history-file: ~/.persuader/chat-history
