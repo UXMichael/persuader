@@ -270,6 +270,256 @@ impl ToolCallAccumulator {
     }
 }
 
+fn normalize_tool_name(name: &str) -> String {
+    name.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+/// Maps a tool name as written by the model (e.g. `jetbrains_execute_tool`,
+/// `jetbrains/execute_tool` or `execute_tool`) to an offered tool.
+pub fn resolve_tool_name(name: &str, tools: &[ToolSpec]) -> Option<String> {
+    let name = name.trim();
+    if let Some(tool) = tools.iter().find(|tool| tool.name == name) {
+        return Some(tool.name.clone());
+    }
+    let wanted = normalize_tool_name(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let unique = |matches: Vec<&ToolSpec>| (matches.len() == 1).then(|| matches[0].name.clone());
+    unique(
+        tools
+            .iter()
+            .filter(|tool| normalize_tool_name(&tool.name) == wanted)
+            .collect(),
+    )
+    .or_else(|| {
+        let suffix = format!("_{wanted}");
+        unique(
+            tools
+                .iter()
+                .filter(|tool| normalize_tool_name(&tool.name).ends_with(&suffix))
+                .collect(),
+        )
+    })
+}
+
+/// Repairs the names of native tool calls that do not match an offered tool.
+pub fn resolve_tool_calls(calls: &mut [ToolCallRequest], tools: &[ToolSpec]) {
+    for call in calls {
+        if let Some(name) = resolve_tool_name(&call.name, tools) {
+            call.name = name;
+        }
+    }
+}
+
+fn arguments_string(value: Option<&serde_json::Value>) -> String {
+    match value {
+        None | Some(serde_json::Value::Null) => "{}".to_string(),
+        Some(serde_json::Value::String(text)) => {
+            match serde_json::from_str::<serde_json::Value>(text) {
+                Ok(parsed) if parsed.is_object() => parsed.to_string(),
+                _ => text.clone(),
+            }
+        }
+        Some(value) => value.to_string(),
+    }
+}
+
+/// Reads tool calls from a JSON value like `{"name": .., "arguments": {..}}`,
+/// `{"function": {"name": .., "arguments": ..}}` or a list of those.
+fn json_tool_calls(value: &serde_json::Value, tools: &[ToolSpec]) -> Option<Vec<(String, String)>> {
+    match value {
+        serde_json::Value::Array(items) if !items.is_empty() => items
+            .iter()
+            .map(|item| json_tool_calls(item, tools))
+            .collect::<Option<Vec<_>>>()
+            .map(|calls| calls.into_iter().flatten().collect()),
+        serde_json::Value::Object(map) => {
+            if let Some(calls) = map.get("tool_calls") {
+                return json_tool_calls(calls, tools);
+            }
+            if let Some(function) = map.get("function").filter(|value| value.is_object()) {
+                return json_tool_calls(function, tools);
+            }
+            let name = map
+                .get("name")
+                .or_else(|| map.get("tool"))
+                .or_else(|| map.get("tool_name"))
+                .and_then(serde_json::Value::as_str)?;
+            let name = resolve_tool_name(name, tools)?;
+            let arguments = map
+                .get("arguments")
+                .or_else(|| map.get("parameters"))
+                .or_else(|| map.get("args"))
+                .or_else(|| map.get("input"));
+            Some(vec![(name, arguments_string(arguments))])
+        }
+        _ => None,
+    }
+}
+
+/// Parses the Qwen3/XML style `<function=name><parameter=key>value</parameter></function>`.
+fn xml_tool_call(body: &str, tools: &[ToolSpec]) -> Option<(String, String)> {
+    let function = regex::Regex::new(r"(?s)<function=([^>\s]+)\s*>(.*?)(?:</function>|$)").ok()?;
+    let captures = function.captures(body)?;
+    let name = resolve_tool_name(&captures[1], tools)?;
+    let parameter =
+        regex::Regex::new(r"(?s)<parameter=([^>\s]+)\s*>\s*(.*?)\s*</parameter>").ok()?;
+    let mut arguments = serde_json::Map::new();
+    for parameter in parameter.captures_iter(&captures[2]) {
+        let raw = &parameter[2];
+        let value = match serde_json::from_str::<serde_json::Value>(raw) {
+            Ok(value) if !value.is_string() && !value.is_number() => value,
+            _ => serde_json::Value::String(raw.to_string()),
+        };
+        arguments.insert(parameter[1].to_string(), value);
+    }
+    Some((name, serde_json::Value::Object(arguments).to_string()))
+}
+
+/// Rewrites native tool exchanges as plain assistant/user text. Servers like
+/// LM Studio fail ("does not match the expected peg-native format") when a
+/// request without tools contains tool messages and the model keeps calling
+/// tools; plain text plus a final instruction makes the model answer.
+pub fn flatten_tool_history(messages: &[ChatMessage], instruction: &str) -> Vec<ChatMessage> {
+    let mut flat: Vec<ChatMessage> = Vec::new();
+    for message in messages {
+        if !message.tool_calls.is_empty() {
+            let mut content = message.content.trim().to_string();
+            for call in &message.tool_calls {
+                if !content.is_empty() {
+                    content.push('\n');
+                }
+                content.push_str(&format!("[Called tool `{}` with {}]", call.name, call.arguments));
+            }
+            flat.push(ChatMessage::new("assistant", content));
+        } else if message.role == "tool" {
+            let text = format!("Tool result:\n{}", message.content);
+            match flat.last_mut() {
+                Some(last) if last.role == "user" && last.content.starts_with("Tool result:") => {
+                    last.content.push_str("\n\n");
+                    last.content.push_str(&text);
+                }
+                _ => flat.push(ChatMessage::new("user", text)),
+            }
+        } else {
+            flat.push(message.clone());
+        }
+    }
+    match flat.last_mut() {
+        Some(last) if last.role == "user" => {
+            last.content.push_str("\n\n");
+            last.content.push_str(instruction);
+        }
+        _ => flat.push(ChatMessage::new("user", instruction)),
+    }
+    flat
+}
+
+/// Whether `error` is a server-side failure to parse the model's tool call
+/// output (e.g. LM Studio's peg-native parser).
+pub fn is_tool_format_error(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}").to_ascii_lowercase();
+    text.contains("peg-native")
+        || text.contains("does not match the expected")
+        || text.contains("failed to parse tool call")
+}
+
+/// Finds JSON tool call objects embedded in prose (outside code fences).
+fn embedded_json_tool_calls(text: &str, tools: &[ToolSpec]) -> (String, Vec<(String, String)>) {
+    let mut calls = Vec::new();
+    if !["\"name\"", "\"function\"", "\"tool"].iter().any(|key| text.contains(key)) {
+        return (text.to_string(), calls);
+    }
+    let mut ranges = Vec::new();
+    let mut position = 0;
+    while let Some(offset) = text[position..].find(['{', '[']) {
+        let start = position + offset;
+        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<serde_json::Value>();
+        match values.next() {
+            Some(Ok(value)) => {
+                let end = start + values.byte_offset();
+                if let Some(found) = json_tool_calls(&value, tools) {
+                    calls.extend(found);
+                    ranges.push(start..end);
+                    position = end;
+                    continue;
+                }
+                position = start + 1;
+            }
+            _ => position = start + 1,
+        }
+    }
+    let mut remaining = text.to_string();
+    for range in ranges.into_iter().rev() {
+        remaining.replace_range(range, "");
+    }
+    (remaining, calls)
+}
+
+/// Tool calls a model wrote into its text instead of using the native tool
+/// call protocol (which some servers fail to recognize). Returns the text
+/// without the tool calls and the calls; only names of offered tools are
+/// accepted.
+pub fn extract_text_tool_calls(text: &str, tools: &[ToolSpec]) -> (String, Vec<ToolCallRequest>) {
+    if tools.is_empty() {
+        return (text.to_string(), Vec::new());
+    }
+    let patterns = [
+        r"(?s)<tool_call>\s*(.*?)\s*(?:</tool_call>|$)",
+        r"(?s)<\|tool_call\|>\s*(.*?)\s*(?:<\|/tool_call\|>|$)",
+        r"(?s)```(?:json|tool_call|tool_code)?[ \t]*\r?\n\s*(.*?)\s*```",
+    ];
+    let mut calls = Vec::new();
+    let mut remaining = text.to_string();
+    for pattern in patterns {
+        let Ok(regex) = regex::Regex::new(pattern) else {
+            continue;
+        };
+        let mut found = Vec::new();
+        for captures in regex.captures_iter(&remaining) {
+            let body = captures[1].trim();
+            let parsed = serde_json::from_str::<serde_json::Value>(body)
+                .ok()
+                .and_then(|value| json_tool_calls(&value, tools))
+                .or_else(|| xml_tool_call(body, tools).map(|call| vec![call]));
+            if let Some(parsed) = parsed {
+                found.push(captures.get(0).unwrap().range());
+                calls.extend(parsed);
+            }
+        }
+        for range in found.into_iter().rev() {
+            remaining.replace_range(range, "");
+        }
+    }
+    if calls.is_empty() {
+        let (text, found) = embedded_json_tool_calls(&remaining, tools);
+        if found.is_empty() {
+            if let Some(call) = xml_tool_call(&remaining, tools) {
+                calls.push(call);
+                remaining.clear();
+            }
+        } else {
+            calls = found;
+            remaining = text;
+        }
+    }
+    let calls = calls
+        .into_iter()
+        .enumerate()
+        .map(|(position, (name, arguments))| ToolCallRequest {
+            id: format!("text_call_{position}"),
+            name,
+            arguments,
+        })
+        .collect();
+    (remaining.trim().to_string(), calls)
+}
+
 #[async_trait]
 pub trait LlmBackend: Send + Sync {
     async fn send(
@@ -507,6 +757,82 @@ impl<T: LlmBackend> LlmBackend for std::sync::Arc<T> {
 mod tests {
     use super::*;
     use liter_llm::types::StreamFunctionCall;
+
+    fn ide_tools() -> Vec<ToolSpec> {
+        vec![ToolSpec {
+            name: "jetbrains__execute_tool".into(),
+            description: None,
+            parameters: serde_json::json!({"type": "object"}),
+        }]
+    }
+
+    #[test]
+    fn resolves_tool_names_written_by_models() {
+        let tools = ide_tools();
+        for name in ["jetbrains__execute_tool", "jetbrains_execute_tool", "jetbrains/execute_tool", "execute_tool"] {
+            assert_eq!(resolve_tool_name(name, &tools).as_deref(), Some("jetbrains__execute_tool"), "{name}");
+        }
+        assert_eq!(resolve_tool_name("tool", &tools), Some("jetbrains__execute_tool".into()));
+        assert_eq!(resolve_tool_name("read_file", &tools), None);
+    }
+
+    #[test]
+    fn extracts_tool_calls_from_text() {
+        let tools = ide_tools();
+        let expected = r#"{"command":"list_directory_tree --maxDepth 2"}"#;
+        let texts = [
+            r#"{"name": "jetbrains_execute_tool", "arguments": {"command": "list_directory_tree --maxDepth 2"}}"#.to_string(),
+            "Sure.\n<tool_call>\n{\"name\": \"jetbrains__execute_tool\", \"arguments\": {\"command\": \"list_directory_tree --maxDepth 2\"}}\n</tool_call>".to_string(),
+            "Sure.\n```json\n{\"name\": \"jetbrains_execute_tool\", \"arguments\": \"{\\\"command\\\": \\\"list_directory_tree --maxDepth 2\\\"}\"}\n```".to_string(),
+            "I will call it.\n<tools>\n{\"name\": \"jetbrains_execute_tool\", \"arguments\": {\"command\": \"list_directory_tree --maxDepth 2\"}}\n</tools>".to_string(),
+            "<tool_call>\n<function=jetbrains__execute_tool>\n<parameter=command>\nlist_directory_tree --maxDepth 2\n</parameter>\n</function>\n</tool_call>".to_string(),
+        ];
+        for text in texts {
+            let (_, calls) = extract_text_tool_calls(&text, &tools);
+            assert_eq!(calls.len(), 1, "{text}");
+            assert_eq!(calls[0].name, "jetbrains__execute_tool");
+            assert_eq!(calls[0].arguments, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn keeps_plain_text_and_unknown_tools() {
+        let tools = ide_tools();
+        let text = "Use `{\"a\": 1}` and {\"name\": \"other_tool\", \"arguments\": {}}.";
+        let (rest, calls) = extract_text_tool_calls(text, &tools);
+        assert!(calls.is_empty());
+        assert_eq!(rest, text);
+        assert!(extract_text_tool_calls(text, &[]).1.is_empty());
+    }
+
+    #[test]
+    fn flattens_tool_history_into_text() {
+        let call = ToolCallRequest {
+            id: "call_0".into(),
+            name: "jetbrains__execute_tool".into(),
+            arguments: "{}".into(),
+        };
+        let messages = vec![
+            ChatMessage::new("user", "question"),
+            ChatMessage::assistant_tool_calls("", vec![call]),
+            ChatMessage::tool_result("call_0", "tree"),
+        ];
+        let flat = flatten_tool_history(&messages, "Answer now.");
+        assert_eq!(flat.len(), 3);
+        assert!(flat.iter().all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none()));
+        assert_eq!(flat[1].role, "assistant");
+        assert_eq!(flat[2].role, "user");
+        assert!(flat[2].content.contains("tree") && flat[2].content.ends_with("Answer now."));
+    }
+
+    #[test]
+    fn detects_tool_format_errors() {
+        let error = anyhow::anyhow!(
+            r#"LLM stream failed: bad request: {{"code":500,"message":"The model produced output that does not match the expected peg-native format"}}"#
+        );
+        assert!(is_tool_format_error(&error));
+        assert!(!is_tool_format_error(&anyhow::anyhow!("connection refused")));
+    }
 
     fn spec() -> ToolSpec {
         ToolSpec {

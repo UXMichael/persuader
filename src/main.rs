@@ -5,6 +5,8 @@ mod config;
 mod context;
 mod history;
 mod io;
+#[cfg(test)]
+mod live_tests;
 mod llm;
 mod mcp;
 mod mcp_sse;

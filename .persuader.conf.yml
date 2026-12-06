@@ -1,0 +1,49 @@
+# User defaults for persuader. This file is created in your user config
+# directory on first run and can be edited without administrator privileges.
+# Project-level ..persuader.conf.yml settings override these values.
+# yaml-language-server: $schema=https://www.schemastore.org/persuader-0.82.json
+openai-api-base: http://localhost:1234/v1
+
+# Beliebiger Dummy-Key (verhindert 'Missing API key' Validierungsfehler von LiteLLM)
+openai-api-key: "sk-lm-GHoZ4srt:JDtqpUJ8FwHdOmQRxYvg"
+model: openai/meta/muse-glimmer
+editor-model: openai/meta/muse-glimmer
+weak-model: openai/meta/muse-glimmer
+# Seconds to wait for the LLM (for streams: max silence between chunks,
+# including prompt processing before the first token). Local models need more.
+timeout: 600
+
+auto-commits: true
+dirty-commits: false
+dry-run: false
+git: true
+map-tokens: 1024
+yes-always: false
+stream: true
+pretty: true
+max-reflections: 3
+suggest-shell-commands: true
+auto-test: false
+attribute-commit-message-author: false
+chat-language: English
+max-chat-history-tokens: 0
+show-diffs: false
+git-commit-verify: true
+
+# MCP servers for testing (JetBrains IDE MCP server).
+# `type: sse` uses the legacy HTTP+SSE transport; omit `type` (or use
+# `type: http`) for Streamable HTTP, e.g. http://127.0.0.1:64522/stream
+mcp_servers:
+  jetbrains:
+    type: sse
+    url: http://127.0.0.1:64522/sse
+    headers:
+      IJ_MCP_SERVER_PROJECT_PATH: "C:/Users/sir_v/RustroverProjects/Persuador"
+
+# Add files for every project with:
+# file:
+#   - src/main.rs
+# read:
+#   - README.md
+# Set API keys with provider environment variables so credentials are not
+# stored in a config file.

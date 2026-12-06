@@ -314,7 +314,10 @@ const EDITOR_MODEL_DEFAULTS: &[EditorModelDefaults] = &[
 ];
 
 pub fn resolve_model(name: &str) -> String {
-    let key = name.trim().to_ascii_lowercase();
+    // Aliases are case-insensitive, other names keep their case: local
+    // servers like Lemonade match model ids case-sensitively.
+    let trimmed = name.trim();
+    let key = trimmed.to_ascii_lowercase();
     let alias = match key.as_str() {
         "sonnet" => "anthropic/claude-sonnet-4-6",
         "opus" => "anthropic/claude-opus-4-7",
@@ -342,15 +345,16 @@ pub fn resolve_model(name: &str) -> String {
         "grok3" | "grok" => "xai/grok-3-beta",
         "quasar" => "openrouter/openrouter/quasar-alpha",
         "optimus" => "openrouter/openrouter/optimus-alpha",
-        other => other,
+        _ => trimmed,
     };
-    if alias.contains('/') || alias.starts_with("gpt-") || alias.starts_with('o') {
+    let lower = alias.to_ascii_lowercase();
+    if lower.contains('/') || lower.starts_with("gpt-") || lower.starts_with('o') {
         alias.to_string()
-    } else if alias.starts_with("claude-") {
+    } else if lower.starts_with("claude-") {
         format!("anthropic/{alias}")
-    } else if alias.starts_with("deepseek-") {
+    } else if lower.starts_with("deepseek-") {
         format!("deepseek/{alias}")
-    } else if alias.starts_with("gemini-") {
+    } else if lower.starts_with("gemini-") {
         format!("gemini/{alias}")
     } else {
         alias.to_string()
@@ -478,6 +482,11 @@ mod tests {
         );
         assert_eq!(resolve_model("opus"), "anthropic/claude-opus-4-7");
         assert_eq!(resolve_model("vendor/custom"), "vendor/custom");
+        assert_eq!(
+            resolve_model("openai/qwen3.8-dflash2-27b-FLM"),
+            "openai/qwen3.8-dflash2-27b-FLM"
+        );
+        assert_eq!(resolve_model(" Sonnet "), "anthropic/claude-sonnet-4-6");
     }
 
     #[test]

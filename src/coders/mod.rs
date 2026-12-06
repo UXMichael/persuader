@@ -15,6 +15,7 @@ use crate::context::{
 use crate::history::ChatSummary;
 use crate::llm::{
     ChatMessage, ContextWindowExceeded, LlmBackend, LlmResponse, ToolCallRequest, ToolSpec,
+    extract_text_tool_calls, flatten_tool_history, is_tool_format_error, resolve_tool_calls,
 };
 use crate::mcp::ToolExecutor;
 use crate::models::ModelSettings;
@@ -25,6 +26,7 @@ use crate::utils::{estimate_tokens, model_path, resolve_path};
 use similar::TextDiff;
 
 pub const TOOL_DECLINED: &str = "User declined the tool call";
+const TOOL_LIMIT_INSTRUCTION: &str = "No more tool calls are possible. Answer now using the tool results above; do not call any tool.";
 
 /// Smallest size (in estimated tokens) a tool result is truncated to.
 const MIN_TOOL_RESULT_TOKENS: usize = 256;
@@ -660,27 +662,40 @@ impl Coder {
     async fn complete(&mut self, mut messages: Vec<ChatMessage>) -> Result<LlmResponse> {
         let mut calls_made = 0;
         let mut shrinks = 0;
+        let mut flattened = false;
         loop {
             let specs = self.tool_specs();
             let spec_tokens = tool_specs_tokens(&specs);
             self.evict_stale_context(&mut messages, spec_tokens, false);
-            let tools: &[ToolSpec] = if calls_made < self.max_tool_calls {
+            let tools: &[ToolSpec] = if calls_made < self.max_tool_calls && !flattened {
                 &specs
             } else {
                 &[]
             };
+            if tools.is_empty() && messages.iter().any(|message| !message.tool_calls.is_empty()) {
+                messages = flatten_tool_history(&messages, TOOL_LIMIT_INSTRUCTION);
+            }
             let callback = self.stream.then(|| {
                 Box::new(|chunk: String| {
                     print!("{chunk}");
                     let _ = std::io::Write::flush(&mut std::io::stdout());
                 }) as Box<dyn FnMut(String) + Send>
             });
-            let response = match self
+            let mut response = match self
                 .backend
                 .send(&self.model.name, &messages, tools, self.stream, callback)
                 .await
             {
                 Ok(response) => response,
+                Err(error) if !flattened && !tools.is_empty() && is_tool_format_error(&error) => {
+                    // The server could not parse a tool call; retry once with
+                    // the tool history as plain text and no tools.
+                    flattened = true;
+                    self.notices.push(format!(
+                        "The server could not parse the model's tool call ({error:#}); retried without tools."
+                    ));
+                    continue;
+                }
                 Err(error) => {
                     let Some(exceeded) = error.downcast_ref::<ContextWindowExceeded>().cloned()
                     else {
@@ -716,8 +731,22 @@ impl Coder {
                 response.prompt_tokens as usize,
                 messages_tokens(&messages) + tool_specs_tokens(tools),
             );
+            if response.tool_calls.is_empty() {
+                let (text, calls) = extract_text_tool_calls(&response.text, tools);
+                if !calls.is_empty() {
+                    response.text = text;
+                    response.tool_calls = calls;
+                }
+            } else {
+                resolve_tool_calls(&mut response.tool_calls, tools);
+            }
             if tools.is_empty() || response.tool_calls.is_empty() {
                 return Ok(response);
+            }
+            for (position, call) in response.tool_calls.iter_mut().enumerate() {
+                if call.id.starts_with("text_call_") {
+                    call.id = format!("call_{}", calls_made + position);
+                }
             }
             if self.stream && !response.text.is_empty() {
                 println!();
