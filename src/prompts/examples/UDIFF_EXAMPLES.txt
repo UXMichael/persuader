@@ -1,0 +1,11 @@
+[user]
+Replace is_prime with a call to sympy.
+<<< message >>>
+[assistant]
+Ok, I will:
+
+1. Add an imports of sympy.
+2. Remove the is_prime() function.
+3. Replace the existing call to is_prime() with a call to sympy.isprime().
+
+Here are the diffs for those changes:

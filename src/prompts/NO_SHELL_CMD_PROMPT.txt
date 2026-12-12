@@ -1,0 +1,3 @@
+
+Keep in mind these details about the user's platform and environment:
+{platform}

@@ -1,0 +1,2 @@
+I added these files to the chat: {fnames}
+Let me know if there are others we should add.

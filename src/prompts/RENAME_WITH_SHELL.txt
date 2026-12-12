@@ -1,0 +1,1 @@
+To rename files which have been added to the chat, use shell commands at the end of your response.
