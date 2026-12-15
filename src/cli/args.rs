@@ -150,18 +150,18 @@ impl Args {
 
         let cwd = std::env::current_dir()?;
         let git_root = crate::repo::GitRepo::discover(&cwd).map(|repo| repo.root);
-        let config = crate::config::load_config(
+        let config = crate::cli::config::load_config(
             &cwd,
             git_root.as_deref(),
             initial.config.as_deref().map(Path::new),
         )?;
-        let (config_args, unknown) = crate::config::config_to_args(&config, &matches);
+        let (config_args, unknown) = crate::cli::config::config_to_args(&config, &matches);
         let mut combined = vec![raw_args[0].clone()];
         combined.extend(config_args.into_iter().map(OsString::from));
         combined.extend(raw_args.into_iter().skip(1));
         let mut args = Self::try_parse_from(combined)?;
         args.mcp_servers = config.get("mcp_servers").cloned().unwrap_or_default();
-        args.llm = crate::config::llm_config(&config)?;
+        args.llm = crate::cli::config::llm_config(&config)?;
         if args.verbose {
             for key in unknown {
                 eprintln!("Warning: ignoring unsupported config key `{key}`");
@@ -175,8 +175,8 @@ impl Args {
     /// `api_key`/`base_url` from the `[llm]` config table.
     pub fn credentials_for(&self, model: &str) -> (Option<String>, Option<String>) {
         let provider = model.split_once('/').map(|(provider, _)| provider);
-        let is_anthropic = provider == Some("anthropic")
-            || (provider.is_none() && model.contains("claude"));
+        let is_anthropic =
+            provider == Some("anthropic") || (provider.is_none() && model.contains("claude"));
         let is_openai = provider == Some("openai")
             || (provider.is_none()
                 && ["gpt-", "o1", "o3", "o4", "chatgpt"]
@@ -261,7 +261,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             args.credentials_for("openai/qwen/qwen3-coder-30b"),
-            (Some("sk-openai".into()), Some("http://localhost:1234/v1".into()))
+            (
+                Some("sk-openai".into()),
+                Some("http://localhost:1234/v1".into())
+            )
         );
         assert_eq!(
             args.credentials_for("anthropic/claude-sonnet-4-5"),
@@ -277,7 +280,10 @@ mod tests {
             "sk-openai",
         ])
         .unwrap();
-        assert_eq!(args.credentials_for("openai/gpt-4o").0.as_deref(), Some("generic"));
+        assert_eq!(
+            args.credentials_for("openai/gpt-4o").0.as_deref(),
+            Some("generic")
+        );
     }
 
     #[test]

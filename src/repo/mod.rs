@@ -1,3 +1,5 @@
+pub mod map;
+
 use anyhow::{Context, Result, anyhow};
 use gix::bstr::{BStr, BString, ByteSlice};
 use std::io::Read;
@@ -7,7 +9,10 @@ use std::process::Command;
 const FALLBACK_NAME: &str = "Persuader";
 const FALLBACK_EMAIL: &str = "persuader@localhost";
 
-type StagedPath = (String, Option<(gix::ObjectId, gix::object::tree::EntryKind)>);
+type StagedPath = (
+    String,
+    Option<(gix::ObjectId, gix::object::tree::EntryKind)>,
+);
 
 #[derive(Debug, Clone)]
 pub struct GitRepo {
@@ -111,7 +116,12 @@ impl GitRepo {
             } else {
                 worktree_content(&mut pipeline, &self.root, rela_path.as_ref(), &index)?
             };
-            output.push_str(&unified_diff(&rela_path.to_str_lossy(), &old, &new, removed));
+            output.push_str(&unified_diff(
+                &rela_path.to_str_lossy(),
+                &old,
+                &new,
+                removed,
+            ));
         }
         Ok(output)
     }
@@ -182,11 +192,7 @@ impl GitRepo {
 
     /// Adds the worktree state of `paths` to the index, like `git add -- <paths>`,
     /// and returns the resulting object for each path (`None` if it was deleted).
-    fn stage(
-        &self,
-        repo: &gix::Repository,
-        paths: &[String],
-    ) -> Result<Vec<StagedPath>> {
+    fn stage(&self, repo: &gix::Repository, paths: &[String]) -> Result<Vec<StagedPath>> {
         use gix::index::entry::{Flags, Mode, Stage, Stat};
 
         let snapshot = repo.index_or_empty()?;
@@ -315,10 +321,7 @@ impl GitRepo {
             .ok_or_else(|| anyhow!("the repository has no worktree"))?;
         let relative = self.relative_path(path);
         let index = repo.index_or_empty()?;
-        if index
-            .entry_by_path(relative.as_bytes().as_bstr())
-            .is_some()
-        {
+        if index.entry_by_path(relative.as_bytes().as_bstr()).is_some() {
             return Ok(false);
         }
         let mut excludes = worktree.excludes(None)?;
@@ -413,7 +416,10 @@ mod tests {
         fs::write(temp.path().join("staged.txt"), "before\n").unwrap();
         let initial = repo
             .commit(
-                &[temp.path().join("edited.txt"), temp.path().join("staged.txt")],
+                &[
+                    temp.path().join("edited.txt"),
+                    temp.path().join("staged.txt"),
+                ],
                 "initial",
             )
             .unwrap()
@@ -444,7 +450,10 @@ mod tests {
             git.find_blob(staged.id).unwrap().data.as_slice(),
             b"staged change\n"
         );
-        assert_eq!(repo.dirty_files().unwrap(), vec![PathBuf::from("staged.txt")]);
+        assert_eq!(
+            repo.dirty_files().unwrap(),
+            vec![PathBuf::from("staged.txt")]
+        );
         assert_eq!(repo.last_commit().unwrap(), commit);
 
         repo.undo_last_persuader_commit().unwrap();
@@ -460,7 +469,10 @@ mod tests {
         fs::write(temp.path().join("src").join("lib.rs"), "one\ntwo\n").unwrap();
         fs::write(temp.path().join(".gitignore"), "*.log\n").unwrap();
         repo.commit(
-            &[temp.path().join("src/lib.rs"), temp.path().join(".gitignore")],
+            &[
+                temp.path().join("src/lib.rs"),
+                temp.path().join(".gitignore"),
+            ],
             "initial",
         )
         .unwrap();
@@ -480,7 +492,10 @@ mod tests {
 
         let mut dirty = repo.dirty_files().unwrap();
         dirty.sort();
-        assert_eq!(dirty, vec![PathBuf::from("new.txt"), PathBuf::from("src/lib.rs")]);
+        assert_eq!(
+            dirty,
+            vec![PathBuf::from("new.txt"), PathBuf::from("src/lib.rs")]
+        );
         assert!(repo.is_ignored(&temp.path().join("debug.log")).unwrap());
         assert!(!repo.is_ignored(&temp.path().join("new.txt")).unwrap());
         assert!(

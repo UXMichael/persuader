@@ -1,5 +1,8 @@
+pub mod sse;
+
 use crate::llm::ToolSpec;
-use crate::mcp_sse::SseClientTransport;
+use crate::mcp::sse::SseClientTransport;
+use crate::tools::ToolExecutor;
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use rmcp::model::CallToolRequestParams;
@@ -83,9 +86,9 @@ pub fn parse_mcp_config(value: &Value) -> Result<BTreeMap<String, McpServerConfi
             match kind.as_deref() {
                 Some("sse") => McpServerConfig::Sse { url, headers },
                 None | Some("http" | "streamablehttp") => McpServerConfig::Http { url, headers },
-                Some(other) => bail!(
-                    "mcp server `{name}`: unknown type `{other}` (expected `http` or `sse`)"
-                ),
+                Some(other) => {
+                    bail!("mcp server `{name}`: unknown type `{other}` (expected `http` or `sse`)")
+                }
             }
         } else {
             bail!("mcp server `{name}` needs either `command` (stdio) or `url` (http)");
@@ -104,11 +107,7 @@ fn config_scalar(value: &Value) -> Option<String> {
     }
 }
 
-fn string_map(
-    value: Option<&Value>,
-    server: &str,
-    key: &str,
-) -> Result<BTreeMap<String, String>> {
+fn string_map(value: Option<&Value>, server: &str, key: &str) -> Result<BTreeMap<String, String>> {
     let mut result = BTreeMap::new();
     match value {
         None | Some(Value::Null) => {}
@@ -128,7 +127,13 @@ fn string_map(
 pub fn sanitize_tool_name(server: &str, tool: &str, taken: &HashSet<String>) -> String {
     let clean = |text: &str| {
         text.chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect::<String>()
     };
     let base: String = format!("{}__{}", clean(server), clean(tool))
@@ -156,7 +161,10 @@ pub fn flatten_tool_result(result: &Value) -> String {
         .into_iter()
         .flatten()
     {
-        let kind = block.get("type").and_then(Value::as_str).unwrap_or("unknown");
+        let kind = block
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
         match kind {
             "text" => parts.push(
                 block
@@ -201,15 +209,6 @@ pub fn flatten_tool_result(result: &Value) -> String {
     } else {
         text
     }
-}
-
-#[async_trait]
-pub trait ToolExecutor: Send + Sync {
-    fn tool_specs(&self) -> Vec<ToolSpec>;
-    fn display_name(&self, exposed_name: &str) -> Option<String>;
-    async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String>;
-    fn describe(&self) -> String;
-    async fn shutdown(&mut self) {}
 }
 
 struct ExposedTool {
@@ -257,7 +256,12 @@ impl McpManager {
         (manager, warnings)
     }
 
-    fn add_server(&mut self, name: &str, client: RunningService<RoleClient, ()>, tools: Vec<Value>) {
+    fn add_server(
+        &mut self,
+        name: &str,
+        client: RunningService<RoleClient, ()>,
+        tools: Vec<Value>,
+    ) {
         let index = self.servers.len();
         self.servers.push(ConnectedServer {
             name: name.to_string(),
@@ -310,10 +314,7 @@ impl McpManager {
 /// refreshed, otherwise the browser is opened for the Tableau Cloud login.
 /// The sign-in itself is not bound by the MCP timeout (the user may need a
 /// while in the browser), only the MCP handshake afterwards is.
-pub async fn connect_tableau(
-    manager: &mut McpManager,
-    notify: &dyn Fn(&str),
-) -> Result<()> {
+pub async fn connect_tableau(manager: &mut McpManager, notify: &dyn Fn(&str)) -> Result<()> {
     let transport = tableau::connect_transport(notify)
         .await
         .context("Tableau sign-in failed")?;
@@ -364,7 +365,11 @@ impl ToolExecutor for McpManager {
         }
         let mut lines = Vec::new();
         for (index, server) in self.servers.iter().enumerate() {
-            let tools: Vec<_> = self.tools.iter().filter(|tool| tool.server == index).collect();
+            let tools: Vec<_> = self
+                .tools
+                .iter()
+                .filter(|tool| tool.server == index)
+                .collect();
             lines.push(format!("{} ({} tools)", server.name, tools.len()));
             for tool in tools {
                 let description = tool
@@ -433,7 +438,8 @@ async fn connect(config: &McpServerConfig) -> Result<(RunningService<RoleClient,
                         .with_context(|| format!("invalid value for header `{name}`"))?,
                 );
             }
-            let transport = StreamableHttpClientTransport::from_config(config.custom_headers(custom));
+            let transport =
+                StreamableHttpClientTransport::from_config(config.custom_headers(custom));
             ().serve(transport).await.context("initialization failed")?
         }
         McpServerConfig::Sse { url, headers } => {
@@ -455,7 +461,10 @@ async fn connect(config: &McpServerConfig) -> Result<(RunningService<RoleClient,
 }
 
 async fn list_tools(client: &RunningService<RoleClient, ()>) -> Result<Vec<Value>> {
-    let tools = client.list_all_tools().await.context("could not list tools")?;
+    let tools = client
+        .list_all_tools()
+        .await
+        .context("could not list tools")?;
     Ok(tools
         .iter()
         .map(serde_json::to_value)
@@ -536,7 +545,12 @@ url = "http://127.0.0.1:64522/stream"
         assert!(matches!(servers["stream"], McpServerConfig::Http { .. }));
 
         let config: Value = toml::from_str("[x]\ntype = \"ws\"\nurl = \"ws://h\"\n").unwrap();
-        assert!(parse_mcp_config(&config).unwrap_err().to_string().contains("`ws`"));
+        assert!(
+            parse_mcp_config(&config)
+                .unwrap_err()
+                .to_string()
+                .contains("`ws`")
+        );
     }
 
     #[test]
@@ -586,7 +600,9 @@ url = "http://127.0.0.1:64522/stream"
     #[test]
     fn flattens_errors_and_structured_content() {
         assert_eq!(
-            flatten_tool_result(&json!({"content": [{"type": "text", "text": "boom"}], "isError": true})),
+            flatten_tool_result(
+                &json!({"content": [{"type": "text", "text": "boom"}], "isError": true})
+            ),
             "Tool error: boom"
         );
         assert_eq!(
@@ -599,7 +615,10 @@ url = "http://127.0.0.1:64522/stream"
     fn parses_tool_arguments() {
         assert_eq!(parse_arguments("").unwrap(), None);
         assert_eq!(parse_arguments("null").unwrap(), None);
-        assert_eq!(parse_arguments("{\"a\":1}").unwrap().unwrap()["a"], json!(1));
+        assert_eq!(
+            parse_arguments("{\"a\":1}").unwrap().unwrap()["a"],
+            json!(1)
+        );
         assert!(parse_arguments("[1]").is_err());
         assert!(parse_arguments("{bad").is_err());
     }

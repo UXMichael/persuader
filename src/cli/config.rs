@@ -6,7 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const DEFAULT_CONFIG: &str = include_str!("../config/persuader.toml");
+const DEFAULT_CONFIG: &str = include_str!("../../config/persuader.toml");
 const CONFIG_FILE: &str = ".persuader.toml";
 /// Table holding the liter-llm client configuration ([`LlmConfig`]).
 const LLM_TABLE: &str = "llm";
@@ -139,7 +139,7 @@ fn merge_tables(base: &mut Value, overlay: Value) {
 pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec<String>) {
     let mut args = Vec::new();
     let mut unknown = Vec::new();
-    let command = crate::args::Args::command();
+    let command = crate::cli::args::Args::command();
     let model_choice_is_explicit = has_explicit_value(matches, "model")
         || [
             "opus", "sonnet", "haiku", "four_o", "mini", "deepseek", "o1_mini",
@@ -310,7 +310,7 @@ fn home_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::args::Args;
+    use crate::cli::args::Args;
     use clap::{CommandFactory, Parser};
     use std::ffi::OsString;
 
@@ -562,7 +562,10 @@ mod tests {
             let mut argv = vec![raw[0].clone()];
             argv.extend(tokens.into_iter().map(OsString::from));
             argv.extend(raw[1..].iter().cloned());
-            Args::try_parse_from(argv).unwrap().selected_model().to_string()
+            Args::try_parse_from(argv)
+                .unwrap()
+                .selected_model()
+                .to_string()
         };
         let llm = "[llm]\nmodel = \"openai/qwen3\"\n";
         assert_eq!(parse(llm, &[]), "openai/qwen3");

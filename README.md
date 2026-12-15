@@ -441,17 +441,27 @@ You may want to add `.persuader*` to your `.gitignore`.
 
 ```
 src/
-  main.rs        entry point, interactive loop, slash commands
-  args.rs        command-line options (clap)
-  config.rs      TOML configuration loading, liter-llm `[llm]` table, CLI precedence
-  models.rs      model aliases and per-model settings
-  llm.rs         LLM backend trait, liter-llm backend, test mock
-  io.rs          terminal input/output, completion, history
-  prompts.rs     system prompts
-  coders/        Coder loop and the diff / whole / udiff edit formats
-  repo.rs        git integration
-  repomap.rs     regex tag extraction and PageRank repo map
-  history.rs     chat history summarization
-  commands.rs    command parsing and glob expansion
-  utils.rs       helpers
+  main.rs          entry point: startup wiring, interactive loop, follow-ups
+  cli/             terminal front end
+    args.rs        command-line options (clap)
+    config.rs      TOML configuration loading, liter-llm `[llm]` table, CLI precedence
+    io.rs          terminal input/output, completion, history
+    commands.rs    slash-command parsing, glob expansion and handlers
+    shell.rs       running /run, /test and suggested shell commands
+    approver.rs    console confirmation of MCP tool calls
+    errors.rs      user-facing descriptions of request errors
+  llm/             LLM backend trait, liter-llm backend, test mock, tool-call parsing
+    models.rs      model aliases and per-model settings
+    model_info.rs  model metadata (context windows) from litellm and providers
+  tools/           Toolbox: one entry point to offer and run tools, approval policy
+    builtin/       built-in tools (read_offloaded_context), available without MCP
+  mcp/             MCP server config and connection manager (external tool provider)
+    sse.rs         legacy SSE client transport
+  context/         tool-output offloading and context compaction
+    history.rs     chat history summarization
+  repo/            git integration
+    map.rs         tree-sitter / regex tag extraction and PageRank repo map
+  coders/          Coder loop and the diff / whole / udiff edit formats
+  prompts.rs       system prompts
+  utils.rs         helpers
 ```

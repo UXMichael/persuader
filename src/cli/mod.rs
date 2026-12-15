@@ -1,0 +1,10 @@
+//! Terminal front end: argument and config parsing, console I/O, slash
+//! commands and shell execution.
+
+pub mod approver;
+pub mod args;
+pub mod commands;
+pub mod config;
+pub mod errors;
+pub mod io;
+pub mod shell;

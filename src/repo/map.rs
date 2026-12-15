@@ -26,12 +26,62 @@ const PAGERANK_ITERATIONS: usize = 40;
 
 /// Names so common that a shared occurrence says little about how two files are related.
 const GENERIC_NAMES: &[&str] = &[
-    "__init__", "add", "append", "apply", "as_ref", "as_str", "build", "call", "clear", "clone",
-    "close", "constructor", "contains", "data", "default", "drop", "equals", "error", "expect",
-    "fmt", "format", "from", "get", "hashCode", "init", "insert", "into", "is_empty", "iter",
-    "len", "length", "log", "main", "map", "name", "new", "next", "open", "parse", "path", "pop",
-    "print", "push", "read", "remove", "run", "send", "set", "size", "test", "toString",
-    "to_string", "unwrap", "update", "value", "write",
+    "__init__",
+    "add",
+    "append",
+    "apply",
+    "as_ref",
+    "as_str",
+    "build",
+    "call",
+    "clear",
+    "clone",
+    "close",
+    "constructor",
+    "contains",
+    "data",
+    "default",
+    "drop",
+    "equals",
+    "error",
+    "expect",
+    "fmt",
+    "format",
+    "from",
+    "get",
+    "hashCode",
+    "init",
+    "insert",
+    "into",
+    "is_empty",
+    "iter",
+    "len",
+    "length",
+    "log",
+    "main",
+    "map",
+    "name",
+    "new",
+    "next",
+    "open",
+    "parse",
+    "path",
+    "pop",
+    "print",
+    "push",
+    "read",
+    "remove",
+    "run",
+    "send",
+    "set",
+    "size",
+    "test",
+    "toString",
+    "to_string",
+    "unwrap",
+    "update",
+    "value",
+    "write",
 ];
 
 // Extra query patterns. Patterns placed before the bundled query win when they capture the same
@@ -121,7 +171,11 @@ impl Lang {
                 "",
             )),
             #[cfg(feature = "lang-go")]
-            Self::Go => Some((tree_sitter_go::LANGUAGE.into(), tree_sitter_go::TAGS_QUERY.to_string(), "")),
+            Self::Go => Some((
+                tree_sitter_go::LANGUAGE.into(),
+                tree_sitter_go::TAGS_QUERY.to_string(),
+                "",
+            )),
             #[cfg(feature = "lang-java")]
             Self::Java => Some((
                 tree_sitter_java::LANGUAGE.into(),
@@ -143,7 +197,10 @@ impl Lang {
             #[cfg(feature = "lang-rust")]
             Self::Rust => Some((
                 tree_sitter_rust::LANGUAGE.into(),
-                format!("{RUST_PREFIX}\n{}\n{RUST_EXTRA}", tree_sitter_rust::TAGS_QUERY),
+                format!(
+                    "{RUST_PREFIX}\n{}\n{RUST_EXTRA}",
+                    tree_sitter_rust::TAGS_QUERY
+                ),
                 "",
             )),
             // The TypeScript query only covers TypeScript-specific syntax and is meant to be
@@ -181,7 +238,9 @@ fn tags_config(lang: Lang) -> Option<Rc<TagsConfiguration>> {
             .entry(lang)
             .or_insert_with(|| {
                 let (language, tags, locals) = lang.queries()?;
-                TagsConfiguration::new(language, &tags, locals).ok().map(Rc::new)
+                TagsConfiguration::new(language, &tags, locals)
+                    .ok()
+                    .map(Rc::new)
             })
             .clone()
     })
@@ -267,8 +326,11 @@ impl RepoMap {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let index: HashMap<&PathBuf, usize> =
-            paths.iter().enumerate().map(|(i, path)| (path, i)).collect();
+        let index: HashMap<&PathBuf, usize> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| (path, i))
+            .collect();
 
         let mut defines: HashMap<&str, BTreeSet<usize>> = HashMap::new();
         let mut references: HashMap<&str, BTreeMap<usize, usize>> = HashMap::new();
@@ -276,7 +338,11 @@ impl RepoMap {
             let file = index[&tag.file];
             if tag.is_container() {
                 // `impl Foo` in one file uses the type `Foo` defined in another.
-                *references.entry(&tag.name).or_default().entry(file).or_default() += 1;
+                *references
+                    .entry(&tag.name)
+                    .or_default()
+                    .entry(file)
+                    .or_default() += 1;
             } else {
                 defines.entry(&tag.name).or_default().insert(file);
             }
@@ -322,7 +388,12 @@ impl RepoMap {
                 }
                 for &to in definers {
                     if to != from {
-                        edges.push(Edge { from, to, weight, name });
+                        edges.push(Edge {
+                            from,
+                            to,
+                            weight,
+                            name,
+                        });
                     }
                 }
             }
@@ -333,8 +404,13 @@ impl RepoMap {
             .iter()
             .map(|path| {
                 let model = crate::utils::model_path(path);
-                let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-                if chat_files.contains(path) || mentioned.contains(&model) || mentioned.contains(file_name)
+                let file_name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("");
+                if chat_files.contains(path)
+                    || mentioned.contains(&model)
+                    || mentioned.contains(file_name)
                 {
                     1.0
                 } else {
@@ -364,7 +440,8 @@ impl RepoMap {
                 .map(|value| (1.0 - DAMPING + DAMPING * dangling) * value)
                 .collect();
             for edge in &edges {
-                next[edge.to] += DAMPING * file_ranks[edge.from] * edge.weight / outgoing[edge.from];
+                next[edge.to] +=
+                    DAMPING * file_ranks[edge.from] * edge.weight / outgoing[edge.from];
             }
             file_ranks = next;
         }
@@ -385,7 +462,11 @@ impl RepoMap {
                     .copied()
                     .unwrap_or_default()
                     + file_ranks[file] * 1e-3;
-                if mentioned.contains(&tag.name) { rank * 10.0 } else { rank }
+                if mentioned.contains(&tag.name) {
+                    rank * 10.0
+                } else {
+                    rank
+                }
             })
             .collect();
         let ranks = paths.iter().cloned().zip(file_ranks).collect();
@@ -397,7 +478,9 @@ impl RepoMap {
     /// Renders as many of the highest ranked definitions as fit into `token_budget`.
     pub fn render(&self, token_budget: usize) -> String {
         let mut order: Vec<usize> = (0..self.tags.len())
-            .filter(|&i| !self.tags[i].is_container() && !self.chat_files.contains(&self.tags[i].file))
+            .filter(|&i| {
+                !self.tags[i].is_container() && !self.chat_files.contains(&self.tags[i].file)
+            })
             .collect();
         order.sort_by(|&a, &b| {
             let rank = |i: usize| self.tag_ranks.get(i).copied().unwrap_or_default();
@@ -449,7 +532,13 @@ impl RepoMap {
                 );
             }
             let mut shown: Vec<usize> = shown.into_iter().collect();
-            shown.sort_by_key(|&i| (self.tags[i].start_line, std::cmp::Reverse(self.tags[i].end_line), i));
+            shown.sort_by_key(|&i| {
+                (
+                    self.tags[i].start_line,
+                    std::cmp::Reverse(self.tags[i].end_line),
+                    i,
+                )
+            });
             rendered.push_str(&format!("{}:\n", crate::utils::model_path(file)));
             let mut last_line = String::new();
             for &i in &shown {
@@ -576,9 +665,7 @@ fn extract(path: &Path, file: &Path) -> FileTags {
 }
 
 fn extract_with_tree_sitter(config: &TagsConfiguration, source: &[u8]) -> Option<FileTags> {
-    let line_starts: Vec<usize> = std::iter::once(0)
-        .chain(memchr_lines(source))
-        .collect();
+    let line_starts: Vec<usize> = std::iter::once(0).chain(memchr_lines(source)).collect();
     let line_of = |byte: usize| line_starts.partition_point(|&start| start <= byte);
     CONTEXT.with(|context| {
         let mut context = context.borrow_mut();
@@ -673,14 +760,19 @@ fn extract_with_regex(source: &str) -> FileTags {
         )
         .expect("valid definition regex")
     });
-    let identifier = IDENTIFIER
-        .get_or_init(|| Regex::new(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b").expect("valid identifier regex"));
+    let identifier = IDENTIFIER.get_or_init(|| {
+        Regex::new(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b").expect("valid identifier regex")
+    });
     let mut result = FileTags::default();
     for captures in definition.captures_iter(source) {
         let (Some(whole), Some(name)) = (captures.get(0), captures.get(1)) else {
             continue;
         };
-        let line = source[..name.start()].bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let line = source[..name.start()]
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1;
         let line_start = source[..whole.end()].rfind('\n').map_or(0, |i| i + 1);
         result.definitions.push(Tag {
             name: name.as_str().to_string(),
@@ -692,7 +784,11 @@ fn extract_with_regex(source: &str) -> FileTags {
             end_line: line,
         });
     }
-    let defined: HashSet<&str> = result.definitions.iter().map(|tag| tag.name.as_str()).collect();
+    let defined: HashSet<&str> = result
+        .definitions
+        .iter()
+        .map(|tag| tag.name.as_str())
+        .collect();
     result.references = identifier
         .find_iter(source)
         .map(|m| m.as_str())
@@ -770,8 +866,16 @@ mod tests {
     fn chat_files_are_omitted_and_mentions_boost_ranking() {
         let temp = tempfile::tempdir().unwrap();
         let files = vec![
-            write(temp.path(), "a.py", "def parse_config_file(path):\n    return path\n"),
-            write(temp.path(), "b.py", "def render_dashboard(data):\n    return data\n"),
+            write(
+                temp.path(),
+                "a.py",
+                "def parse_config_file(path):\n    return path\n",
+            ),
+            write(
+                temp.path(),
+                "b.py",
+                "def render_dashboard(data):\n    return data\n",
+            ),
             write(
                 temp.path(),
                 "app.py",
@@ -783,7 +887,10 @@ mod tests {
         map.rank(&[PathBuf::from("app.py")], &mentioned);
         let rendered = map.render(1000);
         assert!(!rendered.contains("app.py"), "{rendered}");
-        assert!(rendered.starts_with("b.py:\n  def render_dashboard(data):\n"), "{rendered}");
+        assert!(
+            rendered.starts_with("b.py:\n  def render_dashboard(data):\n"),
+            "{rendered}"
+        );
         assert!(rendered.contains("a.py:"), "{rendered}");
     }
 
@@ -817,31 +924,86 @@ mod tests {
             ("app.ts", "render"),
             ("app.ts", "main"),
         ] {
-            assert!(names.contains(&expected), "missing {expected:?} in {names:?}");
+            assert!(
+                names.contains(&expected),
+                "missing {expected:?} in {names:?}"
+            );
         }
         let rendered = map.render(1000);
-        assert!(rendered.contains("  class Circle:\n    def area(self) -> float:\n"), "{rendered}");
-        assert!(rendered.contains("  export class Renderer\n    render(shapes: Shape[]): string\n"), "{rendered}");
+        assert!(
+            rendered.contains("  class Circle:\n    def area(self) -> float:\n"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("  export class Renderer\n    render(shapes: Shape[]): string\n"),
+            "{rendered}"
+        );
     }
 
     #[test]
     fn every_compiled_grammar_has_a_working_tags_query() {
         let samples: &[(Lang, &str, &str, &str)] = &[
-            (Lang::C, "x.c", "struct Point { int x; };\nint area(struct Point p) { return helper(p); }\n", "helper"),
-            (Lang::Cpp, "x.cpp", "class Shape { public: int area(); };\nint Shape::area() { return util::compute(); }\n", "compute"),
-            (Lang::Go, "x.go", "package main\n\ntype Point struct{}\n\nfunc Area(p Point) int { return helper(p) }\n", "helper"),
-            (Lang::Java, "X.java", "class Shape {\n  int area(Point p) { return helper(p); }\n}\n", "Point"),
-            (Lang::JavaScript, "x.js", "import { helper } from './h';\nclass Shape { area() { return helper(); } }\n", "helper"),
-            (Lang::Python, "x.py", "class Shape:\n    def area(self) -> Point:\n        return helper()\n", "Point"),
-            (Lang::Rust, "x.rs", "struct Shape;\nimpl Shape {\n    fn area(&self) -> Point { helper() }\n}\n", "Point"),
-            (Lang::TypeScript, "x.ts", "class Shape {\n  area(p: Point): number { return helper(p); }\n}\n", "Point"),
-            (Lang::Tsx, "x.tsx", "export function View(p: Props) { return <div>{helper(p)}</div>; }\n", "Props"),
+            (
+                Lang::C,
+                "x.c",
+                "struct Point { int x; };\nint area(struct Point p) { return helper(p); }\n",
+                "helper",
+            ),
+            (
+                Lang::Cpp,
+                "x.cpp",
+                "class Shape { public: int area(); };\nint Shape::area() { return util::compute(); }\n",
+                "compute",
+            ),
+            (
+                Lang::Go,
+                "x.go",
+                "package main\n\ntype Point struct{}\n\nfunc Area(p Point) int { return helper(p) }\n",
+                "helper",
+            ),
+            (
+                Lang::Java,
+                "X.java",
+                "class Shape {\n  int area(Point p) { return helper(p); }\n}\n",
+                "Point",
+            ),
+            (
+                Lang::JavaScript,
+                "x.js",
+                "import { helper } from './h';\nclass Shape { area() { return helper(); } }\n",
+                "helper",
+            ),
+            (
+                Lang::Python,
+                "x.py",
+                "class Shape:\n    def area(self) -> Point:\n        return helper()\n",
+                "Point",
+            ),
+            (
+                Lang::Rust,
+                "x.rs",
+                "struct Shape;\nimpl Shape {\n    fn area(&self) -> Point { helper() }\n}\n",
+                "Point",
+            ),
+            (
+                Lang::TypeScript,
+                "x.ts",
+                "class Shape {\n  area(p: Point): number { return helper(p); }\n}\n",
+                "Point",
+            ),
+            (
+                Lang::Tsx,
+                "x.tsx",
+                "export function View(p: Props) { return <div>{helper(p)}</div>; }\n",
+                "Props",
+            ),
         ];
         for (lang, file, source, reference) in samples {
             if lang.queries().is_none() {
                 continue;
             }
-            let config = tags_config(*lang).unwrap_or_else(|| panic!("query for {lang:?} does not compile"));
+            let config =
+                tags_config(*lang).unwrap_or_else(|| panic!("query for {lang:?} does not compile"));
             let tags = extract_with_tree_sitter(&config, source.as_bytes()).unwrap();
             assert!(!tags.definitions.is_empty(), "{file}: no definitions");
             assert!(
@@ -855,9 +1017,17 @@ mod tests {
     #[test]
     fn unknown_languages_fall_back_to_regex() {
         let temp = tempfile::tempdir().unwrap();
-        let files = vec![write(temp.path(), "lib.rb", "class Greeter\n  def greet_user(name)\n  end\nend\n")];
+        let files = vec![write(
+            temp.path(),
+            "lib.rb",
+            "class Greeter\n  def greet_user(name)\n  end\nend\n",
+        )];
         let map = RepoMap::build(temp.path(), &files).unwrap();
-        assert!(map.tags.iter().any(|tag| tag.name == "greet_user" && tag.line == 2));
+        assert!(
+            map.tags
+                .iter()
+                .any(|tag| tag.name == "greet_user" && tag.line == 2)
+        );
         assert!(map.render(1000).contains("  def greet_user(name)\n"));
     }
 
@@ -865,7 +1035,9 @@ mod tests {
     fn render_respects_token_budget() {
         let temp = tempfile::tempdir().unwrap();
         let source: String = (0..200)
-            .map(|i| format!("pub fn function_number_{i}(argument: usize) -> usize {{ argument }}\n"))
+            .map(|i| {
+                format!("pub fn function_number_{i}(argument: usize) -> usize {{ argument }}\n")
+            })
             .collect();
         let files = vec![write(temp.path(), "many.rs", &source)];
         let map = RepoMap::build(temp.path(), &files).unwrap();
@@ -884,7 +1056,11 @@ mod tests {
         let first = cache.render(temp.path(), &files, &[], &none, 1000);
         assert!(first.contains("first_function"));
         assert_eq!(cache.render(temp.path(), &files, &[], &none, 1000), first);
-        fs::write(temp.path().join("a.rs"), "pub fn second_function_renamed() {}\n").unwrap();
+        fs::write(
+            temp.path().join("a.rs"),
+            "pub fn second_function_renamed() {}\n",
+        )
+        .unwrap();
         let second = cache.render(temp.path(), &files, &[], &none, 1000);
         assert!(second.contains("second_function_renamed"), "{second}");
     }

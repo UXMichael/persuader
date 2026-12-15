@@ -1,3 +1,6 @@
+pub mod model_info;
+pub mod models;
+
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
@@ -1085,12 +1088,20 @@ mod tests {
         assert_eq!(response.text, "Hello");
         assert_eq!(response.prompt_tokens, 7);
         assert_eq!(response.completion_tokens, 2);
-        assert_eq!(*seen.lock().unwrap(), vec!["Hel".to_string(), "lo".to_string()]);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["Hel".to_string(), "lo".to_string()]
+        );
     }
 
     #[tokio::test]
     async fn keeps_invalid_streamed_tool_arguments() {
-        let chunks = vec![tool_chunk(fragment(0, Some("c"), Some("fs__read"), Some("{\"pa")))];
+        let chunks = vec![tool_chunk(fragment(
+            0,
+            Some("c"),
+            Some("fs__read"),
+            Some("{\"pa"),
+        ))];
         assert_eq!(collect(chunks, None).await.tool_calls[0].arguments, "{\"pa");
     }
 

@@ -129,7 +129,7 @@ pub fn default_metadata_files(cwd: &Path, git_root: Option<&Path>) -> Vec<PathBu
 }
 
 pub fn cache_path() -> Option<PathBuf> {
-    let config = crate::config::default_config_path().ok()?;
+    let config = crate::cli::config::default_config_path().ok()?;
     Some(config.parent()?.join("caches").join(CACHE_FILE))
 }
 
@@ -405,20 +405,37 @@ mod tests {
             {"id": "Qwen/Qwen3-32B", "max_model_len": 32768},
             {"id": "other", "max_model_len": 4096}
         ]});
-        assert_eq!(context_from_model_list(&vllm, "openai/Qwen/Qwen3-32B"), Some(32_768));
-        assert_eq!(context_from_model_list(&vllm, "hosted_vllm/qwen3-32b"), Some(32_768));
+        assert_eq!(
+            context_from_model_list(&vllm, "openai/Qwen/Qwen3-32B"),
+            Some(32_768)
+        );
+        assert_eq!(
+            context_from_model_list(&vllm, "hosted_vllm/qwen3-32b"),
+            Some(32_768)
+        );
         assert_eq!(context_from_model_list(&vllm, "openai/unknown"), None);
 
-        let single = json!({"object": "list", "data": [{"id": "model.gguf", "context_length": 16384}]});
-        assert_eq!(context_from_model_list(&single, "openai/anything"), Some(16_384));
+        let single =
+            json!({"object": "list", "data": [{"id": "model.gguf", "context_length": 16384}]});
+        assert_eq!(
+            context_from_model_list(&single, "openai/anything"),
+            Some(16_384)
+        );
 
         let lm_studio = json!({"data": [{"id": "qwen3", "max_context_length": 131072, "loaded_context_length": 32768}]});
-        assert_eq!(context_from_model_list(&lm_studio, "lm_studio/qwen3"), Some(32_768));
+        assert_eq!(
+            context_from_model_list(&lm_studio, "lm_studio/qwen3"),
+            Some(32_768)
+        );
 
         let ollama_ps = json!({"models": [{"name": "llama3:latest", "context_length": 8192}]});
-        assert_eq!(context_from_model_list(&ollama_ps, "ollama/llama3"), Some(8192));
+        assert_eq!(
+            context_from_model_list(&ollama_ps, "ollama/llama3"),
+            Some(8192)
+        );
 
-        let openrouter = json!({"data": [{"id": "anthropic/claude-sonnet-4-6", "context_length": 1000000}]});
+        let openrouter =
+            json!({"data": [{"id": "anthropic/claude-sonnet-4-6", "context_length": 1000000}]});
         assert_eq!(
             context_from_model_list(&openrouter, "openrouter/anthropic/claude-sonnet-4-6"),
             Some(1_000_000)
@@ -426,12 +443,18 @@ mod tests {
 
         let show = json!({"parameters": "stop \"<|eot|>\"\nnum_ctx                        12288"});
         assert_eq!(context_from_ollama_show(&show), Some(12_288));
-        assert_eq!(context_from_ollama_show(&json!({"parameters": "stop x"})), None);
+        assert_eq!(
+            context_from_ollama_show(&json!({"parameters": "stop x"})),
+            None
+        );
     }
 
     #[tokio::test]
     async fn providers_are_only_queried_with_a_known_base_url() {
-        assert_eq!(query_provider_context_window("gpt-4o", None, None).await, None);
+        assert_eq!(
+            query_provider_context_window("gpt-4o", None, None).await,
+            None
+        );
     }
 
     fn database() -> ModelInfo {
@@ -471,7 +494,10 @@ mod tests {
             info.get("gpt-4o").unwrap()["max_output_tokens"].as_u64(),
             Some(16_384)
         );
-        assert_eq!(info.context_window("openai/qwen/qwen3-coder-30b"), Some(65_536));
+        assert_eq!(
+            info.context_window("openai/qwen/qwen3-coder-30b"),
+            Some(65_536)
+        );
     }
 
     #[test]

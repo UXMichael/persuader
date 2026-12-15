@@ -46,7 +46,7 @@ for distribution builds: `cargo build --profile dist`.
 
 ```sh
 # Interactive session with files added to the chat
-cargo run -- src/main.rs src/llm.rs
+cargo run -- src/main.rs src/llm/mod.rs
 
 # One-shot mode: send one message and exit (great for quick dev checks)
 cargo run -- -m "add a --verbose flag" src/main.rs
@@ -73,9 +73,10 @@ Useful flags for development (all also settable via `PERSUADER_*` env vars):
 
 All tests are `#[cfg(test)]` unit tests inside the binary crate (there is no
 library target, so `cargo test --lib` is not applicable). Test modules exist in:
-`args.rs`, `config.rs`, `commands.rs`, `llm.rs`, `mcp.rs`, `models.rs`,
-`prompts.rs`, `repo.rs`, `repomap.rs`, `utils.rs`, and `coders/mod.rs`,
-`coders/editblock.rs`, `coders/shell.rs`, `coders/udiff.rs`, `coders/wholefile.rs`.
+`cli/` (`args`, `config`, `commands`, `io`), `llm/` (`mod`, `models`, `model_info`),
+`mcp/` (`mod`, `sse`), `context/` (`mod`, `history`), `repo/` (`mod`, `map`),
+`prompts.rs`, `utils.rs`, and `coders/` (`tests.rs` for the `Coder` loop, plus
+`editblock`, `shell`, `udiff`, `wholefile`).
 Some are async (`#[tokio::test]`); the dev-dependency `tempfile` backs the
 filesystem-based tests.
 

@@ -9,10 +9,11 @@
 //! `PERSUADER_LIVE_LEMONADE_BASE`, `PERSUADER_LIVE_MCP_URL` and
 //! `PERSUADER_LIVE_MCP_PROJECT` (project opened in the IDE).
 
-use crate::coders::{Coder, ToolApprover};
+use crate::coders::Coder;
+use crate::llm::models::ModelSettings;
 use crate::llm::{ChatMessage, LiterBackend, LlmBackend, ToolSpec};
-use crate::mcp::{McpManager, McpServerConfig, ToolExecutor};
-use crate::models::ModelSettings;
+use crate::mcp::{McpManager, McpServerConfig};
+use crate::tools::{ToolApprover, ToolExecutor};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use std::collections::BTreeMap;
@@ -184,8 +185,8 @@ fn coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder, Arc<Mutex<Ve
     coder.auto_commits = false;
     coder.chat_mode = "ask".into();
     coder.stream = true;
-    coder.mcp = Some(Box::new(ide));
-    coder.tool_approver = Box::new(AllowTools);
+    coder.tools.mcp = Some(Box::new(ide));
+    coder.tools.approver = Box::new(AllowTools);
     (temp, coder, calls)
 }
 
@@ -251,7 +252,10 @@ async fn tool_conversation(model: &str, api_base: &str) {
         max_repeats(&after_first) <= 2,
         "{model} repeated the same tool call: {after_first:?}"
     );
-    assert!(!first.trim().is_empty(), "{model} gave no answer after the tool call");
+    assert!(
+        !first.trim().is_empty(),
+        "{model} gave no answer after the tool call"
+    );
 
     let second = coder
         .send("Which file in src is the entry point? Answer from the directory tree you already have.")
@@ -307,7 +311,10 @@ async fn edit_file(model: &str, api_base: &str) {
         .unwrap_or_else(|error| panic!("{model}: {error:#}"));
     println!("\n[{model} edit] {answer}");
     let content = fs::read_to_string(&path).unwrap();
-    assert!(content.contains("def subtract"), "{model} wrote {content:?}");
+    assert!(
+        content.contains("def subtract"),
+        "{model} wrote {content:?}"
+    );
     assert!(content.contains("a - b"), "{model} wrote {content:?}");
     assert!(
         content.contains("def add(a, b):") && content.contains("return a + b"),
@@ -319,7 +326,7 @@ async fn edit_file(model: &str, api_base: &str) {
 async fn intellij_tools(model: &str, api_base: &str) {
     let (_temp, mut coder, _) = coder(model, api_base);
     let calls = Arc::new(Mutex::new(Vec::new()));
-    coder.mcp = Some(Box::new(RealIde {
+    coder.tools.mcp = Some(Box::new(RealIde {
         inner: connect_ide().await,
         calls: calls.clone(),
     }));
@@ -329,14 +336,14 @@ async fn intellij_tools(model: &str, api_base: &str) {
             "Use the tool jetbrains__read_file with file_path \"Cargo.toml\" and projectPath \"{project}\" to read the file. Then answer: which version does the package have? Reply with the version number."
         ))
         .await;
-    if let Some(mut mcp) = coder.mcp.take() {
-        mcp.shutdown().await;
-    }
+    coder.tools.shutdown().await;
     let answer = answer.unwrap_or_else(|error| panic!("{model}: {error:#}"));
     println!("\n[{model} intellij] {answer}");
     let calls = calls.lock().unwrap().clone();
     assert!(
-        calls.iter().any(|call| call.starts_with("jetbrains__read_file")),
+        calls
+            .iter()
+            .any(|call| call.starts_with("jetbrains__read_file")),
         "{model} did not use the IDE tool: {calls:?}"
     );
     assert!(
@@ -352,7 +359,10 @@ async fn live_intellij_mcp_tools() {
     let mut ide = connect_ide().await;
     let names: Vec<String> = ide.tool_specs().into_iter().map(|spec| spec.name).collect();
     for tool in IDE_TOOLS {
-        assert!(names.iter().any(|name| name == tool), "{tool} missing in {names:?}");
+        assert!(
+            names.iter().any(|name| name == tool),
+            "{tool} missing in {names:?}"
+        );
     }
     let project = mcp_project();
     let file = ide
@@ -370,11 +380,20 @@ async fn live_intellij_mcp_tools() {
         .await;
     ide.shutdown().await;
     let file = file.unwrap();
-    println!("[read_file] {}", file.lines().take(3).collect::<Vec<_>>().join(" | "));
-    assert!(file.contains("name = \"Persuader\""), "read_file returned {file:?}");
+    println!(
+        "[read_file] {}",
+        file.lines().take(3).collect::<Vec<_>>().join(" | ")
+    );
+    assert!(
+        file.contains("name = \"Persuader\""),
+        "read_file returned {file:?}"
+    );
     let tree = tree.unwrap();
     println!("[list_directory_tree] {tree}");
-    assert!(tree.contains("main.rs"), "list_directory_tree returned {tree:?}");
+    assert!(
+        tree.contains("main.rs"),
+        "list_directory_tree returned {tree:?}"
+    );
 }
 
 macro_rules! live_tests {
@@ -422,5 +441,13 @@ macro_rules! live_tests {
 }
 
 live_tests!(lmstudio_muse_glimmer, "meta/muse-glimmer", lmstudio);
-live_tests!(lmstudio_qwen25_coder_14b, "qwen2.5-coder-14b-instruct", lmstudio);
-live_tests!(lemonade_qwen38_dflash2_27b, "qwen3.8-dflash2-27b-FLM", lemonade);
+live_tests!(
+    lmstudio_qwen25_coder_14b,
+    "qwen2.5-coder-14b-instruct",
+    lmstudio
+);
+live_tests!(
+    lemonade_qwen38_dflash2_27b,
+    "qwen3.8-dflash2-27b-FLM",
+    lemonade
+);

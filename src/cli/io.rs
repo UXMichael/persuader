@@ -76,7 +76,7 @@ impl Completer for PersuadorCompleter {
             })
             .collect()
         } else {
-            crate::commands::expand_paths(&self.root, &format!("{prefix}*"))
+            crate::cli::commands::expand_paths(&self.root, &format!("{prefix}*"))
                 .into_iter()
                 .filter_map(|path| {
                     let relative = path.strip_prefix(&self.root).unwrap_or(&path);

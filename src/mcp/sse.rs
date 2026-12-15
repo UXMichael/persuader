@@ -44,7 +44,11 @@ impl SseParser {
                 if !self.data.is_empty() {
                     let event = std::mem::take(&mut self.event);
                     events.push(SseEvent {
-                        event: if event.is_empty() { "message".into() } else { event },
+                        event: if event.is_empty() {
+                            "message".into()
+                        } else {
+                            event
+                        },
                         data: self.data.join("\n"),
                     });
                 }
@@ -192,7 +196,11 @@ mod tests {
     #[test]
     fn parses_events_across_chunks() {
         let mut parser = SseParser::default();
-        assert!(parser.feed(b"event: endpoint\r\ndata: /messages?session").is_empty());
+        assert!(
+            parser
+                .feed(b"event: endpoint\r\ndata: /messages?session")
+                .is_empty()
+        );
         let events = parser.feed(b"Id=1\r\n\r\n: ping\n\ndata: {\"a\":\ndata: 1}\n\n");
         assert_eq!(
             events,

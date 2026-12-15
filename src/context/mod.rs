@@ -7,9 +7,11 @@
 //! 3. Before the history is summarized, the full transcript is preserved.
 //!
 //! Offloaded content can be read back by the model with the built-in
-//! [`READ_TOOL`] tool, so nothing is lost by compressing the context.
+//! [`READ_TOOL`] tool (`crate::tools::builtin::offload`), so nothing is lost by compressing the context.
 
-use crate::llm::{ChatMessage, ToolSpec};
+pub mod history;
+
+use crate::llm::ChatMessage;
 use crate::utils::estimate_tokens;
 use anyhow::{Context, Result, anyhow};
 use std::fs;
@@ -74,6 +76,11 @@ impl OffloadStore {
 
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
+    }
+
+    /// Ids of the offloaded entries, oldest first.
+    pub fn ids(&self) -> &[String] {
+        &self.ids
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -169,50 +176,6 @@ impl OffloadStore {
         }
         output.push(']');
         Ok(output)
-    }
-
-    /// Executes a call of the built-in [`READ_TOOL`].
-    pub fn call(&self, args_json: &str) -> String {
-        let args: serde_json::Value = match serde_json::from_str(args_json) {
-            Ok(args) => args,
-            Err(error) => return format!("Error: invalid arguments: {error}"),
-        };
-        let Some(id) = args.get("id").and_then(|id| id.as_str()) else {
-            return format!(
-                "Error: missing `id`; available ids: {}",
-                self.ids.join(", ")
-            );
-        };
-        let number = |key: &str| {
-            args.get(key)
-                .and_then(|value| value.as_u64())
-                .map(|value| value as usize)
-        };
-        let pattern = args.get("pattern").and_then(|pattern| pattern.as_str());
-        match self.read(id, number("offset"), number("limit"), pattern) {
-            Ok(text) => text,
-            Err(error) => format!("Error: {error:#}"),
-        }
-    }
-
-    pub fn tool_spec() -> ToolSpec {
-        ToolSpec {
-            name: READ_TOOL.to_string(),
-            description: Some(
-                "Read content that was offloaded from the conversation to save context: large tool outputs, old tool arguments and the transcript of summarized chat history. Pass the `id` mentioned in the conversation and either `pattern` (regex search, returns matching lines) or `offset`/`limit` (1-based line range)."
-                    .to_string(),
-            ),
-            parameters: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string", "description": "Offload id, e.g. `tool-1` or `history-2`"},
-                    "offset": {"type": "integer", "description": "1-based first line to read (default 1)"},
-                    "limit": {"type": "integer", "description": "Number of lines to read (default 200)"},
-                    "pattern": {"type": "string", "description": "Case-insensitive regex; returns matching lines with line numbers"}
-                },
-                "required": ["id"]
-            }),
-        }
     }
 }
 
@@ -317,16 +280,16 @@ mod tests {
         assert!(page.contains("lines 10-12 of 500"));
         assert!(page.contains("continue with offset 13"));
 
-        let found = store.call(r#"{"id": "tool-1", "pattern": "^line 42$"}"#);
+        let found = store.read(&id, None, None, Some("^line 42$")).unwrap();
         assert!(found.starts_with("42: line 42\n"));
         assert!(!found.contains("line 420"));
-
         assert!(
             store
-                .call(r#"{"id": "../secret"}"#)
+                .read("../secret", None, None, None)
+                .unwrap_err()
+                .to_string()
                 .contains("unknown offload id")
         );
-        assert!(store.call("{}").contains("missing `id`"));
     }
 
     #[test]

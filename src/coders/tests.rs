@@ -1,0 +1,745 @@
+use super::*;
+use crate::llm::MockBackend;
+use crate::llm::models::ModelSettings;
+use crate::tools::{DenyTools, TOOL_DECLINED, ToolApprover, ToolExecutor};
+use async_trait::async_trait;
+use std::fs;
+use std::sync::{Arc, Mutex};
+
+struct AllowTools;
+
+impl ToolApprover for AllowTools {
+    fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+        true
+    }
+}
+
+#[derive(Default)]
+struct FakeTools {
+    calls: Arc<Mutex<Vec<(String, String)>>>,
+    output: Option<String>,
+}
+
+#[async_trait]
+impl ToolExecutor for FakeTools {
+    fn tool_specs(&self) -> Vec<ToolSpec> {
+        vec![ToolSpec {
+            name: "fs__read".into(),
+            description: Some("Read a file".into()),
+            parameters: serde_json::json!({"type": "object"}),
+        }]
+    }
+
+    fn display_name(&self, exposed_name: &str) -> Option<String> {
+        (exposed_name == "fs__read").then(|| "fs/read".to_string())
+    }
+
+    async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((exposed_name.to_string(), args_json.to_string()));
+        Ok(self
+            .output
+            .clone()
+            .unwrap_or_else(|| "fn old() {}".to_string()))
+    }
+
+    fn describe(&self) -> String {
+        "fs (1 tools)".to_string()
+    }
+}
+
+fn tool_reply(id: &str, name: &str) -> LlmResponse {
+    LlmResponse {
+        tool_calls: vec![ToolCallRequest {
+            id: id.into(),
+            name: name.into(),
+            arguments: "{\"path\":\"main.rs\"}".into(),
+        }],
+        ..Default::default()
+    }
+}
+
+fn text_reply(text: &str) -> LlmResponse {
+    LlmResponse {
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+const EDIT: &str =
+    "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() {}\n>>>>>>> REPLACE";
+
+fn tool_coder(
+    backend: Arc<MockBackend>,
+    approver: Box<dyn ToolApprover>,
+) -> (tempfile::TempDir, Coder, Arc<Mutex<Vec<(String, String)>>>) {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    let tools = FakeTools::default();
+    let calls = tools.calls.clone();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", None, Some("diff")),
+        Box::new(backend),
+        None,
+    );
+    coder.auto_commits = false;
+    coder.stream = false;
+    coder.tools.mcp = Some(Box::new(tools));
+    coder.tools.approver = approver;
+    coder.add_file("main.rs", false);
+    (temp, coder, calls)
+}
+
+#[tokio::test]
+async fn approved_tool_call_result_is_sent_back_before_edits_apply() {
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1", "fs__read"),
+        text_reply(EDIT),
+    ]));
+    let (temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.send("rename the function").await.unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn new() {}\n"
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![("fs__read".to_string(), "{\"path\":\"main.rs\"}".to_string())]
+    );
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let second = &requests[1];
+    let assistant = &second[second.len() - 2];
+    assert_eq!(assistant.role, "assistant");
+    assert_eq!(assistant.tool_calls[0].id, "call_1");
+    let result = second.last().unwrap();
+    assert_eq!(result.role, "tool");
+    assert_eq!(result.tool_call_id.as_deref(), Some("call_1"));
+    assert_eq!(result.content, "fn old() {}");
+    assert_eq!(backend.tool_requests.lock().unwrap()[0][0].name, "fs__read");
+    assert!(coder.messages.iter().all(|message| message.role != "tool"));
+    assert!(
+        coder
+            .messages
+            .iter()
+            .all(|message| message.tool_calls.is_empty())
+    );
+    assert_eq!(coder.messages.last().unwrap().content, EDIT);
+}
+
+#[tokio::test]
+async fn large_tool_output_is_offloaded_and_can_be_read_back() {
+    let output: String = (1..=20_000).map(|line| format!("line {line}\n")).collect();
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1", "fs__read"),
+        LlmResponse {
+            tool_calls: vec![ToolCallRequest {
+                id: "call_2".into(),
+                name: READ_TOOL.into(),
+                arguments: r#"{"id": "tool-1", "pattern": "^line 12345$"}"#.into(),
+            }],
+            ..Default::default()
+        },
+        text_reply(EDIT),
+    ]));
+    let (temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.offload = OffloadStore::new(temp.path().join("offload"));
+    coder.tools.mcp = Some(Box::new(FakeTools {
+        output: Some(output.clone()),
+        calls: calls.clone(),
+    }));
+    coder.model.context_window = 65_536;
+    coder.send("rename the function").await.unwrap();
+
+    let requests = backend.requests.lock().unwrap();
+    let reference = &requests[1].last().unwrap().content;
+    assert!(context::is_offloaded(reference));
+    assert!(reference.starts_with("[Offloaded to `tool-1`"));
+    assert!(estimate_tokens(reference) < PREVIEW_TOKENS + 200);
+    assert_eq!(
+        fs::read_to_string(temp.path().join("offload").join("tool-1.txt")).unwrap(),
+        output
+    );
+    let tool_requests = backend.tool_requests.lock().unwrap();
+    assert_eq!(tool_requests[0].len(), 1);
+    assert!(tool_requests[1].iter().any(|spec| spec.name == READ_TOOL));
+    let read = requests[2].last().unwrap();
+    assert_eq!(read.tool_call_id.as_deref(), Some("call_2"));
+    assert!(read.content.starts_with("12345: line 12345\n"));
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        1,
+        "the reader is not an MCP call"
+    );
+    assert_eq!(coder.notices.len(), 1);
+}
+
+#[tokio::test]
+async fn large_tool_output_is_truncated_to_the_context_window() {
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1", "fs__read"),
+        text_reply(EDIT),
+    ]));
+    let (_temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.tools.mcp = Some(Box::new(FakeTools {
+        output: Some("x".repeat(400_000)),
+        ..Default::default()
+    }));
+    coder.model.context_window = 65_536;
+    coder.tool_offload_tokens = 0;
+    coder.send("rename the function").await.unwrap();
+
+    let requests = backend.requests.lock().unwrap();
+    let result = requests[1].last().unwrap();
+    assert_eq!(result.role, "tool");
+    assert!(result.content.contains("tool output truncated"));
+    assert!(messages_tokens(&requests[1]) <= 65_536 * 3 / 4 + 100);
+    assert_eq!(coder.notices.len(), 1);
+}
+
+#[tokio::test]
+async fn context_window_error_after_tool_call_shrinks_tool_output_and_retries() {
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1", "fs__read"),
+        text_reply(EDIT),
+    ]));
+    *backend.error_at.lock().unwrap() = Some((1, r#"request (117570 tokens) exceeds the available context size (65536 tokens), try increasing it"#.to_string()));
+    let (temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.tools.mcp = Some(Box::new(FakeTools {
+        output: Some("x".repeat(200_000)),
+        ..Default::default()
+    }));
+    coder.model.context_window = 1_000_000;
+    coder.tool_offload_tokens = 0;
+    coder.send("rename the function").await.unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn new() {}\n"
+    );
+    assert_eq!(coder.model.context_window, 65_536);
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let before = estimate_tokens(&requests[1].last().unwrap().content);
+    let after = &requests[2].last().unwrap().content;
+    assert!(after.contains("tool output truncated"));
+    assert!(estimate_tokens(after) * 2 < before);
+    assert!(
+        coder
+            .notices
+            .iter()
+            .any(|notice| notice.contains("MCP tool output"))
+    );
+}
+
+#[tokio::test]
+async fn stale_tool_results_are_offloaded_near_the_context_limit() {
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1", "fs__read"),
+        tool_reply("call_2", "fs__read"),
+        text_reply(EDIT),
+    ]));
+    let (temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.offload = OffloadStore::new(temp.path().join("offload"));
+    coder.tools.mcp = Some(Box::new(FakeTools {
+        output: Some("y".repeat(16_000)),
+        ..Default::default()
+    }));
+    coder.tool_offload_tokens = 0;
+    let base = messages_tokens(&coder.format_messages()) + coder.tool_tokens();
+    // Two results (4000 tokens each) cross the threshold, one does not.
+    coder.model.context_window = ((base + 6_000) as f64 / 0.85) as usize;
+    coder.send("rename the function").await.unwrap();
+
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let third = &requests[2];
+    let results: Vec<_> = third
+        .iter()
+        .filter(|message| message.role == "tool")
+        .collect();
+    assert_eq!(results.len(), 2);
+    assert!(context::is_offloaded(&results[0].content));
+    assert_eq!(results[1].content, "y".repeat(16_000));
+    assert!(messages_tokens(third) < messages_tokens(&requests[1]) + 1_000);
+    assert!(
+        coder
+            .notices
+            .iter()
+            .any(|notice| notice.contains("older tool result"))
+    );
+    assert!(
+        !coder
+            .notices
+            .iter()
+            .any(|notice| notice.contains("truncated"))
+    );
+}
+
+#[tokio::test]
+async fn history_is_summarized_before_the_threshold_and_transcript_kept() {
+    let backend = Arc::new(MockBackend::new(["Partial summary.", "Short summary."]));
+    let (temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.offload = OffloadStore::new(temp.path().join("offload"));
+    coder
+        .messages
+        .push(ChatMessage::new("user", "needle: the port is 4711"));
+    coder
+        .messages
+        .push(ChatMessage::new("assistant", "z".repeat(40_000)));
+    let fixed =
+        messages_tokens(&coder.format_messages()) - coder.history_tokens() + coder.tool_tokens();
+    coder.model.context_window = fixed + 8_000;
+    coder.summarize_history().await.unwrap();
+
+    assert_eq!(coder.messages.len(), 1);
+    let summary = &coder.messages[0].content;
+    assert!(summary.starts_with(&format!("{SUMMARY_PREFIX}Short summary.")));
+    assert!(summary.contains("`history-1`"));
+    assert!(
+        coder
+            .offload
+            .read("history-1", None, None, Some("needle"))
+            .unwrap()
+            .contains("port is 4711")
+    );
+    assert_eq!(coder.notices.len(), 1);
+}
+
+#[tokio::test]
+async fn send_compacts_proactively_when_the_new_turn_crosses_the_threshold() {
+    let backend = Arc::new(MockBackend::new(["Summary.", "Answer."]));
+    let mut coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.messages.push(ChatMessage::new("user", "earlier"));
+    coder
+        .messages
+        .push(ChatMessage::new("assistant", "earlier answer"));
+    coder.model.context_window = messages_tokens(&coder.format_messages()) + 100;
+
+    assert_eq!(coder.send(&"q".repeat(400)).await.unwrap(), "Answer.");
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2, "no rejected request was needed");
+    assert!(coder.messages[0].content.starts_with(&format!(
+        "{SUMMARY_PREFIX}Summary.\n\n(The full conversation"
+    )));
+    assert!(coder.notices[0].contains("compacted"));
+}
+
+#[tokio::test]
+async fn token_estimates_are_calibrated_from_reported_usage() {
+    let backend = Arc::new(MockBackend::with_responses([LlmResponse {
+        text: "ok".into(),
+        prompt_tokens: 1,
+        ..Default::default()
+    }]));
+    let mut coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.send("hi").await.unwrap();
+    let estimated = messages_tokens(&backend.requests.lock().unwrap()[0]);
+    assert!(estimated > 2);
+    assert_eq!(coder.token_ratio, 0.5, "ratio is clamped");
+    coder.calibrate(estimated * 2, estimated);
+    assert_eq!(coder.token_ratio, 2.0);
+    assert_eq!(coder.real_tokens(100), 200);
+    assert_eq!(coder.estimated(200), 100);
+}
+
+#[test]
+fn truncate_tool_output_keeps_short_text() {
+    assert_eq!(truncate_tool_output("short", 10), "short");
+    let truncated = truncate_tool_output(&"ä".repeat(100), 5);
+    assert!(truncated.starts_with(&"ä".repeat(20)));
+    assert!(truncated.contains("about 20 of 25 tokens omitted"));
+}
+
+#[tokio::test]
+async fn declined_tool_call_is_not_executed() {
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1", "fs__read"),
+        text_reply(EDIT),
+    ]));
+    let (_temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(DenyTools));
+    coder.send("rename the function").await.unwrap();
+
+    assert!(calls.lock().unwrap().is_empty());
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests[1].last().unwrap().content, TOOL_DECLINED);
+}
+
+#[tokio::test]
+async fn unknown_tool_returns_error_text() {
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1", "nope__tool"),
+        text_reply(EDIT),
+    ]));
+    let (_temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.send("rename the function").await.unwrap();
+
+    assert!(calls.lock().unwrap().is_empty());
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(
+        requests[1].last().unwrap().content,
+        "Error: unknown tool `nope__tool`"
+    );
+}
+
+#[tokio::test]
+async fn tool_call_limit_sends_a_final_request_without_tools() {
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1", "fs__read"),
+        tool_reply("call_2", "fs__read"),
+        text_reply(EDIT),
+    ]));
+    let (temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.max_tool_calls = 2;
+    coder.send("rename the function").await.unwrap();
+
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    let tool_requests = backend.tool_requests.lock().unwrap();
+    assert_eq!(tool_requests.len(), 3);
+    assert_eq!(tool_requests[0].len(), 1);
+    assert_eq!(tool_requests[1].len(), 1);
+    assert!(tool_requests[2].is_empty());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn new() {}\n"
+    );
+}
+
+#[tokio::test]
+async fn without_mcp_no_tools_are_sent() {
+    let backend = Arc::new(MockBackend::new(["Just an answer."]));
+    let mut coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.send("hi").await.unwrap();
+    assert!(backend.tool_requests.lock().unwrap()[0].is_empty());
+}
+
+#[tokio::test]
+async fn ask_mode_collects_suggested_shell_commands() {
+    let backend = Arc::new(MockBackend::new([
+        "Run this:\n```bash\ncargo test\n```",
+        "```bash\ncargo test\n```",
+    ]));
+    let mut coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.send("how do I test?").await.unwrap();
+    assert_eq!(coder.pending_shell_commands.len(), 1);
+    assert_eq!(coder.pending_shell_commands[0].command, "cargo test");
+
+    coder.suggest_shell_commands = false;
+    coder.send("again").await.unwrap();
+    assert!(coder.pending_shell_commands.is_empty());
+}
+
+#[tokio::test]
+async fn context_window_errors_compact_the_history_and_retry() {
+    let backend = Arc::new(MockBackend::new(["Summary of earlier.", "First answer."]));
+    *backend.error.lock().unwrap() = Some(r#"Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":94066,"n_ctx":65536}}"#.to_string());
+    let mut coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.messages.push(ChatMessage::new("user", "earlier"));
+    coder
+        .messages
+        .push(ChatMessage::new("assistant", "earlier answer"));
+
+    assert_eq!(coder.send("huge request").await.unwrap(), "First answer.");
+    assert_eq!(coder.model.context_window, 65_536);
+    assert_eq!(
+        coder.messages,
+        vec![
+            ChatMessage::new(
+                "assistant",
+                format!(
+                    "{}Summary of earlier.\n\n(The full conversation before this summary was saved as `history-1`; use `{}` to look up details.)",
+                    prompts::SUMMARY_PREFIX,
+                    crate::context::READ_TOOL
+                )
+            ),
+            ChatMessage::new("user", "huge request"),
+            ChatMessage::new("assistant", "First answer."),
+        ]
+    );
+    assert_eq!(coder.notices.len(), 1);
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1][1].content.contains("earlier answer"));
+    assert!(
+        !requests[2]
+            .iter()
+            .any(|message| message.content == "earlier")
+    );
+}
+
+#[tokio::test]
+async fn context_window_errors_without_history_drop_the_turn() {
+    let backend = Arc::new(MockBackend::new(["Second answer."]));
+    *backend.error.lock().unwrap() = Some(r#"context window exceeded: Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":94066,"n_ctx":65536}}"#.to_string());
+    let mut coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+
+    let error = coder.send("huge request").await.unwrap_err();
+    let exceeded = error.downcast_ref::<ContextWindowExceeded>().unwrap();
+    assert_eq!(exceeded.prompt_tokens, Some(94_066));
+    assert_eq!(coder.model.context_window, 65_536);
+    assert!(coder.messages.is_empty());
+    assert!(coder.notices.is_empty());
+
+    assert_eq!(coder.send("small request").await.unwrap(), "Second answer.");
+    assert_eq!(coder.messages.len(), 2);
+}
+
+#[tokio::test]
+async fn applies_mock_edits_and_reflects_after_a_failed_edit() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("main.rs");
+    fs::write(&file, "fn old() {}\n").unwrap();
+    let backend = MockBackend::new([
+        "### main.rs\n<<<<<<< SEARCH\nnot present\n=======\nfn bad() {}\n>>>>>>> REPLACE",
+        "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() {}\n>>>>>>> REPLACE",
+    ]);
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", None, Some("diff")),
+        Box::new(backend),
+        None,
+    );
+    coder.auto_commits = false;
+    coder.stream = false;
+    coder.max_reflections = 1;
+    coder.add_file("main.rs", false);
+    coder.send("rename the function").await.unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), "fn new() {}\n");
+    assert_eq!(
+        coder
+            .messages
+            .iter()
+            .filter(|message| message.role == "assistant")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn replies_without_edits_do_not_trigger_reflections() {
+    for format in ["whole", "udiff", "diff"] {
+        let temp = tempfile::tempdir().unwrap();
+        let backend = Arc::new(MockBackend::new([
+            "Please add src/lib.rs to the chat so I can edit it.",
+        ]));
+        let mut coder = Coder::new(
+            temp.path().to_path_buf(),
+            ModelSettings::from_name("sonnet", None, Some(format)),
+            Box::new(backend.clone()),
+            None,
+        );
+        coder.auto_commits = false;
+        coder.stream = false;
+        let reply = coder.send("change the library").await.unwrap();
+        assert!(reply.contains("src/lib.rs"), "{format}");
+        assert_eq!(backend.requests.lock().unwrap().len(), 1, "{format}");
+        assert_eq!(coder.messages.len(), 2, "{format}");
+    }
+}
+
+#[tokio::test]
+async fn replies_cut_off_by_the_token_limit_are_continued_and_applied() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        LlmResponse {
+            text: "tableau/Cargo.toml\n```\n[package]\nname = \"tableau\"\n```\n\ntableau/src/lib.rs\n```rust\npub fn token() -> u32 {\n    let value = 4".into(),
+            truncated: true,
+            ..Default::default()
+        },
+        LlmResponse {
+            text: "2;\n    value\n}\n```".into(),
+            ..Default::default()
+        },
+    ]));
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", None, Some("whole")),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.auto_commits = false;
+    coder.stream = false;
+    coder.max_reflections = 0;
+    coder.send("add a tableau package").await.unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("tableau/src/lib.rs")).unwrap(),
+        "pub fn token() -> u32 {\n    let value = 42;\n    value\n}"
+    );
+    assert!(temp.path().join("tableau/Cargo.toml").exists());
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let last = requests[1].last().unwrap();
+    assert_eq!(last.content, CONTINUE_INSTRUCTION);
+    // The continuation exchange is not kept in the chat history.
+    assert_eq!(coder.messages.len(), 2);
+    assert!(coder.messages[1].content.ends_with("value\n}\n```"));
+}
+
+#[test]
+fn continuations_drop_repeated_text() {
+    let mut text = "fn main() {\n    println!(\"hello world\");".to_string();
+    join_continuation(&mut text, "    println!(\"hello world\");\n}\n");
+    assert_eq!(text, "fn main() {\n    println!(\"hello world\");\n}\n");
+
+    let mut text = "let value = 4".to_string();
+    join_continuation(&mut text, "2;");
+    assert_eq!(text, "let value = 42;");
+}
+
+#[test]
+fn formats_prompt_examples_reminders_and_context_as_messages() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("main.rs");
+    fs::write(&file, "fn main() {}\n").unwrap();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(MockBackend::default()),
+        None,
+    );
+    coder.add_file("main.rs", false);
+    let messages = coder.format_messages();
+    assert!(messages[0].content.contains("SEARCH/REPLACE block"));
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.content.contains("<<<<<<< SEARCH"))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.content.contains("File: main.rs"))
+    );
+    assert!(messages.iter().any(|message| message.role == "assistant"
+        && message.content == prompts::FILES_CONTENT_ASSISTANT_REPLY));
+}
+
+#[tokio::test]
+async fn architect_plan_is_sent_to_the_editor_and_restores_the_original_mode() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("main.rs");
+    fs::write(&file, "fn old() {}\n").unwrap();
+    let backend = MockBackend::new([
+        "Plan: rename old to new.",
+        "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() {}\n>>>>>>> REPLACE",
+    ]);
+    let mut settings = ModelSettings::from_name("sonnet", None, Some("diff"));
+    settings.editor_model = "gpt-4o".to_string();
+    settings.editor_edit_format = "diff".to_string();
+    let mut coder = Coder::new(temp.path().to_path_buf(), settings, Box::new(backend), None);
+    coder.auto_commits = false;
+    coder.stream = false;
+    coder.chat_mode = "architect".to_string();
+    coder.add_file("main.rs", false);
+
+    let plan = coder.send("Rename old to new.").await.unwrap();
+    coder.implement_architect_plan(&plan).await.unwrap();
+
+    assert_eq!(fs::read_to_string(file).unwrap(), "fn new() {}\n");
+    assert_eq!(coder.model.name, "anthropic/claude-sonnet-4-6");
+    assert_eq!(coder.chat_mode, "architect");
+}
+
+#[tokio::test]
+async fn without_mcp_the_transcript_is_kept_and_readable_with_the_built_in_tool() {
+    let backend = Arc::new(MockBackend::with_responses([
+        text_reply("Partial summary."),
+        text_reply("Short summary."),
+        LlmResponse {
+            tool_calls: vec![ToolCallRequest {
+                id: "call_0".into(),
+                name: crate::context::READ_TOOL.into(),
+                arguments: r#"{"id": "history-1", "pattern": "needle"}"#.into(),
+            }],
+            ..Default::default()
+        },
+        text_reply("The port is 4711."),
+    ]));
+    let temp = tempfile::tempdir().unwrap();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.offload = OffloadStore::new(temp.path().join("offload"));
+    assert!(coder.tools.mcp.is_none());
+    coder
+        .messages
+        .push(ChatMessage::new("user", "needle: the port is 4711"));
+    coder
+        .messages
+        .push(ChatMessage::new("assistant", "z".repeat(40_000)));
+    coder.max_chat_history_tokens = 1_000;
+    coder.summarize_history().await.unwrap();
+    assert!(coder.messages[0].content.contains("`history-1`"));
+    let summary_requests = backend.requests.lock().unwrap().len();
+
+    // The built-in tool is offered without MCP and runs without approval
+    // (the default approver declines every external tool call).
+    let answer = coder.send("which port?").await.unwrap();
+    assert_eq!(answer, "The port is 4711.");
+    let tool_requests = backend.tool_requests.lock().unwrap();
+    assert!(
+        tool_requests[summary_requests]
+            .iter()
+            .any(|spec| spec.name == crate::context::READ_TOOL)
+    );
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), summary_requests + 2);
+    let result = requests[summary_requests + 1]
+        .iter()
+        .find(|message| message.role == "tool")
+        .unwrap();
+    assert!(result.content.contains("needle: the port is 4711"));
+    assert_ne!(result.content, TOOL_DECLINED);
+}

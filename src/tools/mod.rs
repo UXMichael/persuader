@@ -1,0 +1,55 @@
+//! Tools the model can call.
+//!
+//! Two kinds of tools are combined in a [`Toolbox`]:
+//!
+//! - **Built-in tools** ([`builtin`]) work on the agent's own state, for
+//!   example the content offloaded from the context window. They are local,
+//!   read-only and trusted, so they run without asking for approval, and they
+//!   are available whether or not MCP servers are connected.
+//! - **External tools** come from a [`ToolExecutor`], normally the
+//!   [`McpManager`](crate::mcp::McpManager). Every call needs the approval of
+//!   the [`ToolApprover`].
+
+pub mod builtin;
+mod toolbox;
+
+pub use toolbox::Toolbox;
+
+use anyhow::Result;
+use async_trait::async_trait;
+
+use crate::context::OffloadStore;
+use crate::llm::ToolSpec;
+
+/// Tool result sent to the model when the user declines a tool call.
+pub const TOOL_DECLINED: &str = "User declined the tool call";
+
+/// Agent state that built-in tools can read.
+pub struct ToolContext<'a> {
+    pub offload: &'a OffloadStore,
+}
+
+/// A provider of external tools, such as the connected MCP servers.
+#[async_trait]
+pub trait ToolExecutor: Send + Sync {
+    fn tool_specs(&self) -> Vec<ToolSpec>;
+    /// Name shown to the user when asking for approval (`server/tool`).
+    fn display_name(&self, exposed_name: &str) -> Option<String>;
+    async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String>;
+    fn describe(&self) -> String;
+    async fn shutdown(&mut self) {}
+}
+
+/// Decides whether an external tool call may run.
+pub trait ToolApprover: Send + Sync {
+    fn approve(&self, server_tool: &str, args: &str) -> bool;
+}
+
+/// Declines every external tool call.
+pub struct DenyTools;
+
+impl ToolApprover for DenyTools {
+    fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+        false
+    }
+}

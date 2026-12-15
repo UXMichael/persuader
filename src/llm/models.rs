@@ -364,7 +364,7 @@ pub fn resolve_model(name: &str) -> String {
 /// Context window of `model`: model metadata (LiteLLM database and local
 /// metadata files) first, then a heuristic based on the model name.
 pub fn context_window(model: &str) -> usize {
-    crate::model_info::context_window(model).unwrap_or_else(|| fallback_context_window(model))
+    crate::llm::model_info::context_window(model).unwrap_or_else(|| fallback_context_window(model))
 }
 
 fn fallback_context_window(model: &str) -> usize {
@@ -517,14 +517,35 @@ mod tests {
     #[test]
     fn project_model_metadata_configures_the_default_model() {
         const MODEL: &str = "openai/qwen/qwen3-coder-30b";
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let path = crate::model_info::default_metadata_files(root, Some(root))
+        // A project metadata file in the format of the LiteLLM database
+        // (`model_info::MODEL_METADATA_URL`), including its `sample_spec` entry.
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let path = crate::llm::model_info::default_metadata_files(root, Some(root))
             .pop()
             .unwrap();
-        assert_eq!(path, root.join(crate::model_info::METADATA_FILE));
-        assert!(path.is_file(), "missing {}", path.display());
+        assert_eq!(path, root.join(crate::llm::model_info::METADATA_FILE));
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "sample_spec": {
+                    "max_input_tokens": "max input tokens, if the provider specifies it",
+                    "litellm_provider": "one of https://docs.litellm.ai/docs/providers",
+                    "mode": "one of: chat, embedding, completion, image_generation, ..."
+                },
+                MODEL: {
+                    "max_tokens": 32_768,
+                    "max_input_tokens": 65_535,
+                    "max_output_tokens": 32_768,
+                    "litellm_provider": "openai",
+                    "mode": "chat"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
 
-        let mut info = crate::model_info::ModelInfo::default();
+        let mut info = crate::llm::model_info::ModelInfo::default();
         info.merge_file(&path).unwrap();
         assert_eq!(info.context_window(MODEL), Some(65_535));
         let entry = info.get(MODEL).unwrap();
@@ -533,7 +554,7 @@ mod tests {
         assert!(entry["max_output_tokens"].as_u64().unwrap() < 65_535);
 
         assert_eq!(fallback_context_window(MODEL), 32_000);
-        crate::model_info::init(info);
+        crate::llm::model_info::init(info);
         let settings = ModelSettings::from_name_with_options(
             MODEL,
             Some(MODEL),
