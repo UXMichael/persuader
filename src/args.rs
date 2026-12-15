@@ -118,8 +118,8 @@ pub struct Args {
     #[arg(long, env = "PERSUADER_MCP", default_value_t = true, action = ArgAction::Set)]
     pub mcp: bool,
     /// Connect the hosted Tableau MCP server (https://mcp.tableau.com) at
-    /// startup; signs in through the browser on first use.
-    #[arg(long, env = "PERSUADER_TABLEAU", default_value_t = true, action = ArgAction::Set)]
+    /// startup; signs in through the browser on first use. Off by default.
+    #[arg(long, env = "PERSUADER_TABLEAU", default_value_t = false, action = ArgAction::Set)]
     pub tableau: bool,
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 10)]
     pub max_tool_calls: usize,
@@ -238,6 +238,12 @@ impl Args {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tableau_is_off_unless_enabled() {
+        assert!(!Args::try_parse_from(["persuader"]).unwrap().tableau);
+        assert!(Args::try_parse_from(["persuader", "--tableau", "true"]).unwrap().tableau);
+    }
 
     #[test]
     fn model_shortcut_flags_select_the_expected_alias() {

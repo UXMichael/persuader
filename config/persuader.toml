@@ -56,8 +56,9 @@ git-commit-verify = true
 # Connect to the MCP servers configured under [mcp_servers].
 mcp = true
 # Connect the hosted Tableau MCP server (https://mcp.tableau.com) at startup.
-# The first start opens the browser for the Tableau Cloud sign-in.
-tableau = true
+# Set to true to enable it; the first start then opens the browser for the
+# Tableau Cloud sign-in.
+tableau = false
 # Maximum number of tool calls per message.
 max-tool-calls = 10
 
