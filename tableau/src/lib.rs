@@ -203,12 +203,13 @@ async fn browser_login() -> Result<CachedTokens> {
         .append_pair("scope", &scope);
 
     let link = authorization_url.to_string();
+    let manual_link = link.clone();
     eprintln!("Opening a browser to sign in to Tableau ...");
     tokio::task::spawn_blocking(move || open::that(&link))
         .await
         .context("the browser could not be started")?
         .with_context(|| {
-            format!("the browser could not be opened; open this URL manually:\n{link}")
+            format!("the browser could not be opened; open this URL manually:\n{manual_link}")
         })?;
 
     let code = await_authorization_code(listener, &state).await?;
@@ -339,7 +340,10 @@ fn pkce_pair() -> (String, String) {
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     let verifier: String = bytes
         .iter()
-        .map(|byte| PKCE_ALPHABET[(*byte % PKCE_ALPHABET.len()) as usize] as char)
+        .map(|byte| {
+            let index = usize::from(*byte) % PKCE_ALPHABET.len();
+            PKCE_ALPHABET[index] as char
+        })
         .collect();
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(Sha256::digest(verifier.as_bytes()));
@@ -387,7 +391,9 @@ fn save_tokens(tokens: &CachedTokens) -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("could not create `{}`", parent.display()))?;
     }
-    std::fs::write(&path, serde_json::to_vec_pretty(tokens))
+    let body = serde_json::to_vec_pretty(tokens)
+        .context("the cached Tableau tokens could not be serialized")?;
+    std::fs::write(&path, body)
         .with_context(|| format!("the token cache `{}` could not be written", path.display()))?;
     #[cfg(unix)]
     {
