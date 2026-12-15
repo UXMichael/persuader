@@ -1,5 +1,5 @@
 {
-  "client_id": "https://uxmichael.github.io/persuader-oauth/client-metadata.json",
+  "client_id": "https://uxmichael.github.io/persuader/oauth/client-metadata.json",
   "client_name": "Persuader",
   "client_uri": "https://github.com/UXMichael/persuader",
   "redirect_uris": [

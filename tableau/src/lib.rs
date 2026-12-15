@@ -23,7 +23,7 @@
 //! Tableau Cloud's authorization server (`sso.online.tableau.com`) does not
 //! offer dynamic client registration; it identifies clients by a Client ID
 //! Metadata Document: a JSON file on an HTTPS URL that is also the client id.
-//! `oauth/client-metadata.json` in the repository is that document; it must be
+//! `docs/oauth/client-metadata.json` in the repository is that document; it must be
 //! published at the URL it names (see the README).
 //! * `TABLEAU_MCP_SCOPE`: space separated scopes (default: chosen by the server)
 //! * `PERSUADER_STATE_DIR`: directory of the credential cache (default `~/.persuader`)
@@ -53,7 +53,7 @@ const CLIENT_NAME: &str = "Persuader";
 
 /// Where Persuader's Client ID Metadata Document is published.
 pub const DEFAULT_CLIENT_METADATA_URL: &str =
-    "https://uxmichael.github.io/persuader-oauth/client-metadata.json";
+    "https://uxmichael.github.io/persuader/oauth/client-metadata.json";
 /// Fixed loopback port, so the redirect URI matches the metadata document
 /// even for authorization servers that compare the port.
 pub const DEFAULT_REDIRECT_PORT: u16 = 33418;
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn client_metadata_document_matches_the_defaults() {
         let document: serde_json::Value =
-            serde_json::from_str(include_str!("../../oauth/client-metadata.json")).unwrap();
+            serde_json::from_str(include_str!("../../docs/oauth/client-metadata.json")).unwrap();
         assert_eq!(document["client_id"], DEFAULT_CLIENT_METADATA_URL);
         let redirect = format!("http://{REDIRECT_HOST}:{DEFAULT_REDIRECT_PORT}{CALLBACK_PATH}");
         assert!(

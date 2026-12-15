@@ -304,9 +304,9 @@ The [hosted Tableau MCP server](https://tableau.github.io/tableau-mcp/docs/hoste
   `$PERSUADER_STATE_DIR`) and refreshed silently afterwards.
 - Tableau Cloud does not offer dynamic client registration. It identifies OAuth clients by a
   [Client ID Metadata Document](https://client.dev/): a JSON file on a public HTTPS URL that is also
-  the client id. Publish [`oauth/client-metadata.json`](oauth/client-metadata.json) at the URL in its
-  `client_id` (by default `https://uxmichael.github.io/persuader-oauth/client-metadata.json`, i.e. a
-  public repository `persuader-oauth` with GitHub Pages enabled). To host it elsewhere, change
+  the client id. [`docs/oauth/client-metadata.json`](docs/oauth/client-metadata.json) is that document,
+  published by GitHub Pages (Settings → Pages: deploy from branch `main`, folder `/docs`) at
+  `https://uxmichael.github.io/persuader/oauth/client-metadata.json`. To host it elsewhere, change
   `client_id` in the file and set `TABLEAU_MCP_CLIENT_METADATA_URL` to the same URL.
 - The browser redirect goes to `http://127.0.0.1:33418/callback`; set `TABLEAU_MCP_REDIRECT_PORT`
   (and the `redirect_uris` in the document) if that port is taken.
