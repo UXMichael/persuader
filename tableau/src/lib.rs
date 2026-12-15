@@ -1,406 +1,357 @@
-//! Browser-based OAuth 2.1 (authorization code + PKCE) login for the
-//! Tableau MCP server at <https://mcp.tableau.com>.
+//! Connection to the hosted Tableau MCP server at <https://mcp.tableau.com>.
 //!
-//! The flow works like this:
+//! Authentication uses rmcp's OAuth 2.1 support: protected-resource and
+//! authorization-server discovery, dynamic client registration, PKCE (S256),
+//! RFC 8707 resource binding and automatic token refresh. This crate only adds
+//! what rmcp leaves to the application:
 //!
-//! 1. Discover the authorization and token endpoints through
-//!    `/.well-known/oauth-authorization-server` (or environment overrides).
-//! 2. Bind a loopback listener on a random port, register the client if no
-//!    client id is configured, and open the system browser at the
-//!    authorization endpoint with a PKCE S256 challenge and random `state`.
-//! 3. Catch the redirect, verify `state`, and exchange the code for tokens.
-//! 4. Cache the tokens on disk and refresh them silently when they expire.
+//! * a [`FileCredentialStore`] so the sign-in survives restarts, and
+//! * the interactive part of the browser login: a loopback listener that
+//!   receives the redirect and opening the system browser.
 //!
-//! The client id can be provided via `TABLEAU_MCP_CLIENT_ID`; when it is not
-//! set and the server publishes a registration endpoint, the client is
-//! registered dynamically (RFC 7591).
+//! Environment overrides:
+//!
+//! * `TABLEAU_MCP_URL`: MCP endpoint (default `https://mcp.tableau.com`)
+//! * `TABLEAU_MCP_CLIENT_METADATA_URL`: HTTPS URL of the Client ID Metadata
+//!   Document (CIMD) that identifies Persuader (default
+//!   [`DEFAULT_CLIENT_METADATA_URL`])
+//! * `TABLEAU_MCP_CLIENT_ID` / `TABLEAU_MCP_CLIENT_SECRET`: a pre-registered
+//!   OAuth client instead of CIMD or dynamic client registration
+//! * `TABLEAU_MCP_REDIRECT_PORT`: loopback port of the OAuth redirect
+//!   (default 33418, `0` picks a free port)
+//!
+//! Tableau Cloud's authorization server (`sso.online.tableau.com`) does not
+//! offer dynamic client registration; it identifies clients by a Client ID
+//! Metadata Document: a JSON file on an HTTPS URL that is also the client id.
+//! `oauth/client-metadata.json` in the repository is that document; it must be
+//! published at the URL it names (see the README).
+//! * `TABLEAU_MCP_SCOPE`: space separated scopes (default: chosen by the server)
+//! * `PERSUADER_STATE_DIR`: directory of the credential cache (default `~/.persuader`)
 
 use anyhow::{Context, Result, anyhow, bail};
-use base64::Engine;
-use rand::RngCore;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use async_trait::async_trait;
+use rmcp::transport::auth::{
+    AuthClient, AuthError, AuthorizationManager, AuthorizationRequest, CredentialStore, OAuthState,
+    StoredCredentials,
+};
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::StreamableHttpClientTransport;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use url::Url;
 
+/// Endpoint of the hosted Tableau MCP service (all Tableau Cloud pods).
 pub const TABLEAU_MCP_URL: &str = "https://mcp.tableau.com";
 
+/// Transport to the Tableau MCP server that adds (and refreshes) the OAuth
+/// bearer token on every request.
+pub type TableauTransport = StreamableHttpClientTransport<AuthClient<reqwest::Client>>;
+
+const CLIENT_NAME: &str = "Persuader";
+
+/// Where Persuader's Client ID Metadata Document is published.
+pub const DEFAULT_CLIENT_METADATA_URL: &str =
+    "https://uxmichael.github.io/persuader-oauth/client-metadata.json";
+/// Fixed loopback port, so the redirect URI matches the metadata document
+/// even for authorization servers that compare the port.
+pub const DEFAULT_REDIRECT_PORT: u16 = 33418;
 const CALLBACK_PATH: &str = "/callback";
 const REDIRECT_HOST: &str = "127.0.0.1";
-const DEFAULT_SCOPE: &str = "openid profile email offline_access";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
-const EXPIRY_MARGIN_SECS: u64 = 30;
+const CREDENTIALS_FILE: &str = "tableau-oauth.json";
 
-/// Unreserved characters allowed in a PKCE `code_verifier` (RFC 7636).
-const PKCE_ALPHABET: &[u8] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
-
-#[derive(Debug, Deserialize)]
-struct ServerMetadata {
-    authorization_endpoint: String,
-    token_endpoint: String,
-    #[serde(default)]
-    registration_endpoint: Option<String>,
+/// The MCP endpoint, honouring `TABLEAU_MCP_URL`.
+pub fn server_url() -> String {
+    std::env::var("TABLEAU_MCP_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| TABLEAU_MCP_URL.to_string())
 }
 
-#[derive(Debug, Deserialize)]
-struct RegisteredClient {
-    #[serde(default)]
-    client_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TokenResponse {
-    access_token: String,
-    #[serde(default)]
-    refresh_token: Option<String>,
-    #[serde(default)]
-    expires_in: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct CachedTokens {
-    access_token: String,
-    #[serde(default)]
-    refresh_token: Option<String>,
-    #[serde(default)]
-    expires_at: Option<u64>,
-    #[serde(default)]
-    client_id: Option<String>,
-}
-
-impl CachedTokens {
-    fn fresh(&self) -> bool {
-        self.expires_at
-            .map(|expires_at| now_secs() + EXPIRY_MARGIN_SECS < expires_at)
-            .unwrap_or(true)
-    }
-}
-
-/// Returns a valid Tableau access token, signing in through the browser when
-/// needed and refreshing silently when the cached token has expired.
-pub async fn access_token() -> Result<String> {
-    let http = reqwest::Client::new();
-    let metadata = discover(&http).await?;
-
-    let cached = load_tokens().unwrap_or(None);
-    if let Some(tokens) = &cached {
-        if tokens.fresh() {
-            return Ok(tokens.access_token.clone());
-        }
-        if tokens.refresh_token.is_some() {
-            match refresh_tokens(&http, &metadata, tokens).await {
-                Ok(fresh) => {
-                    save_tokens(&fresh)?;
-                    return Ok(fresh.access_token);
-                }
-                Err(error) => eprintln!("Tableau token refresh failed ({error:#}); signing in again."),
-            }
-        }
-    }
-
-    let tokens = browser_login().await?;
-    save_tokens(&tokens)?;
-    Ok(tokens.access_token)
-}
-
-/// Returns an `Authorization` header value ("Bearer <token>") for the Tableau
-/// MCP server, running the browser OAuth 2.1 login when needed.
-pub async fn authorization_header() -> Result<String> {
-    Ok(format!("Bearer {}", access_token().await?))
-}
-
-async fn discover(http: &reqwest::Client) -> Result<ServerMetadata> {
-    if let (Ok(authorization), Ok(token)) = (
-        std::env::var("TABLEAU_MCP_AUTH_ENDPOINT"),
-        std::env::var("TABLEAU_MCP_TOKEN_ENDPOINT"),
-    ) {
-        return Ok(ServerMetadata {
-            authorization_endpoint: authorization,
-            token_endpoint: token,
-            registration_endpoint: std::env::var("TABLEAU_MCP_REGISTRATION_ENDPOINT").ok(),
-        });
-    }
-    let url = format!("{TABLEAU_MCP_URL}/.well-known/oauth-authorization-server");
-    let response = http
-        .get(&url)
-        .send()
-        .await
-        .with_context(|| format!("could not fetch `{url}`"))?
-        .error_for_status()
-        .with_context(|| format!("the server did not publish OAuth metadata at `{url}`"))?;
-    let bytes = response.bytes().await?;
-    serde_json::from_slice(&bytes)
-        .with_context(|| format!("the OAuth metadata at `{url}` is not valid"))
-}
-
-async fn client_id(
-    http: &reqwest::Client,
-    metadata: &ServerMetadata,
-    redirect_uri: &str,
-) -> Result<String> {
-    if let Ok(id) = std::env::var("TABLEAU_MCP_CLIENT_ID") {
-        if !id.trim().is_empty() {
-            return Ok(id);
-        }
-    }
-    let Some(registration) = metadata.registration_endpoint.as_deref() else {
-        bail!("no OAuth client id: set TABLEAU_MCP_CLIENT_ID or use a server that supports dynamic client registration");
+/// Returns an authorized transport to the Tableau MCP server.
+///
+/// Cached credentials are reused (and refreshed by rmcp when they expire).
+/// Without usable credentials the system browser is opened for the Tableau
+/// Cloud sign-in; `notify` receives the progress messages for the user.
+pub async fn connect_transport(notify: &dyn Fn(&str)) -> Result<TableauTransport> {
+    let url = server_url();
+    let store = FileCredentialStore::new(credentials_path()?);
+    let manager = match authorize_from_cache(&url, &store).await? {
+        Some(manager) => manager,
+        None => browser_login(&url, &store, notify).await?,
     };
-    let body = serde_json::json!({
-        "client_name": "Persuader",
-        "redirect_uris": [redirect_uri],
-        "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
-    });
-    let response = http
-        .post(registration)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body.to_string())
-        .send()
-        .await
-        .context("dynamic client registration failed")?
-        .error_for_status()
-        .context("the server rejected the dynamic client registration")?;
-    let bytes = response.bytes().await?;
-    let registered: RegisteredClient = serde_json::from_slice(&bytes)
-        .context("the dynamic client registration response is not valid JSON")?;
-    registered
-        .client_id
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| anyhow!("the dynamic client registration response did not include a client id"))
+    let client = AuthClient::new(reqwest::Client::default(), manager);
+    Ok(StreamableHttpClientTransport::with_client(
+        client,
+        StreamableHttpClientTransportConfig::with_uri(url),
+    ))
 }
 
-async fn browser_login() -> Result<CachedTokens> {
-    let http = reqwest::Client::new();
-    let listener = tokio::net::TcpListener::bind((REDIRECT_HOST, 0))
+/// Forgets the cached Tableau sign-in, so the next start signs in again
+/// (for example to switch to another Tableau Cloud site).
+pub async fn sign_out() -> Result<()> {
+    FileCredentialStore::new(credentials_path()?)
+        .clear()
         .await
-        .context("could not bind a loopback port for the OAuth callback")?;
-    let port = listener
-        .local_addr()
-        .context("the loopback listener has no address")?
-        .port();
+        .map_err(|error| anyhow!("{error}"))
+}
+
+async fn new_manager(url: &str, store: &FileCredentialStore) -> Result<AuthorizationManager> {
+    let mut manager = AuthorizationManager::new(url)
+        .await
+        .with_context(|| format!("invalid Tableau MCP URL `{url}`"))?;
+    manager.set_credential_store(store.clone());
+    Ok(manager)
+}
+
+/// Loads cached credentials and makes sure they still yield an access token,
+/// refreshing it if needed. `None` means an interactive sign-in is required.
+async fn authorize_from_cache(
+    url: &str,
+    store: &FileCredentialStore,
+) -> Result<Option<AuthorizationManager>> {
+    if store.load().await.ok().flatten().is_none() {
+        return Ok(None);
+    }
+    let mut manager = new_manager(url, store).await?;
+    match manager.initialize_from_store().await {
+        Ok(true) => {}
+        Ok(false) => return Ok(None),
+        Err(error) => {
+            return Err(anyhow!(error)).context("could not load the cached Tableau sign-in");
+        }
+    }
+    match manager.get_access_token().await {
+        Ok(_) => Ok(Some(manager)),
+        Err(AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_)) => Ok(None),
+        Err(error) => Err(anyhow!(error)).context("could not refresh the Tableau access token"),
+    }
+}
+
+async fn browser_login(
+    url: &str,
+    store: &FileCredentialStore,
+    notify: &dyn Fn(&str),
+) -> Result<AuthorizationManager> {
+    let wanted_port = match env_value("TABLEAU_MCP_REDIRECT_PORT") {
+        Some(port) => port
+            .trim()
+            .parse::<u16>()
+            .with_context(|| format!("TABLEAU_MCP_REDIRECT_PORT `{port}` is not a port number"))?,
+        None => DEFAULT_REDIRECT_PORT,
+    };
+    let listener = TcpListener::bind((REDIRECT_HOST, wanted_port))
+        .await
+        .with_context(|| {
+            format!("could not listen on {REDIRECT_HOST}:{wanted_port} for the OAuth callback (set TABLEAU_MCP_REDIRECT_PORT to use another port)")
+        })?;
+    let port = listener.local_addr()?.port();
     let redirect_uri = format!("http://{REDIRECT_HOST}:{port}{CALLBACK_PATH}");
 
-    let metadata = discover(&http).await?;
-    let client_id = client_id(&http, &metadata, &redirect_uri).await?;
-    let (verifier, challenge) = pkce_pair();
-    let state = random_state();
-    let scope = std::env::var("TABLEAU_MCP_SCOPE").unwrap_or_else(|_| DEFAULT_SCOPE.to_string());
-
-    let mut authorization_url = Url::parse(&metadata.authorization_endpoint)
-        .context("the authorization endpoint is not a valid URL")?;
-    authorization_url.query_pairs_mut()
-        .append_pair("response_type", "code")
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("code_challenge", &challenge)
-        .append_pair("code_challenge_method", "S256")
-        .append_pair("state", &state)
-        .append_pair("scope", &scope);
-
-    let link = authorization_url.to_string();
-    let manual_link = link.clone();
-    eprintln!("Opening a browser to sign in to Tableau ...");
-    tokio::task::spawn_blocking(move || open::that(&link))
-        .await
-        .context("the browser could not be started")?
-        .with_context(|| {
-            format!("the browser could not be opened; open this URL manually:\n{manual_link}")
-        })?;
-
-    let code = await_authorization_code(listener, &state).await?;
-    let mut tokens =
-        exchange_code(&http, &metadata, &client_id, code, verifier, &redirect_uri).await?;
-    tokens.client_id = Some(client_id);
-    Ok(tokens)
-}
-
-async fn await_authorization_code(
-    listener: tokio::net::TcpListener,
-    expected_state: &str,
-) -> Result<String> {
-    let (mut socket, _) = tokio::time::timeout(LOGIN_TIMEOUT, listener.accept())
-        .await
-        .context("timed out waiting for the browser to complete the Tableau sign-in")?
-        .context("could not accept the OAuth callback")?;
-
-    let mut request = Vec::new();
-    let mut byte = [0u8; 1];
-    while !request.ends_with(b"\r\n\r\n") {
-        if socket.read(&mut byte).await? == 0 {
-            bail!("the connection closed before the OAuth callback arrived");
-        }
-        request.push(byte[0]);
-        if request.len() > 8192 {
-            bail!("the OAuth callback request is too large");
+    let metadata_url =
+        env_value("TABLEAU_MCP_CLIENT_METADATA_URL").unwrap_or_else(|| DEFAULT_CLIENT_METADATA_URL.to_string());
+    let mut request = AuthorizationRequest::new(&redirect_uri)
+        .with_client_name(CLIENT_NAME)
+        .with_client_metadata_url(&metadata_url);
+    if let Some(client_id) = env_value("TABLEAU_MCP_CLIENT_ID") {
+        request = request.with_preregistered_client(client_id);
+        if let Some(secret) = env_value("TABLEAU_MCP_CLIENT_SECRET") {
+            request = request.with_client_secret(secret);
         }
     }
-    let head = String::from_utf8_lossy(&request);
-    let request_line = head.lines().next().context("empty OAuth callback request")?;
-    let target = request_line
-        .split_whitespace()
-        .nth(1)
-        .context("malformed OAuth callback request")?;
-
-    let page = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
-        <html><body><h2>Tableau sign-in complete.</h2>\
-        <p>You may close this window and return to the terminal.</p></body></html>";
-    let _ = socket.write_all(page.as_bytes()).await;
-    let _ = socket.flush().await;
-
-    let callback = Url::parse(&format!("http://{REDIRECT_HOST}{target}"))
-        .context("the OAuth callback is not a valid URL")?;
-    let mut pairs = callback.query_pairs();
-    if let Some((_, error)) = pairs.find(|(key, _)| key == "error") {
-        bail!("the browser sign-in failed: {error}");
+    if let Some(scope) = env_value("TABLEAU_MCP_SCOPE") {
+        request = request.with_scopes(scope.split_whitespace().map(str::to_string));
     }
-    let state = pairs.find(|(key, _)| key == "state").map(|(_, value)| value.into_owned());
-    if state.as_deref() != Some(expected_state) {
-        bail!("the OAuth callback state does not match; the sign-in may have been tampered with");
+
+    let mut state = OAuthState::Unauthorized(new_manager(url, store).await?);
+    if let Err(error) = state.start_authorization(request).await {
+        let hint = match &error {
+            AuthError::RegistrationFailed(_) => format!(
+                " (Tableau identifies clients by a Client ID Metadata Document; check that \
+                 {metadata_url} is reachable and contains this URL as `client_id`)"
+            ),
+            _ => String::new(),
+        };
+        return Err(anyhow!("{error}{hint}")).context("could not start the Tableau OAuth sign-in");
     }
-    pairs
-        .find(|(key, _)| key == "code")
-        .map(|(_, value)| value.into_owned())
-        .ok_or_else(|| anyhow!("the OAuth callback did not include an authorization code"))
-}
-
-async fn exchange_code(
-    http: &reqwest::Client,
-    metadata: &ServerMetadata,
-    client_id: &str,
-    code: String,
-    verifier: String,
-    redirect_uri: &str,
-) -> Result<CachedTokens> {
-    let mut tokens = post_tokens(
-        http,
-        &metadata.token_endpoint,
-        vec![
-            ("grant_type", "authorization_code".to_string()),
-            ("code", code),
-            ("redirect_uri", redirect_uri.to_string()),
-            ("client_id", client_id.to_string()),
-            ("code_verifier", verifier),
-        ],
-    )
-    .await?;
-    tokens.client_id = Some(client_id.to_string());
-    Ok(tokens)
-}
-
-async fn refresh_tokens(
-    http: &reqwest::Client,
-    metadata: &ServerMetadata,
-    tokens: &CachedTokens,
-) -> Result<CachedTokens> {
-    let mut refreshed = post_tokens(
-        http,
-        &metadata.token_endpoint,
-        vec![
-            ("grant_type", "refresh_token".to_string()),
-            ("refresh_token", tokens.refresh_token.clone().unwrap_or_default()),
-            ("client_id", tokens.client_id.clone().unwrap_or_default()),
-        ],
-    )
-    .await?;
-    refreshed.client_id = tokens.client_id.clone();
-    Ok(refreshed)
-}
-
-async fn post_tokens(
-    http: &reqwest::Client,
-    endpoint: &str,
-    form: Vec<(&str, String)>,
-) -> Result<CachedTokens> {
-    let response = http
-        .post(endpoint)
-        .form(&form)
-        .send()
+    let authorization_url = state
+        .get_authorization_url()
         .await
-        .context("the token endpoint could not be reached")?
-        .error_for_status()
-        .context("the token endpoint rejected the request")?;
-    let bytes = response.bytes().await?;
-    let parsed: TokenResponse = serde_json::from_slice(&bytes)
-        .context("the token response is not valid JSON")?;
-    Ok(CachedTokens {
-        access_token: parsed.access_token,
-        refresh_token: parsed.refresh_token,
-        expires_at: parsed.expires_in.map(|secs| now_secs() + secs),
-        client_id: None,
+        .map_err(|error| anyhow!(error))?;
+
+    notify("Opening the browser to sign in to Tableau Cloud ...");
+    let link = authorization_url.clone();
+    let opened = tokio::task::spawn_blocking(move || open::that(link))
+        .await
+        .map(|result| result.is_ok())
+        .unwrap_or(false);
+    if !opened {
+        notify(&format!(
+            "Could not open a browser. Open this URL to sign in to Tableau:\n{authorization_url}"
+        ));
+    }
+
+    let callback = tokio::time::timeout(LOGIN_TIMEOUT, await_callback(&listener))
+        .await
+        .map_err(|_| {
+            anyhow!(
+                "timed out after {}s waiting for the Tableau sign-in in the browser",
+                LOGIN_TIMEOUT.as_secs()
+            )
+        })??;
+    state
+        .handle_callback_url(callback.as_str())
+        .await
+        .map_err(|error| anyhow!(error))
+        .context("the Tableau sign-in could not be completed")?;
+    state
+        .into_authorization_manager()
+        .ok_or_else(|| anyhow!("the Tableau sign-in did not complete"))
+}
+
+/// Accepts connections on the loopback listener until the OAuth redirect
+/// arrives and returns its full URL. Other requests (e.g. `/favicon.ico`)
+/// get a 404 and are ignored.
+async fn await_callback(listener: &TcpListener) -> Result<Url> {
+    loop {
+        let (mut socket, _) = listener
+            .accept()
+            .await
+            .context("could not accept the OAuth callback")?;
+        let Some(target) = read_request_target(&mut socket).await? else {
+            continue;
+        };
+        let callback = Url::parse(&format!("http://{REDIRECT_HOST}{target}"))
+            .context("the OAuth callback is not a valid URL")?;
+        if callback.path() != CALLBACK_PATH {
+            let _ = socket
+                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            continue;
+        }
+        let error = callback
+            .query_pairs()
+            .find(|(key, _)| key == "error")
+            .map(|(_, value)| value.into_owned());
+        let (title, text) = match &error {
+            None => ("Tableau sign-in complete.", "You can close this window and return to Persuader."),
+            Some(_) => ("Tableau sign-in failed.", "Return to Persuader for details."),
+        };
+        let page = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
+             <html><body><h2>{title}</h2><p>{text}</p></body></html>"
+        );
+        let _ = socket.write_all(page.as_bytes()).await;
+        let _ = socket.flush().await;
+        if let Some(error) = error {
+            let description = callback
+                .query_pairs()
+                .find(|(key, _)| key == "error_description")
+                .map(|(_, value)| format!(": {value}"))
+                .unwrap_or_default();
+            bail!("the Tableau sign-in was refused ({error}{description})");
+        }
+        return Ok(callback);
+    }
+}
+
+/// Reads an HTTP request head and returns its request target, or `None`
+/// for a connection that closed or sent garbage.
+async fn read_request_target(socket: &mut tokio::net::TcpStream) -> Result<Option<String>> {
+    let mut head = Vec::new();
+    let mut buffer = [0u8; 1024];
+    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+        let read = socket.read(&mut buffer).await?;
+        if read == 0 {
+            return Ok(None);
+        }
+        head.extend_from_slice(&buffer[..read]);
+        if head.len() > 16 * 1024 {
+            return Ok(None);
+        }
+    }
+    let head = String::from_utf8_lossy(&head);
+    let mut parts = head.lines().next().unwrap_or_default().split_whitespace();
+    Ok(match (parts.next(), parts.next()) {
+        (Some("GET"), Some(target)) if target.starts_with('/') => Some(target.to_string()),
+        _ => None,
     })
 }
 
-fn pkce_pair() -> (String, String) {
-    let mut bytes = [0u8; 64];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    let verifier: String = bytes
-        .iter()
-        .map(|byte| {
-            let index = usize::from(*byte) % PKCE_ALPHABET.len();
-            PKCE_ALPHABET[index] as char
-        })
-        .collect();
-    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .encode(Sha256::digest(verifier.as_bytes()));
-    (verifier, challenge)
+fn env_value(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.trim().is_empty())
 }
 
-fn random_state() -> String {
-    let mut bytes = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0)
-}
-
-fn token_cache_path() -> Result<PathBuf> {
-    if let Ok(dir) = std::env::var("PERSUADER_STATE_DIR") {
-        return Ok(PathBuf::from(dir).join("tableau-token.json"));
+fn credentials_path() -> Result<PathBuf> {
+    if let Some(dir) = env_value("PERSUADER_STATE_DIR") {
+        return Ok(PathBuf::from(dir).join(CREDENTIALS_FILE));
     }
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .context("cannot determine the home directory for the token cache")?;
-    Ok(PathBuf::from(home).join(".persuader").join("tableau-token.json"))
+    let home = env_value("HOME")
+        .or_else(|| env_value("USERPROFILE"))
+        .context("cannot determine the home directory for the Tableau credential cache")?;
+    Ok(PathBuf::from(home).join(".persuader").join(CREDENTIALS_FILE))
 }
 
-fn load_tokens() -> Result<Option<CachedTokens>> {
-    let path = token_cache_path()?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("the cached Tableau tokens in `{}` could not be read", path.display()))?;
-    Ok(Some(serde_json::from_str(&text).with_context(|| {
-        format!("the cached Tableau tokens in `{}` are corrupt; signing in again", path.display())
-    })?))
+/// Persists rmcp's OAuth credentials (client id and tokens) as JSON.
+#[derive(Debug, Clone)]
+pub struct FileCredentialStore {
+    path: PathBuf,
 }
 
-fn save_tokens(tokens: &CachedTokens) -> Result<()> {
-    let path = token_cache_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("could not create `{}`", parent.display()))?;
+impl FileCredentialStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
     }
-    let body = serde_json::to_vec_pretty(tokens)
-        .context("the cached Tableau tokens could not be serialized")?;
-    std::fs::write(&path, body)
-        .with_context(|| format!("the token cache `{}` could not be written", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
-    Ok(())
+}
+
+fn store_error(context: &str, path: &Path, error: impl std::fmt::Display) -> AuthError {
+    AuthError::CredentialStoreError(format!("{context} `{}`: {error}", path.display()))
+}
+
+#[async_trait]
+impl CredentialStore for FileCredentialStore {
+    async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
+        let text = match tokio::fs::read_to_string(&self.path).await {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(store_error("could not read", &self.path, error)),
+        };
+        // A corrupt or outdated cache only means signing in again.
+        Ok(serde_json::from_str(&text).ok())
+    }
+
+    async fn save(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
+        if let Some(parent) = self.path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| store_error("could not create", parent, error))?;
+        }
+        let body = serde_json::to_vec_pretty(&credentials)
+            .map_err(|error| store_error("could not serialize", &self.path, error))?;
+        tokio::fs::write(&self.path, body)
+            .await
+            .map_err(|error| store_error("could not write", &self.path, error))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    async fn clear(&self) -> Result<(), AuthError> {
+        match tokio::fs::remove_file(&self.path).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(store_error("could not delete", &self.path, error)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -408,23 +359,88 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pkce_pair_is_valid() {
-        let (verifier, challenge) = pkce_pair();
-        assert!((43..=128).contains(&verifier.len()));
-        assert!(verifier
-            .chars()
-            .all(|c| PKCE_ALPHABET.contains(&(c as u8))));
-        // base64url of a SHA-256 digest is 43 characters without padding.
-        assert_eq!(challenge.len(), 43);
-        assert!(!challenge.contains('='));
+    fn client_metadata_document_matches_the_defaults() {
+        let document: serde_json::Value =
+            serde_json::from_str(include_str!("../../oauth/client-metadata.json")).unwrap();
+        assert_eq!(document["client_id"], DEFAULT_CLIENT_METADATA_URL);
+        let redirect = format!("http://{REDIRECT_HOST}:{DEFAULT_REDIRECT_PORT}{CALLBACK_PATH}");
+        assert!(
+            document["redirect_uris"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|uri| uri == &redirect)
+        );
+        assert_eq!(document["token_endpoint_auth_method"], "none");
     }
 
-    #[test]
-    fn state_is_random_hex() {
-        let first = random_state();
-        let second = random_state();
-        assert_ne!(first, second);
-        assert_eq!(first.len(), 32);
-        assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+    #[tokio::test]
+    async fn file_store_round_trips_and_clears() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileCredentialStore::new(dir.path().join("nested").join(CREDENTIALS_FILE));
+        assert!(store.load().await.unwrap().is_none());
+
+        let credentials = StoredCredentials::new("client-1".into(), None, vec!["read".into()], Some(42))
+            .with_issuer(Some("https://issuer".into()));
+        store.save(credentials).await.unwrap();
+        let loaded = store.load().await.unwrap().unwrap();
+        assert_eq!(loaded.client_id, "client-1");
+        assert_eq!(loaded.granted_scopes, vec!["read".to_string()]);
+        assert_eq!(loaded.token_received_at, Some(42));
+        assert_eq!(loaded.issuer.as_deref(), Some("https://issuer"));
+
+        store.clear().await.unwrap();
+        assert!(store.load().await.unwrap().is_none());
+        store.clear().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn corrupt_cache_counts_as_signed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CREDENTIALS_FILE);
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(FileCredentialStore::new(path).load().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn callback_listener_skips_other_paths_and_returns_the_redirect() {
+        let listener = TcpListener::bind((REDIRECT_HOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let browser = tokio::spawn(async move {
+            for target in ["/favicon.ico", "/callback?code=abc&state=xyz"] {
+                let mut socket = tokio::net::TcpStream::connect((REDIRECT_HOST, port)).await.unwrap();
+                socket
+                    .write_all(format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
+                    .await
+                    .unwrap();
+                let mut response = String::new();
+                socket.read_to_string(&mut response).await.unwrap();
+                assert!(response.starts_with("HTTP/1.1"));
+            }
+        });
+        let callback = await_callback(&listener).await.unwrap();
+        browser.await.unwrap();
+        assert_eq!(callback.path(), CALLBACK_PATH);
+        let pairs: Vec<_> = callback.query_pairs().into_owned().collect();
+        assert!(pairs.contains(&("code".into(), "abc".into())));
+        assert!(pairs.contains(&("state".into(), "xyz".into())));
+    }
+
+    #[tokio::test]
+    async fn callback_listener_reports_a_refused_sign_in() {
+        let listener = TcpListener::bind((REDIRECT_HOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut socket = tokio::net::TcpStream::connect((REDIRECT_HOST, port)).await.unwrap();
+            socket
+                .write_all(b"GET /callback?error=access_denied&error_description=nope HTTP/1.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut response = Vec::new();
+            let _ = socket.read_to_end(&mut response).await;
+        });
+        let error = await_callback(&listener).await.unwrap_err().to_string();
+        assert!(error.contains("access_denied"), "{error}");
+        assert!(error.contains("nope"), "{error}");
     }
 }

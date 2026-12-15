@@ -59,6 +59,7 @@ impl ToolApprover for ConsoleToolApprover {
 
 async fn connect_mcp(
     enabled: bool,
+    tableau: bool,
     config: &serde_json::Value,
     timeout: Duration,
     coder: &mut Coder,
@@ -71,15 +72,23 @@ async fn connect_mcp(
         Ok(servers) => servers,
         Err(error) => {
             io.tool_warning(&format!("Ignoring mcp_servers: {error:#}"));
-            return;
+            Default::default()
         }
     };
-    if servers.is_empty() {
-        return;
-    }
-    let (manager, warnings) = mcp::McpManager::connect_all(servers, timeout).await;
+    let (mut manager, warnings) = mcp::McpManager::connect_all(servers, timeout).await;
     for warning in warnings {
         io.tool_warning(&warning);
+    }
+    // The hosted Tableau MCP server is available by default; an entry named
+    // `tableau` in `[mcp_servers]` replaces it.
+    if tableau && !manager.has_server(mcp::TABLEAU_SERVER_NAME) {
+        let notify = |message: &str| io.tool_output(message);
+        if let Err(error) = mcp::connect_tableau(&mut manager, &notify).await {
+            io.tool_warning(&format!(
+                "MCP server `{}` unavailable: {error:#}",
+                mcp::TABLEAU_SERVER_NAME
+            ));
+        }
     }
     if !manager.is_empty() {
         coder.mcp = Some(Box::new(manager));
@@ -196,6 +205,7 @@ async fn run() -> Result<()> {
     });
     connect_mcp(
         args.mcp,
+        args.tableau,
         &args.mcp_servers,
         Duration::from_secs(args.timeout),
         &mut coder,

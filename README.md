@@ -289,7 +289,33 @@ mcp_servers:
 - `--max-tool-calls` (default 10) limits tool calls per request; after that the model must answer
   without tools.
 - `--mcp false` disables MCP entirely. Use `/mcp` to list connected servers and their tools.
-- Only tools are supported (no MCP resources, prompts, sampling or OAuth).
+- Only tools are supported (no MCP resources, prompts or sampling). OAuth is used for the built-in
+  Tableau server below.
+
+### Tableau (hosted Tableau MCP)
+
+The [hosted Tableau MCP server](https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp)
+(`https://mcp.tableau.com`) is connected automatically at startup, so its tools are available as
+`tableau__<tool>` in every session.
+
+- Sign-in uses OAuth 2.1 through rmcp (discovery, dynamic client registration, PKCE, token refresh).
+  On the first start persuader opens the browser for the Tableau Cloud sign-in and waits up to five
+  minutes for it. The credentials are cached in `~/.persuader/tableau-oauth.json` (or
+  `$PERSUADER_STATE_DIR`) and refreshed silently afterwards.
+- Tableau Cloud does not offer dynamic client registration. It identifies OAuth clients by a
+  [Client ID Metadata Document](https://client.dev/): a JSON file on a public HTTPS URL that is also
+  the client id. Publish [`oauth/client-metadata.json`](oauth/client-metadata.json) at the URL in its
+  `client_id` (by default `https://uxmichael.github.io/persuader-oauth/client-metadata.json`, i.e. a
+  public repository `persuader-oauth` with GitHub Pages enabled). To host it elsewhere, change
+  `client_id` in the file and set `TABLEAU_MCP_CLIENT_METADATA_URL` to the same URL.
+- The browser redirect goes to `http://127.0.0.1:33418/callback`; set `TABLEAU_MCP_REDIRECT_PORT`
+  (and the `redirect_uris` in the document) if that port is taken.
+- To switch to another Tableau Cloud site, delete `tableau-oauth.json` and start persuader again.
+- `--tableau false` (or `tableau = false` in the config) turns it off; `--mcp false` disables it
+  together with all other servers. An `[mcp_servers.tableau]` entry replaces the built-in server.
+- Optional environment variables: `TABLEAU_MCP_URL` (other endpoint), `TABLEAU_MCP_CLIENT_ID` and
+  `TABLEAU_MCP_CLIENT_SECRET` (pre-registered OAuth client instead of dynamic registration),
+  `TABLEAU_MCP_SCOPE` (space-separated scopes).
 
 ## In-chat commands
 
@@ -378,6 +404,7 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--git-commit-verify <BOOL>`               | `PERSUADER_GIT_COMMIT_VERIFY`               | `true`                         |
 | `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `120`                          |
 | `--mcp <BOOL>`                             | `PERSUADER_MCP`                             | `true`                         |
+| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `true`                         |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
 

@@ -112,6 +112,10 @@ pub struct Args {
     pub git_commit_verify: bool,
     #[arg(long, env = "PERSUADER_MCP", default_value_t = true, action = ArgAction::Set)]
     pub mcp: bool,
+    /// Connect the hosted Tableau MCP server (https://mcp.tableau.com) at
+    /// startup; signs in through the browser on first use.
+    #[arg(long, env = "PERSUADER_TABLEAU", default_value_t = true, action = ArgAction::Set)]
+    pub tableau: bool,
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 10)]
     pub max_tool_calls: usize,
     /// Fraction of the context window at which old tool context is offloaded
