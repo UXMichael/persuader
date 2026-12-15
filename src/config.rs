@@ -1,12 +1,15 @@
 use anyhow::{Context, Result, anyhow};
 use clap::{ArgAction, ArgMatches, CommandFactory, parser::ValueSource};
+use liter_llm::LlmConfig;
 use serde_json::{Map, Value};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const DEFAULT_CONFIG: &str = include_str!("../config/persuader.conf.yml");
-const CONFIG_FILE: &str = ".persuader.conf.yml";
+const DEFAULT_CONFIG: &str = include_str!("../config/persuader.toml");
+const CONFIG_FILE: &str = ".persuader.toml";
+/// Table holding the liter-llm client configuration ([`LlmConfig`]).
+const LLM_TABLE: &str = "llm";
 
 pub fn default_config_path() -> Result<PathBuf> {
     if let Some(directory) = std::env::var_os("PERSUADER_RUST_CONFIG_DIR") {
@@ -101,25 +104,29 @@ fn merge_config_files(paths: &[(PathBuf, bool)]) -> Result<Value> {
                     .with_context(|| format!("could not read config {}", path.display()));
             }
         };
-        let value: Value = serde_saphyr::from_str(&contents)
-            .with_context(|| format!("invalid YAML in config {}", path.display()))?;
-        if !value.is_object() {
-            return Err(anyhow!(
-                "config {} must contain a YAML mapping",
-                path.display()
-            ));
-        }
-        merge_yaml(&mut result, value);
+        let value: Value = toml::from_str(&contents)
+            .with_context(|| format!("invalid TOML in config {}", path.display()))?;
+        merge_tables(&mut result, value);
     }
     Ok(result)
 }
 
-fn merge_yaml(base: &mut Value, overlay: Value) {
+/// Reads the `[llm]` table as liter-llm's own [`LlmConfig`]; a missing table
+/// yields the library defaults.
+pub fn llm_config(config: &Value) -> Result<LlmConfig> {
+    match config.get(LLM_TABLE) {
+        None | Some(Value::Null) => Ok(LlmConfig::default()),
+        Some(table) => serde_json::from_value(table.clone())
+            .with_context(|| format!("invalid [{LLM_TABLE}] configuration")),
+    }
+}
+
+fn merge_tables(base: &mut Value, overlay: Value) {
     match (base, overlay) {
         (Value::Object(base), Value::Object(overlay)) => {
             for (key, value) in overlay {
                 if let Some(existing) = base.get_mut(&key) {
-                    merge_yaml(existing, value);
+                    merge_tables(existing, value);
                 } else {
                     base.insert(key, value);
                 }
@@ -143,9 +150,23 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
         return (args, unknown);
     };
 
+    // `[llm] model` names the model unless a top-level `model` key does.
+    let llm_model = config
+        .get(LLM_TABLE)
+        .and_then(|table| table.get("model"))
+        .and_then(Value::as_str)
+        .filter(|model| !model.is_empty());
+    if let Some(model) = llm_model
+        && !entries.contains_key("model")
+        && !model_choice_is_explicit
+    {
+        args.push("--model".to_string());
+        args.push(model.to_string());
+    }
+
     for (key, value) in entries {
         let key = key.as_str();
-        if key == "config" || key == "mcp_servers" {
+        if key == "config" || key == "mcp_servers" || key == LLM_TABLE {
             continue;
         }
         if (key == "model"
@@ -205,13 +226,13 @@ fn append_positional_values(value: &Value, args: &mut Vec<String>) -> bool {
     match value {
         Value::Array(values) => values
             .iter()
-            .map(yaml_scalar)
+            .map(config_scalar)
             .collect::<Option<Vec<_>>>()
             .is_some_and(|values| {
                 args.extend(values);
                 true
             }),
-        value => yaml_scalar(value).is_some_and(|value| {
+        value => config_scalar(value).is_some_and(|value| {
             args.push(value);
             true
         }),
@@ -253,7 +274,7 @@ fn append_option_values(
     }
     match value {
         Value::Array(values) if matches!(action, ArgAction::Append) => {
-            let Some(values) = values.iter().map(yaml_scalar).collect::<Option<Vec<_>>>() else {
+            let Some(values) = values.iter().map(config_scalar).collect::<Option<Vec<_>>>() else {
                 return false;
             };
             for value in values {
@@ -263,7 +284,7 @@ fn append_option_values(
             true
         }
         Value::Array(_) => false,
-        value => yaml_scalar(value).is_some_and(|value| {
+        value => config_scalar(value).is_some_and(|value| {
             args.push(option);
             args.push(value);
             true
@@ -271,7 +292,7 @@ fn append_option_values(
     }
 }
 
-fn yaml_scalar(value: &Value) -> Option<String> {
+fn config_scalar(value: &Value) -> Option<String> {
     match value {
         Value::String(value) => Some(value.clone()),
         Value::Number(value) => Some(value.to_string()),
@@ -296,10 +317,10 @@ mod tests {
     #[test]
     fn project_config_overrides_default_config() {
         let temp = tempfile::tempdir().unwrap();
-        let default_path = temp.path().join("default.yml");
-        let project_path = temp.path().join("project.yml");
-        fs::write(&default_path, "model: sonnet\nmap-tokens: 100\n").unwrap();
-        fs::write(&project_path, "model: opus\nmap-tokens: 200\n").unwrap();
+        let default_path = temp.path().join("default.toml");
+        let project_path = temp.path().join("project.toml");
+        fs::write(&default_path, "model = \"sonnet\"\nmap-tokens = 100\n").unwrap();
+        fs::write(&project_path, "model = \"opus\"\nmap-tokens = 200\n").unwrap();
 
         let config = merge_config_files(&[(default_path, true), (project_path, true)]).unwrap();
 
@@ -309,8 +330,8 @@ mod tests {
 
     #[test]
     fn converts_bool_list_git_and_file_configuration() {
-        let config: Value = serde_saphyr::from_str(
-            "lazy: true\ngit: false\nread: [README.md, Cargo.toml]\nfile: [src/main.rs]\n",
+        let config: Value = toml::from_str(
+            "lazy = true\ngit = false\nread = [\"README.md\", \"Cargo.toml\"]\nfile = [\"src/main.rs\"]\n",
         )
         .unwrap();
         let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
@@ -328,8 +349,8 @@ mod tests {
 
     #[test]
     fn mcp_servers_are_not_reported_as_unsupported() {
-        let config: Value = serde_saphyr::from_str(
-            "mcp_servers:\n  fs:\n    command: npx\nmax-tool-calls: 3\nmcp: false\n",
+        let config: Value = toml::from_str(
+            "max-tool-calls = 3\nmcp = false\n[mcp_servers.fs]\ncommand = \"npx\"\n[llm]\nmax_retries = 1\n",
         )
         .unwrap();
         let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
@@ -345,14 +366,14 @@ mod tests {
     #[test]
     fn project_mcp_servers_override_user_servers_by_name() {
         let temp = tempfile::tempdir().unwrap();
-        let user = temp.path().join("user.yml");
-        let project = temp.path().join("project.yml");
+        let user = temp.path().join("user.toml");
+        let project = temp.path().join("project.toml");
         fs::write(
             &user,
-            "mcp_servers:\n  fs:\n    command: a\n  docs:\n    url: http://x\n",
+            "[mcp_servers.fs]\ncommand = \"a\"\n[mcp_servers.docs]\nurl = \"http://x\"\n",
         )
         .unwrap();
-        fs::write(&project, "mcp_servers:\n  fs:\n    command: b\n").unwrap();
+        fs::write(&project, "[mcp_servers.fs]\ncommand = \"b\"\n").unwrap();
         let config = merge_config_files(&[(user, true), (project, true)]).unwrap();
         assert_eq!(config["mcp_servers"]["fs"]["command"].as_str(), Some("b"));
         assert_eq!(
@@ -363,7 +384,7 @@ mod tests {
 
     #[test]
     fn explicit_cli_values_override_config() {
-        let config: Value = serde_saphyr::from_str("model: opus\nmap-tokens: 200\n").unwrap();
+        let config: Value = toml::from_str("model = \"opus\"\nmap-tokens = 200\n").unwrap();
         let raw = [
             OsString::from("persuader"),
             OsString::from("--model"),
@@ -384,7 +405,7 @@ mod tests {
 
     #[test]
     fn cli_model_and_shortcut_override_model_config() {
-        let config: Value = serde_saphyr::from_str("model: sonnet\nopus: true\n").unwrap();
+        let config: Value = toml::from_str("model = \"sonnet\"\nopus = true\n").unwrap();
         let raw = [
             OsString::from("persuader"),
             OsString::from("--model"),
@@ -405,7 +426,7 @@ mod tests {
         let matches = Args::command()
             .try_get_matches_from(raw.iter().cloned())
             .unwrap();
-        let config: Value = serde_saphyr::from_str("model: sonnet\n").unwrap();
+        let config: Value = toml::from_str("model = \"sonnet\"\n").unwrap();
         let (tokens, _) = config_to_args(&config, &matches);
         let mut argv = vec![raw[0].clone()];
         argv.extend(tokens.into_iter().map(OsString::from));
@@ -440,7 +461,7 @@ mod tests {
         if std::env::var_os("PERSUADER_CONFIG_ENV_PROBE").is_none() {
             return;
         }
-        let config: Value = serde_saphyr::from_str("map-tokens: 200\n").unwrap();
+        let config: Value = toml::from_str("map-tokens = 200\n").unwrap();
         let raw = [OsString::from("persuader")];
         let matches = Args::command()
             .try_get_matches_from(raw.iter().cloned())
@@ -459,19 +480,94 @@ mod tests {
         let path = temp.path().join("persuader").join(CONFIG_FILE);
         ensure_default_config_at(path.clone()).unwrap();
         let default_contents = fs::read_to_string(&path).unwrap();
-        assert!(default_contents.contains("model: sonnet"));
+        assert!(default_contents.contains("model = \"sonnet\""));
 
-        fs::write(&path, "model: custom\n").unwrap();
+        fs::write(&path, "model = \"custom\"\n").unwrap();
         ensure_default_config_at(path.clone()).unwrap();
-        assert_eq!(fs::read_to_string(path).unwrap(), "model: custom\n");
+        assert_eq!(fs::read_to_string(path).unwrap(), "model = \"custom\"\n");
     }
 
     #[test]
-    fn malformed_yaml_reports_the_config_path() {
+    fn malformed_toml_reports_the_config_path() {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("broken.yml");
-        fs::write(&path, "model: [broken\n").unwrap();
+        let path = temp.path().join("broken.toml");
+        fs::write(&path, "model = [broken\n").unwrap();
         let error = merge_config_files(&[(path.clone(), true)]).unwrap_err();
         assert!(format!("{error:#}").contains(&path.display().to_string()));
+    }
+
+    #[test]
+    fn default_config_is_valid_and_uses_liter_llm_defaults() {
+        let config: Value = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let llm = llm_config(&config).unwrap();
+        let defaults = liter_llm::ClientConfigBuilder::new("").build();
+        assert_eq!(llm.model, "sonnet");
+        assert_eq!(llm.timeout_secs, Some(defaults.timeout.as_secs()));
+        assert_eq!(
+            llm.connect_timeout_secs,
+            Some(defaults.connect_timeout.as_secs())
+        );
+        assert_eq!(llm.max_retries, Some(defaults.max_retries));
+        assert_eq!(llm.load_env, Some(defaults.load_env));
+        assert!(llm.api_key.is_none() && llm.base_url.is_none());
+
+        let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert!(unknown.is_empty(), "unexpected unknown keys: {unknown:?}");
+        let mut argv = vec![OsString::from("persuader")];
+        argv.extend(tokens.into_iter().map(OsString::from));
+        let args = Args::try_parse_from(argv).unwrap();
+        assert_eq!(args.selected_model(), "sonnet");
+        assert_eq!(args.map_tokens, 1024);
+    }
+
+    #[test]
+    fn llm_table_is_read_as_liter_llm_config_and_merged_per_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let user = temp.path().join("user.toml");
+        let project = temp.path().join("project.toml");
+        fs::write(
+            &user,
+            "[llm]\nmodel = \"openai/gpt-4o\"\ntimeout_secs = 60\nmax_retries = 3\n",
+        )
+        .unwrap();
+        fs::write(
+            &project,
+            "[llm]\nbase_url = \"http://localhost:1234/v1\"\ntimeout_secs = 600\n\n[[llm.providers]]\nname = \"local\"\nbase_url = \"http://localhost:8080/v1\"\nmodel_prefixes = [\"local/\"]\n",
+        )
+        .unwrap();
+        let config = merge_config_files(&[(user, true), (project, true)]).unwrap();
+        let llm = llm_config(&config).unwrap();
+        assert_eq!(llm.model, "openai/gpt-4o");
+        assert_eq!(llm.base_url.as_deref(), Some("http://localhost:1234/v1"));
+        assert_eq!(llm.timeout_secs, Some(600));
+        assert_eq!(llm.max_retries, Some(3));
+        assert_eq!(llm.providers()[0].model_prefixes, ["local/"]);
+
+        assert_eq!(llm_config(&Value::Null).unwrap(), LlmConfig::default());
+        let invalid: Value = toml::from_str("[llm]\ntimeout_secs = \"soon\"\n").unwrap();
+        assert!(llm_config(&invalid).is_err());
+    }
+
+    #[test]
+    fn top_level_and_cli_models_override_the_llm_model() {
+        let parse = |config: &str, cli: &[&str]| {
+            let config: Value = toml::from_str(config).unwrap();
+            let mut raw = vec![OsString::from("persuader")];
+            raw.extend(cli.iter().map(OsString::from));
+            let matches = Args::command()
+                .try_get_matches_from(raw.iter().cloned())
+                .unwrap();
+            let (tokens, _) = config_to_args(&config, &matches);
+            let mut argv = vec![raw[0].clone()];
+            argv.extend(tokens.into_iter().map(OsString::from));
+            argv.extend(raw[1..].iter().cloned());
+            Args::try_parse_from(argv).unwrap().selected_model().to_string()
+        };
+        let llm = "[llm]\nmodel = \"openai/qwen3\"\n";
+        assert_eq!(parse(llm, &[]), "openai/qwen3");
+        assert_eq!(parse(&format!("model = \"opus\"\n{llm}"), &[]), "opus");
+        assert_eq!(parse(llm, &["--model", "custom"]), "custom");
+        assert_eq!(parse(llm, &["--4o"]), "4o");
     }
 }

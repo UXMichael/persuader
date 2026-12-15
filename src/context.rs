@@ -46,10 +46,9 @@ pub struct OffloadStore {
 impl Default for OffloadStore {
     fn default() -> Self {
         let unique = STORE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        Self::new(std::env::temp_dir().join(format!(
-            "persuader-context-{}-{unique}",
-            std::process::id()
-        )))
+        Self::new(
+            std::env::temp_dir().join(format!("persuader-context-{}-{unique}", std::process::id())),
+        )
     }
 }
 
@@ -151,7 +150,8 @@ impl OffloadStore {
         let mut last = start - 1;
         for (index, line) in lines.iter().enumerate().skip(start - 1).take(limit) {
             let line = format!("{}: {line}\n", index + 1);
-            if last >= start && estimate_tokens(&output) + estimate_tokens(&line) > READ_MAX_TOKENS {
+            if last >= start && estimate_tokens(&output) + estimate_tokens(&line) > READ_MAX_TOKENS
+            {
                 break;
             }
             output.push_str(&line);
@@ -321,7 +321,11 @@ mod tests {
         assert!(found.starts_with("42: line 42\n"));
         assert!(!found.contains("line 420"));
 
-        assert!(store.call(r#"{"id": "../secret"}"#).contains("unknown offload id"));
+        assert!(
+            store
+                .call(r#"{"id": "../secret"}"#)
+                .contains("unknown offload id")
+        );
         assert!(store.call("{}").contains("missing `id`"));
     }
 

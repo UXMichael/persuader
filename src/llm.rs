@@ -1,12 +1,13 @@
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use liter_llm::types::{
-    AssistantContent, AssistantMessage, ChatCompletionRequest, ChatCompletionTool, FunctionCall,
-    FunctionDefinition, Message, StreamToolCall, SystemMessage, ToolCall, ToolChoice,
-    ToolChoiceMode, ToolMessage, ToolType, UserContent, UserMessage,
+    AssistantContent, AssistantMessage, ChatCompletionChunk, ChatCompletionRequest,
+    ChatCompletionResponse, ChatCompletionTool, ChatStreamAccumulator, FinishReason, FunctionCall,
+    FunctionDefinition, InvalidToolArguments, Message, StreamChoice, SystemMessage, ToolCall,
+    ToolChoice, ToolChoiceMode, ToolMessage, ToolType, UserContent, UserMessage,
 };
-use liter_llm::{ClientConfigBuilder, DefaultClient, LlmClient};
+use liter_llm::{DefaultClient, LiterLlmError, LlmClient, LlmConfig};
 #[cfg(test)]
 use std::collections::VecDeque;
 #[cfg(test)]
@@ -65,6 +66,9 @@ pub struct LlmResponse {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub tool_calls: Vec<ToolCallRequest>,
+    /// The model stopped because it hit the output token limit, so `text`
+    /// is incomplete.
+    pub truncated: bool,
 }
 
 /// The request did not fit into the model's context window.
@@ -81,7 +85,10 @@ impl std::fmt::Display for ContextWindowExceeded {
         write!(f, "context window exceeded")?;
         match (self.prompt_tokens, self.context_size) {
             (Some(prompt), Some(context)) => {
-                write!(f, ": request has {prompt} tokens, context size is {context} tokens")
+                write!(
+                    f,
+                    ": request has {prompt} tokens, context size is {context} tokens"
+                )
             }
             (None, Some(context)) => write!(f, ": context size is {context} tokens"),
             (Some(prompt), None) => write!(f, ": request has {prompt} tokens"),
@@ -119,21 +126,26 @@ fn capture_number(text: &str, pattern: &str) -> Option<usize> {
 /// Recognizes provider errors caused by an exhausted context window.
 pub fn context_window_error(message: &str) -> Option<ContextWindowExceeded> {
     let lower = message.to_ascii_lowercase();
-    if !CONTEXT_ERROR_MARKERS.iter().any(|marker| lower.contains(marker)) {
-        return None;
-    }
-    let prompt_tokens = capture_number(&lower, r#""n_prompt_tokens"\s*:\s*(\d+)"#)
-        .or_else(|| capture_number(&lower, r"request \((\d+) tokens\)"))
-        .or_else(|| capture_number(&lower, r"resulted in (\d+) tokens"))
-        .or_else(|| capture_number(&lower, r"prompt is too long: (\d+) tokens"));
-    let context_size = capture_number(&lower, r#""n_ctx"\s*:\s*(\d+)"#)
-        .or_else(|| capture_number(&lower, r"context size \((\d+) tokens\)"))
-        .or_else(|| capture_number(&lower, r"maximum context length is (\d+) tokens"))
-        .or_else(|| capture_number(&lower, r"tokens > (\d+) maximum"));
-    Some(ContextWindowExceeded {
+    CONTEXT_ERROR_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
+        .then(|| context_window_details(&lower))
+}
+
+/// Reads the token counts reported in a (lowercase) context window error.
+fn context_window_details(lower: &str) -> ContextWindowExceeded {
+    let prompt_tokens = capture_number(lower, r#""n_prompt_tokens"\s*:\s*(\d+)"#)
+        .or_else(|| capture_number(lower, r"request \((\d+) tokens\)"))
+        .or_else(|| capture_number(lower, r"resulted in (\d+) tokens"))
+        .or_else(|| capture_number(lower, r"prompt is too long: (\d+) tokens"));
+    let context_size = capture_number(lower, r#""n_ctx"\s*:\s*(\d+)"#)
+        .or_else(|| capture_number(lower, r"context size \((\d+) tokens\)"))
+        .or_else(|| capture_number(lower, r"maximum context length is (\d+) tokens"))
+        .or_else(|| capture_number(lower, r"tokens > (\d+) maximum"));
+    ContextWindowExceeded {
         prompt_tokens,
         context_size,
-    })
+    }
 }
 
 fn llm_error(prefix: &str, error: impl std::fmt::Display) -> anyhow::Error {
@@ -142,6 +154,19 @@ fn llm_error(prefix: &str, error: impl std::fmt::Display) -> anyhow::Error {
         Some(error) => anyhow::Error::new(error),
         None => anyhow!("{prefix}: {message}"),
     }
+}
+
+/// Converts a liter-llm error, using its native context window classification
+/// and the provider's reply body for the token counts.
+fn liter_error(prefix: &str, error: LiterLlmError) -> anyhow::Error {
+    if let LiterLlmError::ContextWindowExceeded { .. } = &error {
+        let detail = match error.upstream() {
+            Some(upstream) => format!("{error} {}", upstream.body),
+            None => error.to_string(),
+        };
+        return anyhow::Error::new(context_window_details(&detail.to_ascii_lowercase()));
+    }
+    llm_error(prefix, error)
 }
 
 pub fn convert_message(message: &ChatMessage) -> Message {
@@ -208,66 +233,95 @@ pub fn convert_tools(tools: &[ToolSpec]) -> Option<Vec<ChatCompletionTool>> {
     })
 }
 
-pub fn build_request(model: &str, messages: &[ChatMessage], tools: &[ToolSpec]) -> ChatCompletionRequest {
+pub fn build_request(
+    model: &str,
+    messages: &[ChatMessage],
+    tools: &[ToolSpec],
+) -> ChatCompletionRequest {
     let tools = convert_tools(tools);
     ChatCompletionRequest {
         model: model.to_string(),
         messages: messages.iter().map(convert_message).collect(),
-        tool_choice: tools.as_ref().map(|_| ToolChoice::Mode(ToolChoiceMode::Auto)),
+        tool_choice: tools
+            .as_ref()
+            .map(|_| ToolChoice::Mode(ToolChoiceMode::Auto)),
         tools,
         ..Default::default()
     }
 }
 
-#[derive(Debug, Default)]
-pub struct ToolCallAccumulator {
-    calls: Vec<(u32, ToolCallRequest)>,
+/// Converts a liter-llm response (streamed or not) into an [`LlmResponse`].
+/// Tool calls without a name are dropped, missing ids are generated.
+pub fn convert_response(response: ChatCompletionResponse) -> LlmResponse {
+    let usage = response.usage.unwrap_or_default();
+    let choice = response.choices.into_iter().next();
+    let truncated = choice
+        .as_ref()
+        .is_some_and(|choice| choice.finish_reason == Some(FinishReason::Length));
+    let mut message = choice.map(|choice| choice.message).unwrap_or_default();
+    let tool_calls = message
+        .tool_calls
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|call| !call.function.name.is_empty())
+        .enumerate()
+        .map(|(position, call)| ToolCallRequest {
+            id: if call.id.is_empty() {
+                format!("call_{position}")
+            } else {
+                call.id
+            },
+            name: call.function.name,
+            arguments: call.function.arguments,
+        })
+        .collect();
+    LlmResponse {
+        text: message.into_text().unwrap_or_default(),
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        tool_calls,
+        truncated,
+    }
 }
 
-impl ToolCallAccumulator {
-    pub fn push(&mut self, fragment: &StreamToolCall) {
-        let position = match self.calls.iter().position(|(index, _)| *index == fragment.index) {
-            Some(position) => position,
-            None => {
-                self.calls.push((
-                    fragment.index,
-                    ToolCallRequest {
-                        id: String::new(),
-                        name: String::new(),
-                        arguments: String::new(),
-                    },
-                ));
-                self.calls.len() - 1
-            }
-        };
-        let call = &mut self.calls[position].1;
-        if let Some(id) = fragment.id.as_deref().filter(|id| !id.is_empty()) {
-            call.id = id.to_string();
-        }
-        if let Some(function) = &fragment.function {
-            if let Some(name) = function.name.as_deref().filter(|name| !name.is_empty()) {
-                call.name = name.to_string();
-            }
-            if let Some(arguments) = &function.arguments {
-                call.arguments.push_str(arguments);
-            }
-        }
-    }
-
-    pub fn finish(mut self) -> Vec<ToolCallRequest> {
-        self.calls.sort_by_key(|(index, _)| *index);
-        self.calls
-            .into_iter()
-            .filter(|(_, call)| !call.name.is_empty())
-            .enumerate()
-            .map(|(position, (_, mut call))| {
-                if call.id.is_empty() {
-                    call.id = format!("call_{position}");
+/// Drains a chat stream with liter-llm's [`ChatStreamAccumulator`], passing
+/// every content fragment to `on_chunk`. Tool call arguments are kept as
+/// streamed, and a stream that ends without a finish reason (some local
+/// servers omit it) is accepted.
+pub async fn collect_stream<S>(
+    stream: S,
+    on_chunk: &mut Option<Box<dyn FnMut(String) + Send>>,
+) -> std::result::Result<ChatCompletionResponse, LiterLlmError>
+where
+    S: Stream<Item = std::result::Result<ChatCompletionChunk, LiterLlmError>>,
+{
+    let mut stream = std::pin::pin!(stream);
+    let mut accumulator =
+        ChatStreamAccumulator::new().with_invalid_tool_arguments(InvalidToolArguments::Preserve);
+    let mut finished = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        for choice in &chunk.choices {
+            finished |= choice.finish_reason.is_some();
+            if let (Some(fragment), Some(callback)) = (&choice.delta.content, on_chunk.as_mut()) {
+                if !fragment.is_empty() {
+                    callback(fragment.clone());
                 }
-                call
-            })
-            .collect()
+            }
+        }
+        accumulator.push(&chunk);
     }
+    if !finished {
+        accumulator.push(&ChatCompletionChunk {
+            choices: vec![StreamChoice {
+                finish_reason: Some(FinishReason::Stop),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+    accumulator.finish()
 }
 
 fn normalize_tool_name(name: &str) -> String {
@@ -394,7 +448,10 @@ pub fn flatten_tool_history(messages: &[ChatMessage], instruction: &str) -> Vec<
                 if !content.is_empty() {
                     content.push('\n');
                 }
-                content.push_str(&format!("[Called tool `{}` with {}]", call.name, call.arguments));
+                content.push_str(&format!(
+                    "[Called tool `{}` with {}]",
+                    call.name, call.arguments
+                ));
             }
             flat.push(ChatMessage::new("assistant", content));
         } else if message.role == "tool" {
@@ -432,14 +489,18 @@ pub fn is_tool_format_error(error: &anyhow::Error) -> bool {
 /// Finds JSON tool call objects embedded in prose (outside code fences).
 fn embedded_json_tool_calls(text: &str, tools: &[ToolSpec]) -> (String, Vec<(String, String)>) {
     let mut calls = Vec::new();
-    if !["\"name\"", "\"function\"", "\"tool"].iter().any(|key| text.contains(key)) {
+    if !["\"name\"", "\"function\"", "\"tool"]
+        .iter()
+        .any(|key| text.contains(key))
+    {
         return (text.to_string(), calls);
     }
     let mut ranges = Vec::new();
     let mut position = 0;
     while let Some(offset) = text[position..].find(['{', '[']) {
         let start = position + offset;
-        let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<serde_json::Value>();
+        let mut values =
+            serde_json::Deserializer::from_str(&text[start..]).into_iter::<serde_json::Value>();
         match values.next() {
             Some(Ok(value)) => {
                 let end = start + values.byte_offset();
@@ -532,26 +593,29 @@ pub trait LlmBackend: Send + Sync {
     ) -> Result<LlmResponse>;
 }
 
+/// Sends requests through liter-llm, configured by its own [`LlmConfig`]
+/// (the `[llm]` config table).
 pub struct LiterBackend {
-    pub api_key: Option<String>,
-    pub api_base: Option<String>,
-    /// Request timeout; for streams the longest allowed silence between chunks
-    /// (including the wait for the first token).
-    pub timeout: Option<std::time::Duration>,
+    pub config: LlmConfig,
 }
 
 impl LiterBackend {
-    pub fn new(api_key: Option<String>, api_base: Option<String>) -> Self {
-        Self {
-            api_key,
-            api_base,
-            timeout: None,
-        }
+    pub fn new(config: LlmConfig) -> Self {
+        Self { config }
     }
 
-    pub fn with_timeout(mut self, secs: u64) -> Self {
-        self.timeout = (secs > 0).then(|| std::time::Duration::from_secs(secs));
-        self
+    /// Applies `temperature` and `max_tokens` from the config, which liter-llm
+    /// leaves to the caller as request parameters.
+    fn request(
+        &self,
+        model: &str,
+        messages: &[ChatMessage],
+        tools: &[ToolSpec],
+    ) -> ChatCompletionRequest {
+        let mut request = build_request(model, messages, tools);
+        request.temperature = self.config.temperature;
+        request.max_tokens = self.config.max_tokens;
+        request
     }
 }
 
@@ -565,84 +629,30 @@ impl LlmBackend for LiterBackend {
         stream: bool,
         mut on_chunk: Option<Box<dyn FnMut(String) + Send>>,
     ) -> Result<LlmResponse> {
-        let mut builder = self
-            .api_key
-            .as_deref()
-            .map(ClientConfigBuilder::new)
-            .unwrap_or_else(ClientConfigBuilder::from_env);
-        if let Some(base) = &self.api_base {
-            builder = builder.base_url(base);
-        }
-        if let Some(timeout) = self.timeout {
-            builder = builder.timeout(timeout);
-        }
-        let client = DefaultClient::new(builder.build(), Some(model))
+        let builder = self
+            .config
+            .clone()
+            .into_client_builder()
+            .map_err(|error| anyhow!("invalid [llm] configuration: {error}"))?;
+        let hint = self.config.model_hint.as_deref().unwrap_or(model);
+        let client = DefaultClient::new(builder.build(), Some(hint))
             .context("could not initialize LLM client")?;
-        let request = build_request(model, messages, tools);
-        if stream {
-            let mut chunks = client
+        let request = self.request(model, messages, tools);
+        let response = if stream {
+            let chunks = client
                 .chat_stream(request)
                 .await
-                .map_err(|error| llm_error("LLM stream failed", error))?;
-            let mut text = String::new();
-            let mut prompt_tokens = 0;
-            let mut completion_tokens = 0;
-            let mut accumulator = ToolCallAccumulator::default();
-            while let Some(chunk) = chunks.next().await {
-                let chunk = chunk.map_err(|error| llm_error("LLM stream failed", error))?;
-                if let Some(usage) = chunk.usage {
-                    prompt_tokens = usage.prompt_tokens;
-                    completion_tokens = usage.completion_tokens;
-                }
-                for choice in chunk.choices {
-                    for fragment in choice.delta.tool_calls.iter().flatten() {
-                        accumulator.push(fragment);
-                    }
-                    if let Some(fragment) = choice.delta.content {
-                        text.push_str(&fragment);
-                        if let Some(callback) = on_chunk.as_mut() {
-                            callback(fragment);
-                        }
-                    }
-                }
-            }
-            Ok(LlmResponse {
-                text,
-                prompt_tokens,
-                completion_tokens,
-                tool_calls: accumulator.finish(),
-            })
+                .map_err(|error| liter_error("LLM stream failed", error))?;
+            collect_stream(chunks, &mut on_chunk)
+                .await
+                .map_err(|error| liter_error("LLM stream failed", error))?
         } else {
-            let response = client
+            client
                 .chat(request)
                 .await
-                .map_err(|error| llm_error("LLM request failed", error))?;
-            let message = response.choices.first().map(|choice| &choice.message);
-            let text = message
-                .and_then(|message| message.content.as_ref())
-                .and_then(|content| content.as_text())
-                .unwrap_or_default();
-            let tool_calls = message
-                .and_then(|message| message.tool_calls.as_ref())
-                .map(|calls| {
-                    calls
-                        .iter()
-                        .map(|call| ToolCallRequest {
-                            id: call.id.clone(),
-                            name: call.function.name.clone(),
-                            arguments: call.function.arguments.clone(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let usage = response.usage.unwrap_or_default();
-            Ok(LlmResponse {
-                text,
-                prompt_tokens: usage.prompt_tokens,
-                completion_tokens: usage.completion_tokens,
-                tool_calls,
-            })
-        }
+                .map_err(|error| liter_error("LLM request failed", error))?
+        };
+        Ok(convert_response(response))
     }
 }
 
@@ -756,7 +766,7 @@ impl<T: LlmBackend> LlmBackend for std::sync::Arc<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use liter_llm::types::StreamFunctionCall;
+    use liter_llm::types::{StreamDelta, StreamFunctionCall, StreamToolCall};
 
     fn ide_tools() -> Vec<ToolSpec> {
         vec![ToolSpec {
@@ -769,10 +779,22 @@ mod tests {
     #[test]
     fn resolves_tool_names_written_by_models() {
         let tools = ide_tools();
-        for name in ["jetbrains__execute_tool", "jetbrains_execute_tool", "jetbrains/execute_tool", "execute_tool"] {
-            assert_eq!(resolve_tool_name(name, &tools).as_deref(), Some("jetbrains__execute_tool"), "{name}");
+        for name in [
+            "jetbrains__execute_tool",
+            "jetbrains_execute_tool",
+            "jetbrains/execute_tool",
+            "execute_tool",
+        ] {
+            assert_eq!(
+                resolve_tool_name(name, &tools).as_deref(),
+                Some("jetbrains__execute_tool"),
+                "{name}"
+            );
         }
-        assert_eq!(resolve_tool_name("tool", &tools), Some("jetbrains__execute_tool".into()));
+        assert_eq!(
+            resolve_tool_name("tool", &tools),
+            Some("jetbrains__execute_tool".into())
+        );
         assert_eq!(resolve_tool_name("read_file", &tools), None);
     }
 
@@ -819,7 +841,10 @@ mod tests {
         ];
         let flat = flatten_tool_history(&messages, "Answer now.");
         assert_eq!(flat.len(), 3);
-        assert!(flat.iter().all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none()));
+        assert!(
+            flat.iter()
+                .all(|m| m.tool_calls.is_empty() && m.tool_call_id.is_none())
+        );
         assert_eq!(flat[1].role, "assistant");
         assert_eq!(flat[2].role, "user");
         assert!(flat[2].content.contains("tree") && flat[2].content.ends_with("Answer now."));
@@ -831,7 +856,9 @@ mod tests {
             r#"LLM stream failed: bad request: {{"code":500,"message":"The model produced output that does not match the expected peg-native format"}}"#
         );
         assert!(is_tool_format_error(&error));
-        assert!(!is_tool_format_error(&anyhow::anyhow!("connection refused")));
+        assert!(!is_tool_format_error(&anyhow::anyhow!(
+            "connection refused"
+        )));
     }
 
     fn spec() -> ToolSpec {
@@ -858,9 +885,15 @@ mod tests {
         let tools = request.tools.unwrap();
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].function.name, "fs__read");
-        assert_eq!(tools[0].function.description.as_deref(), Some("Read a file"));
+        assert_eq!(
+            tools[0].function.description.as_deref(),
+            Some("Read a file")
+        );
         assert_eq!(tools[0].function.parameters, Some(spec().parameters));
-        assert_eq!(request.tool_choice, Some(ToolChoice::Mode(ToolChoiceMode::Auto)));
+        assert_eq!(
+            request.tool_choice,
+            Some(ToolChoice::Mode(ToolChoiceMode::Auto))
+        );
     }
 
     #[test]
@@ -889,14 +922,22 @@ mod tests {
         }
         match convert_message(&ChatMessage::new("assistant", "plain")) {
             Message::Assistant(message) => {
-                assert_eq!(message.content, Some(AssistantContent::Text("plain".into())));
+                assert_eq!(
+                    message.content,
+                    Some(AssistantContent::Text("plain".into()))
+                );
                 assert!(message.tool_calls.is_none());
             }
             other => panic!("unexpected message {other:?}"),
         }
     }
 
-    fn fragment(index: u32, id: Option<&str>, name: Option<&str>, args: Option<&str>) -> StreamToolCall {
+    fn fragment(
+        index: u32,
+        id: Option<&str>,
+        name: Option<&str>,
+        args: Option<&str>,
+    ) -> StreamToolCall {
         StreamToolCall {
             index,
             id: id.map(Into::into),
@@ -909,15 +950,42 @@ mod tests {
         }
     }
 
-    #[test]
-    fn accumulates_fragmented_stream_tool_calls() {
-        let mut accumulator = ToolCallAccumulator::default();
-        accumulator.push(&fragment(0, Some("call_a"), Some("fs__read"), Some("")));
-        accumulator.push(&fragment(1, Some("call_b"), Some("docs__search"), None));
-        accumulator.push(&fragment(0, None, None, Some("{\"pa")));
-        accumulator.push(&fragment(1, None, None, Some("{\"q\":\"x\"}")));
-        accumulator.push(&fragment(0, None, None, Some("th\":\"a\"}")));
-        let calls = accumulator.finish();
+    fn delta_chunk(delta: StreamDelta) -> ChatCompletionChunk {
+        ChatCompletionChunk {
+            choices: vec![StreamChoice {
+                delta,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn tool_chunk(fragment: StreamToolCall) -> ChatCompletionChunk {
+        delta_chunk(StreamDelta {
+            tool_calls: Some(vec![fragment]),
+            ..Default::default()
+        })
+    }
+
+    async fn collect(
+        chunks: Vec<ChatCompletionChunk>,
+        on_chunk: Option<Box<dyn FnMut(String) + Send>>,
+    ) -> LlmResponse {
+        let mut on_chunk = on_chunk;
+        let stream = futures::stream::iter(chunks.into_iter().map(Ok));
+        convert_response(collect_stream(stream, &mut on_chunk).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn accumulates_fragmented_stream_tool_calls() {
+        let chunks = vec![
+            tool_chunk(fragment(0, Some("call_a"), Some("fs__read"), Some(""))),
+            tool_chunk(fragment(1, Some("call_b"), Some("docs__search"), None)),
+            tool_chunk(fragment(0, None, None, Some("{\"pa"))),
+            tool_chunk(fragment(1, None, None, Some("{\"q\":\"x\"}"))),
+            tool_chunk(fragment(0, None, None, Some("th\":\"a\"}"))),
+        ];
+        let calls = collect(chunks, None).await.tool_calls;
         assert_eq!(
             calls,
             vec![
@@ -935,18 +1003,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn deserialized_stream_chunks_accumulate() {
+    #[tokio::test]
+    async fn deserialized_stream_chunks_accumulate() {
         let chunks = [
             r#"{"index":0,"id":"call_1","type":"function","function":{"name":"fs__read","arguments":""}}"#,
             r#"{"index":0,"function":{"arguments":"{\"path\":"}}"#,
             r#"{"index":0,"function":{"arguments":"\"src\"}"}}"#,
-        ];
-        let mut accumulator = ToolCallAccumulator::default();
-        for chunk in chunks {
-            accumulator.push(&serde_json::from_str::<StreamToolCall>(chunk).unwrap());
-        }
-        let calls = accumulator.finish();
+        ]
+        .into_iter()
+        .map(|chunk| tool_chunk(serde_json::from_str::<StreamToolCall>(chunk).unwrap()))
+        .collect();
+        let calls = collect(chunks, None).await.tool_calls;
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].id, "call_1");
         assert_eq!(calls[0].arguments, "{\"path\":\"src\"}");
@@ -973,10 +1040,86 @@ mod tests {
         assert_eq!(error.to_string(), "LLM request failed: 401 invalid api key");
     }
 
+    #[tokio::test]
+    async fn streams_cut_off_by_the_token_limit_are_marked_truncated() {
+        let mut cut = delta_chunk(StreamDelta {
+            content: Some("tableau/src/lib.rs\n```rust\nfn".into()),
+            ..Default::default()
+        });
+        cut.choices[0].finish_reason = Some(FinishReason::Length);
+        assert!(collect(vec![cut.clone()], None).await.truncated);
+
+        cut.choices[0].finish_reason = Some(FinishReason::Stop);
+        assert!(!collect(vec![cut], None).await.truncated);
+    }
+
+    #[tokio::test]
+    async fn missing_stream_ids_are_generated() {
+        let chunks = vec![tool_chunk(fragment(0, None, Some("fs__read"), Some("{}")))];
+        assert_eq!(collect(chunks, None).await.tool_calls[0].id, "call_0");
+    }
+
+    #[tokio::test]
+    async fn streams_text_usage_and_forwards_fragments() {
+        let text = |content: &str| {
+            delta_chunk(StreamDelta {
+                content: Some(content.into()),
+                ..Default::default()
+            })
+        };
+        let mut done = text("lo");
+        done.choices[0].finish_reason = Some(FinishReason::Stop);
+        done.usage = Some(liter_llm::types::Usage {
+            prompt_tokens: 7,
+            completion_tokens: 2,
+            total_tokens: 9,
+            ..Default::default()
+        });
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let response = collect(
+            vec![text("Hel"), done],
+            Some(Box::new(move |chunk| sink.lock().unwrap().push(chunk))),
+        )
+        .await;
+        assert_eq!(response.text, "Hello");
+        assert_eq!(response.prompt_tokens, 7);
+        assert_eq!(response.completion_tokens, 2);
+        assert_eq!(*seen.lock().unwrap(), vec!["Hel".to_string(), "lo".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn keeps_invalid_streamed_tool_arguments() {
+        let chunks = vec![tool_chunk(fragment(0, Some("c"), Some("fs__read"), Some("{\"pa")))];
+        assert_eq!(collect(chunks, None).await.tool_calls[0].arguments, "{\"pa");
+    }
+
     #[test]
-    fn missing_stream_ids_are_generated() {
-        let mut accumulator = ToolCallAccumulator::default();
-        accumulator.push(&fragment(0, None, Some("fs__read"), Some("{}")));
-        assert_eq!(accumulator.finish()[0].id, "call_0");
+    fn llm_config_request_parameters_are_applied() {
+        let backend = LiterBackend::new(LlmConfig {
+            temperature: Some(0.2),
+            max_tokens: Some(512),
+            ..Default::default()
+        });
+        let request = backend.request("openai/gpt-4o", &[], &[]);
+        assert_eq!(request.temperature, Some(0.2));
+        assert_eq!(request.max_tokens, Some(512));
+
+        let request = LiterBackend::new(LlmConfig::default()).request("openai/gpt-4o", &[], &[]);
+        assert_eq!(request.temperature, None);
+        assert_eq!(request.max_tokens, None);
+    }
+
+    #[test]
+    fn native_context_window_errors_are_converted() {
+        let error = LiterLlmError::ContextWindowExceeded {
+            message: "request (94066 tokens) exceeds the available context size (65536 tokens)"
+                .into(),
+            upstream: None,
+        };
+        let error = liter_error("LLM request failed", error);
+        let error = error.downcast_ref::<ContextWindowExceeded>().unwrap();
+        assert_eq!(error.prompt_tokens, Some(94_066));
+        assert_eq!(error.context_size, Some(65_536));
     }
 }

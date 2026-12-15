@@ -65,6 +65,7 @@ Useful flags for development (all also settable via `PERSUADER_*` env vars):
 - `--dry-run` — show what would be done without applying.
 - `--no-git` — disable git integration.
 - `-y, --yes-always` — auto-approve tool calls.
+- `--brave` — brave mode: tool calls need no confirmation (toggle with `/brave`).
 - `--init-config` — create the default config file and print its path.
 - `--model <name>` / `--weak-model <name>` — pick models (default: `sonnet`).
 
@@ -101,6 +102,46 @@ cargo test --release
 There is **no `tests/` integration-test directory** in this repository, so
 `cargo test --test <name>` does not apply.
 
+## Live Integration Tests (local LLMs and IntelliJ MCP)
+
+`src/live_tests.rs` contains integration tests that talk to real servers and
+therefore cannot run on GitHub. They are `#[ignore]`d in a plain `cargo test`.
+For every model they check plain chat, tool use, **creating files**,
+**editing files** and the **IntelliJ MCP tools**; one additional test calls the
+MCP tools directly without an LLM.
+
+| Server     | Default URL                       | Override                        |
+|------------|-----------------------------------|---------------------------------|
+| LM Studio  | `http://192.168.178.22:1234/v1`   | `PERSUADER_LIVE_LMSTUDIO_BASE`  |
+| Lemonade   | `http://192.168.178.29:13305/v1`  | `PERSUADER_LIVE_LEMONADE_BASE`  |
+| IntelliJ   | `http://127.0.0.1:64522/stream`   | `PERSUADER_LIVE_MCP_URL`        |
+
+The IntelliJ tests read files of the project opened in the IDE; it defaults to
+this repository and can be changed with `PERSUADER_LIVE_MCP_PROJECT`.
+
+Run them manually:
+
+```sh
+# All live tests (alias from .cargo/config.toml)
+cargo live-test
+
+# Only one group, e.g. the file tests or the IntelliJ MCP tests
+cargo test live_create_file -- --ignored --nocapture --test-threads=1
+cargo test live_intellij -- --ignored --nocapture --test-threads=1
+```
+
+### Automatic run before `git push`
+
+`.githooks/pre-push` runs `cargo live-test` and aborts the push when a test
+fails. Enable it once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Skip it for a single push with `git push --no-verify` or by setting
+`PERSUADER_SKIP_LIVE_TESTS=1`.
+
 ## Linting and Formatting
 
 ```sh
@@ -120,7 +161,7 @@ cargo clippy -- -D warnings
 ### Environment variables the tool reads
 
 - **Config location:** `PERSUADER_RUST_CONFIG_DIR` overrides the default config
-  directory (default file: `.persuader.conf.yml`). Point it at a temp directory to
+  directory (default file: `.persuader.toml`, a copy of `config/persuader.toml`). Point it at a temp directory to
   test with an isolated config:
 
   ```sh
@@ -170,6 +211,6 @@ cargo test <name> -- --nocapture   # single test with output
 4. **Stale build artifacts:** `cargo clean` (or `cargo clean -p Persuader`) to force
    a full rebuild.
 5. **Isolated config testing:** set `PERSUADER_RUST_CONFIG_DIR` to a scratch
-   directory so you never touch your real `.persuader.conf.yml`.
+   directory so you never touch your real `.persuader.toml`.
 6. **One-shot smoke tests** without a terminal session:
    `cargo run -- -m "say hi" --dry-run --no-git`.

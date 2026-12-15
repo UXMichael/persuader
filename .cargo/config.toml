@@ -1,0 +1,4 @@
+[alias]
+# Integration tests against the local LLM servers and the IntelliJ MCP server
+# (see src/live_tests.rs). They cannot run on GitHub.
+live-test = "test live_ -- --ignored --nocapture --test-threads=1"

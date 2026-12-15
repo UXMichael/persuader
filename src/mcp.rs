@@ -250,26 +250,14 @@ impl McpManager {
         let mut warnings = Vec::new();
         for (name, result) in futures::future::join_all(attempts).await {
             match result {
-                Ok((client, tools)) => {
-                    let index = manager.servers.len();
-                    manager.servers.push(ConnectedServer { name, client });
-                    for tool in tools {
-                        manager.add_tool(index, tool);
-                    }
-                }
+                Ok((client, tools)) => manager.add_server(&name, client, tools),
                 Err(error) => warnings.push(format!("MCP server `{name}` unavailable: {error:#}")),
             }
         }
         (manager, warnings)
     }
 
-    /// Connect a server that is not described by the `mcp_servers` config,
-    /// e.g. the Tableau server which authenticates via browser OAuth 2.1.
-    pub async fn add_server(&mut self, name: &str, config: McpServerConfig) -> Result<()> {
-        let (client, tools) = tokio::time::timeout(self.timeout, connect(&config))
-            .await
-            .map_err(|_| anyhow!("timed out after {}s", self.timeout.as_secs()))?
-            .map_err(|error| anyhow!("MCP server `{name}` unavailable: {error:#}"))?;
+    fn add_server(&mut self, name: &str, client: RunningService<RoleClient, ()>, tools: Vec<Value>) {
         let index = self.servers.len();
         self.servers.push(ConnectedServer {
             name: name.to_string(),
@@ -278,7 +266,10 @@ impl McpManager {
         for tool in tools {
             self.add_tool(index, tool);
         }
-        Ok(())
+    }
+
+    pub fn has_server(&self, name: &str) -> bool {
+        self.servers.iter().any(|server| server.name == name)
     }
 
     fn add_tool(&mut self, server: usize, tool: Value) {
@@ -312,21 +303,29 @@ impl McpManager {
     }
 }
 
-/// Signs in to Tableau through the browser (OAuth 2.1 with PKCE) and connects
-/// <https://mcp.tableau.com> to the manager alongside the configured servers.
-pub async fn connect_tableau(manager: &mut McpManager) -> Result<()> {
-    let token = tableau::authorization_header()
+/// Connects the hosted Tableau MCP server (<https://mcp.tableau.com>) to the
+/// manager alongside the configured servers.
+///
+/// The OAuth 2.1 sign-in is handled by rmcp: cached credentials are reused and
+/// refreshed, otherwise the browser is opened for the Tableau Cloud login.
+/// The sign-in itself is not bound by the MCP timeout (the user may need a
+/// while in the browser), only the MCP handshake afterwards is.
+pub async fn connect_tableau(
+    manager: &mut McpManager,
+    notify: &dyn Fn(&str),
+) -> Result<()> {
+    let transport = tableau::connect_transport(notify)
         .await
-        .context("Tableau OAuth login failed")?;
-    manager
-        .add_server(
-            TABLEAU_SERVER_NAME,
-            McpServerConfig::Http {
-                url: tableau::TABLEAU_MCP_URL.to_string(),
-                headers: BTreeMap::from([("Authorization".into(), token)]),
-            },
-        )
-        .await
+        .context("Tableau sign-in failed")?;
+    let (client, tools) = tokio::time::timeout(manager.timeout, async {
+        let client = ().serve(transport).await.context("initialization failed")?;
+        let tools = list_tools(&client).await?;
+        anyhow::Ok((client, tools))
+    })
+    .await
+    .map_err(|_| anyhow!("timed out after {}s", manager.timeout.as_secs()))??;
+    manager.add_server(TABLEAU_SERVER_NAME, client, tools);
+    Ok(())
 }
 
 #[async_trait]
@@ -451,12 +450,16 @@ async fn connect(config: &McpServerConfig) -> Result<(RunningService<RoleClient,
             ().serve(transport).await.context("initialization failed")?
         }
     };
+    let tools = list_tools(&client).await?;
+    Ok((client, tools))
+}
+
+async fn list_tools(client: &RunningService<RoleClient, ()>) -> Result<Vec<Value>> {
     let tools = client.list_all_tools().await.context("could not list tools")?;
-    let tools = tools
+    Ok(tools
         .iter()
         .map(serde_json::to_value)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((client, tools))
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 #[cfg(test)]

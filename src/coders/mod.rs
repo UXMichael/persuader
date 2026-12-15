@@ -32,6 +32,21 @@ const TOOL_LIMIT_INSTRUCTION: &str = "No more tool calls are possible. Answer no
 const MIN_TOOL_RESULT_TOKENS: usize = 256;
 /// How often tool results are shrunk after a context-window error.
 const MAX_TOOL_RESULT_SHRINKS: usize = 3;
+/// How often a reply cut off by the output token limit is continued.
+const MAX_CONTINUATIONS: usize = 5;
+const CONTINUE_INSTRUCTION: &str = "Your previous reply was cut off because it hit the output token limit. Continue exactly where it stopped, even in the middle of a line or code block. Do not repeat any text, do not restart a code block or edit block, and do not add any preamble.";
+
+/// Appends a continuation to a cut-off reply, dropping text the model
+/// repeated from the end of the reply.
+fn join_continuation(text: &mut String, continuation: &str) {
+    let max = text.len().min(continuation.len()).min(2_000);
+    let overlap = (1..=max)
+        .rev()
+        .filter(|&len| text.is_char_boundary(text.len() - len) && continuation.is_char_boundary(len))
+        .find(|&len| len >= 16 && text.ends_with(&continuation[..len]))
+        .unwrap_or(0);
+    text.push_str(&continuation[overlap..]);
+}
 
 /// Estimated tokens of a request's messages, including tool calls.
 pub fn messages_tokens(messages: &[ChatMessage]) -> usize {
@@ -443,6 +458,9 @@ impl Coder {
         }
         for reflection in 0..=self.max_reflections {
             let response = self.complete_fitting(&mut turn_start, &mut compacted).await?;
+            let response = self
+                .continue_truncated(response, &mut turn_start, &mut compacted)
+                .await?;
             self.messages
                 .push(ChatMessage::new("assistant", &response.text));
             if self.chat_mode == "ask" || self.chat_mode == "architect" {
@@ -451,7 +469,7 @@ impl Coder {
             }
             match self.apply_response(&response.text) {
                 Ok(changed) => {
-                    if self.auto_commits && !self.dry_run {
+                    if self.auto_commits && !self.dry_run && !changed.is_empty() {
                         self.auto_commit(&changed, user_text).await?;
                     }
                     self.collect_shell_commands(&response.text);
@@ -470,6 +488,48 @@ impl Coder {
             self.max_reflections,
             last_error.unwrap_or_else(|| "unknown error".to_string())
         ))
+    }
+
+    /// Continues a reply that was cut off by the output token limit, so that
+    /// edit blocks and whole files at its end are not silently lost.
+    async fn continue_truncated(
+        &mut self,
+        mut response: LlmResponse,
+        turn_start: &mut usize,
+        compacted: &mut bool,
+    ) -> Result<LlmResponse> {
+        let mut continuations = 0;
+        while response.truncated && response.tool_calls.is_empty() {
+            if continuations == MAX_CONTINUATIONS {
+                self.notices.push(format!(
+                    "The reply was still cut off by the output token limit after {MAX_CONTINUATIONS} continuation(s); incomplete edits at its end were not applied."
+                ));
+                break;
+            }
+            continuations += 1;
+            self.notices.push(
+                "The reply hit the output token limit; asked the model to continue.".to_string(),
+            );
+            self.messages
+                .push(ChatMessage::new("assistant", &response.text));
+            self.messages
+                .push(ChatMessage::new("user", CONTINUE_INSTRUCTION));
+            let next = self.complete_fitting(turn_start, compacted).await;
+            if self
+                .messages
+                .last()
+                .is_some_and(|message| message.role == "user" && message.content == CONTINUE_INSTRUCTION)
+            {
+                self.messages.truncate(self.messages.len() - 2);
+            }
+            let next = next?;
+            join_continuation(&mut response.text, &next.text);
+            response.completion_tokens += next.completion_tokens;
+            response.prompt_tokens = next.prompt_tokens;
+            response.tool_calls = next.tool_calls;
+            response.truncated = next.truncated;
+        }
+        Ok(response)
     }
 
     /// Completes the current chat. When the request exceeds the context window,
@@ -839,11 +899,7 @@ impl Coder {
                 }
             }
             _ => {
-                let blocks = editblock::find_original_update_blocks(response);
-                if blocks.is_empty() {
-                    return Err(anyhow!("the response contained no SEARCH/REPLACE blocks"));
-                }
-                for block in blocks {
+                for block in editblock::find_original_update_blocks(response) {
                     if block.filename.is_empty() {
                         return Err(anyhow!("edit block is missing a filename"));
                     }
@@ -861,10 +917,10 @@ impl Coder {
                 }
             }
         }
+        // A reply without edits (an answer, a question or a request to add
+        // files) is not a failed edit and must not trigger a reflection.
         if changes.is_empty() {
-            return Err(anyhow!(
-                "the response did not contain any applicable file changes"
-            ));
+            return Ok(Vec::new());
         }
         let paths: Vec<PathBuf> = changes.keys().cloned().collect();
         if self.show_diffs {
@@ -1554,6 +1610,78 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn replies_without_edits_do_not_trigger_reflections() {
+        for format in ["whole", "udiff", "diff"] {
+            let temp = tempfile::tempdir().unwrap();
+            let backend = Arc::new(MockBackend::new([
+                "Please add src/lib.rs to the chat so I can edit it.",
+            ]));
+            let mut coder = Coder::new(
+                temp.path().to_path_buf(),
+                ModelSettings::from_name("sonnet", None, Some(format)),
+                Box::new(backend.clone()),
+                None,
+            );
+            coder.auto_commits = false;
+            coder.stream = false;
+            let reply = coder.send("change the library").await.unwrap();
+            assert!(reply.contains("src/lib.rs"), "{format}");
+            assert_eq!(backend.requests.lock().unwrap().len(), 1, "{format}");
+            assert_eq!(coder.messages.len(), 2, "{format}");
+        }
+    }
+
+    #[tokio::test]
+    async fn replies_cut_off_by_the_token_limit_are_continued_and_applied() {
+        let temp = tempfile::tempdir().unwrap();
+        let backend = Arc::new(MockBackend::with_responses([
+            LlmResponse {
+                text: "tableau/Cargo.toml\n```\n[package]\nname = \"tableau\"\n```\n\ntableau/src/lib.rs\n```rust\npub fn token() -> u32 {\n    let value = 4".into(),
+                truncated: true,
+                ..Default::default()
+            },
+            LlmResponse {
+                text: "2;\n    value\n}\n```".into(),
+                ..Default::default()
+            },
+        ]));
+        let mut coder = Coder::new(
+            temp.path().to_path_buf(),
+            ModelSettings::from_name("sonnet", None, Some("whole")),
+            Box::new(backend.clone()),
+            None,
+        );
+        coder.auto_commits = false;
+        coder.stream = false;
+        coder.max_reflections = 0;
+        coder.send("add a tableau package").await.unwrap();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("tableau/src/lib.rs")).unwrap(),
+            "pub fn token() -> u32 {\n    let value = 42;\n    value\n}"
+        );
+        assert!(temp.path().join("tableau/Cargo.toml").exists());
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let last = requests[1].last().unwrap();
+        assert_eq!(last.content, CONTINUE_INSTRUCTION);
+        // The continuation exchange is not kept in the chat history.
+        assert_eq!(coder.messages.len(), 2);
+        assert!(coder.messages[1].content.ends_with("value\n}\n```"));
+    }
+
+    #[test]
+    fn continuations_drop_repeated_text() {
+        let mut text = "fn main() {\n    println!(\"hello world\");".to_string();
+        join_continuation(&mut text, "    println!(\"hello world\");\n}\n");
+        assert_eq!(text, "fn main() {\n    println!(\"hello world\");\n}\n");
+
+        let mut text = "let value = 4".to_string();
+        join_continuation(&mut text, "2;");
+        assert_eq!(text, "let value = 42;");
     }
 
     #[test]

@@ -1,22 +1,37 @@
-//! Integration tests against locally hosted OpenAI-compatible servers.
+//! Integration tests against locally hosted OpenAI-compatible servers and
+//! the IntelliJ MCP server.
 //!
-//! They are ignored by default; run them with
-//! `cargo test live_ -- --ignored --nocapture --test-threads=1`.
-//! The servers can be overridden with `PERSUADER_LIVE_LMSTUDIO_BASE` and
-//! `PERSUADER_LIVE_LEMONADE_BASE`.
+//! They are ignored by default (GitHub cannot reach the servers); run them
+//! with `cargo live-test` (alias for
+//! `cargo test live_ -- --ignored --nocapture --test-threads=1`). The
+//! `.githooks/pre-push` hook runs them before every push.
+//! The servers can be overridden with `PERSUADER_LIVE_LMSTUDIO_BASE`,
+//! `PERSUADER_LIVE_LEMONADE_BASE`, `PERSUADER_LIVE_MCP_URL` and
+//! `PERSUADER_LIVE_MCP_PROJECT` (project opened in the IDE).
 
 use crate::coders::{Coder, ToolApprover};
 use crate::llm::{ChatMessage, LiterBackend, LlmBackend, ToolSpec};
-use crate::mcp::ToolExecutor;
+use crate::mcp::{McpManager, McpServerConfig, ToolExecutor};
 use crate::models::ModelSettings;
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use async_trait::async_trait;
+use std::collections::BTreeMap;
+use std::fs;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const LMSTUDIO_BASE: &str = "http://192.168.178.22:1234/v1";
 const LEMONADE_BASE: &str = "http://192.168.178.29:13305/v1";
+const MCP_URL: &str = "http://127.0.0.1:64522/stream";
 const TOOL: &str = "jetbrains__execute_tool";
 const TIMEOUT_SECS: u64 = 600;
+const MCP_TIMEOUT_SECS: u64 = 60;
+/// IDE tools offered to the models; the full list is too large for small local models.
+const IDE_TOOLS: &[&str] = &[
+    "jetbrains__read_file",
+    "jetbrains__list_directory_tree",
+    "jetbrains__search_text",
+];
 
 fn base(var: &str, default: &str) -> String {
     std::env::var(var).unwrap_or_else(|_| default.to_string())
@@ -28,6 +43,15 @@ fn lmstudio() -> String {
 
 fn lemonade() -> String {
     base("PERSUADER_LIVE_LEMONADE_BASE", LEMONADE_BASE)
+}
+
+fn mcp_url() -> String {
+    base("PERSUADER_LIVE_MCP_URL", MCP_URL)
+}
+
+/// Project opened in the IDE; defaults to this repository.
+fn mcp_project() -> String {
+    base("PERSUADER_LIVE_MCP_PROJECT", env!("CARGO_MANIFEST_DIR")).replace('\\', "/")
 }
 
 struct AllowTools;
@@ -78,8 +102,73 @@ impl ToolExecutor for FakeIde {
     }
 }
 
+/// Connects to the IntelliJ MCP server.
+async fn connect_ide() -> McpManager {
+    let url = mcp_url();
+    let servers = BTreeMap::from([(
+        "jetbrains".to_string(),
+        McpServerConfig::Http {
+            url: url.clone(),
+            headers: BTreeMap::new(),
+        },
+    )]);
+    let (manager, warnings) =
+        McpManager::connect_all(servers, Duration::from_secs(MCP_TIMEOUT_SECS)).await;
+    assert!(
+        warnings.is_empty() && !manager.is_empty(),
+        "IntelliJ MCP server at {url} is not reachable: {warnings:?}"
+    );
+    manager
+}
+
+/// The real IntelliJ MCP server, restricted to a few read-only tools.
+struct RealIde {
+    inner: McpManager,
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl ToolExecutor for RealIde {
+    fn tool_specs(&self) -> Vec<ToolSpec> {
+        self.inner
+            .tool_specs()
+            .into_iter()
+            .filter(|spec| IDE_TOOLS.contains(&spec.name.as_str()))
+            .collect()
+    }
+
+    fn display_name(&self, exposed_name: &str) -> Option<String> {
+        self.inner.display_name(exposed_name)
+    }
+
+    async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String> {
+        println!("[ide] {exposed_name} {args_json}");
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("{exposed_name} {args_json}"));
+        if !IDE_TOOLS.contains(&exposed_name) {
+            return Err(anyhow!("unknown tool `{exposed_name}`"));
+        }
+        self.inner.call(exposed_name, args_json).await
+    }
+
+    fn describe(&self) -> String {
+        self.inner.describe()
+    }
+
+    async fn shutdown(&mut self) {
+        self.inner.shutdown().await;
+    }
+}
+
 fn backend(api_base: &str) -> LiterBackend {
-    LiterBackend::new(Some("local".into()), Some(api_base.to_string())).with_timeout(TIMEOUT_SECS)
+    LiterBackend::new(liter_llm::LlmConfig {
+        api_key: Some("local".into()),
+        base_url: Some(api_base.to_string()),
+        timeout_secs: Some(TIMEOUT_SECS),
+        ..Default::default()
+    })
 }
 
 fn coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder, Arc<Mutex<Vec<String>>>) {
@@ -98,6 +187,22 @@ fn coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder, Arc<Mutex<Ve
     coder.mcp = Some(Box::new(ide));
     coder.tool_approver = Box::new(AllowTools);
     (temp, coder, calls)
+}
+
+/// A coder in code mode with search/replace edits and no tools.
+fn edit_coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name(&format!("openai/{model}"), None, Some("diff")),
+        Box::new(backend(api_base)),
+        None,
+    );
+    coder.auto_commits = false;
+    coder.suggest_shell_commands = false;
+    coder.map_tokens = 0;
+    coder.stream = true;
+    (temp, coder)
 }
 
 /// Counts how often the most frequent identical call was made.
@@ -175,6 +280,103 @@ async fn tool_limit(model: &str, api_base: &str) {
     assert!(!answer.trim().is_empty());
 }
 
+/// The model must create a new file with the requested content.
+async fn create_file(model: &str, api_base: &str) {
+    let (temp, mut coder) = edit_coder(model, api_base);
+    let path = temp.path().join("greeting.py");
+    let answer = coder
+        .send("Create a new file greeting.py containing a Python function `greet(name)` that returns the string \"Hello, \" + name. Do not create any other file.")
+        .await
+        .unwrap_or_else(|error| panic!("{model}: {error:#}"));
+    println!("\n[{model} create] {answer}");
+    let content = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{model} did not create greeting.py ({error}): {answer}"));
+    assert!(content.contains("def greet"), "{model} wrote {content:?}");
+    assert!(content.contains("Hello, "), "{model} wrote {content:?}");
+}
+
+/// The model must edit an existing file without losing its content.
+async fn edit_file(model: &str, api_base: &str) {
+    let (temp, mut coder) = edit_coder(model, api_base);
+    let path = temp.path().join("calc.py");
+    fs::write(&path, "def add(a, b):\n    return a + b\n").unwrap();
+    coder.add_file(&path, false);
+    let answer = coder
+        .send("In calc.py, add a function `subtract(a, b)` that returns a - b below `add`. Keep `add` unchanged.")
+        .await
+        .unwrap_or_else(|error| panic!("{model}: {error:#}"));
+    println!("\n[{model} edit] {answer}");
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(content.contains("def subtract"), "{model} wrote {content:?}");
+    assert!(content.contains("a - b"), "{model} wrote {content:?}");
+    assert!(
+        content.contains("def add(a, b):") && content.contains("return a + b"),
+        "{model} broke the existing code: {content:?}"
+    );
+}
+
+/// The model must answer a question using the real IntelliJ MCP tools.
+async fn intellij_tools(model: &str, api_base: &str) {
+    let (_temp, mut coder, _) = coder(model, api_base);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    coder.mcp = Some(Box::new(RealIde {
+        inner: connect_ide().await,
+        calls: calls.clone(),
+    }));
+    let project = mcp_project();
+    let answer = coder
+        .send(&format!(
+            "Use the tool jetbrains__read_file with file_path \"Cargo.toml\" and projectPath \"{project}\" to read the file. Then answer: which version does the package have? Reply with the version number."
+        ))
+        .await;
+    if let Some(mut mcp) = coder.mcp.take() {
+        mcp.shutdown().await;
+    }
+    let answer = answer.unwrap_or_else(|error| panic!("{model}: {error:#}"));
+    println!("\n[{model} intellij] {answer}");
+    let calls = calls.lock().unwrap().clone();
+    assert!(
+        calls.iter().any(|call| call.starts_with("jetbrains__read_file")),
+        "{model} did not use the IDE tool: {calls:?}"
+    );
+    assert!(
+        answer.contains(env!("CARGO_PKG_VERSION")),
+        "{model} answered {answer:?}"
+    );
+}
+
+/// The IntelliJ MCP server lists its tools and executes them (no LLM involved).
+#[tokio::test]
+#[ignore = "needs the IntelliJ MCP server"]
+async fn live_intellij_mcp_tools() {
+    let mut ide = connect_ide().await;
+    let names: Vec<String> = ide.tool_specs().into_iter().map(|spec| spec.name).collect();
+    for tool in IDE_TOOLS {
+        assert!(names.iter().any(|name| name == tool), "{tool} missing in {names:?}");
+    }
+    let project = mcp_project();
+    let file = ide
+        .call(
+            "jetbrains__read_file",
+            &serde_json::json!({"file_path": "Cargo.toml", "projectPath": project}).to_string(),
+        )
+        .await;
+    let tree = ide
+        .call(
+            "jetbrains__list_directory_tree",
+            &serde_json::json!({"directoryPath": "src", "maxDepth": 2, "projectPath": project})
+                .to_string(),
+        )
+        .await;
+    ide.shutdown().await;
+    let file = file.unwrap();
+    println!("[read_file] {}", file.lines().take(3).collect::<Vec<_>>().join(" | "));
+    assert!(file.contains("name = \"Persuader\""), "read_file returned {file:?}");
+    let tree = tree.unwrap();
+    println!("[list_directory_tree] {tree}");
+    assert!(tree.contains("main.rs"), "list_directory_tree returned {tree:?}");
+}
+
 macro_rules! live_tests {
     ($module:ident, $model:expr, $base:expr) => {
         mod $module {
@@ -196,6 +398,24 @@ macro_rules! live_tests {
             #[ignore = "needs the local LLM server"]
             async fn live_tool_limit() {
                 tool_limit($model, &$base()).await;
+            }
+
+            #[tokio::test]
+            #[ignore = "needs the local LLM server"]
+            async fn live_create_file() {
+                create_file($model, &$base()).await;
+            }
+
+            #[tokio::test]
+            #[ignore = "needs the local LLM server"]
+            async fn live_edit_file() {
+                edit_file($model, &$base()).await;
+            }
+
+            #[tokio::test]
+            #[ignore = "needs the local LLM server and the IntelliJ MCP server"]
+            async fn live_intellij_tools() {
+                intellij_tools($model, &$base()).await;
             }
         }
     };

@@ -70,6 +70,9 @@ pub struct Args {
     pub map_tokens: usize,
     #[arg(long, short = 'y', env = "PERSUADER_YES_ALWAYS", default_value_t = false, action = ArgAction::Set)]
     pub yes_always: bool,
+    /// Brave mode: run every MCP tool call without asking for confirmation.
+    #[arg(long, env = "PERSUADER_BRAVE", default_value_t = false, action = ArgAction::Set)]
+    pub brave: bool,
     #[arg(long, short, env = "PERSUADER_MESSAGE")]
     pub message: Option<String>,
     #[arg(value_name = "FILE")]
@@ -106,12 +109,18 @@ pub struct Args {
     pub show_diffs: bool,
     #[arg(long, env = "PERSUADER_ENCODING")]
     pub encoding: Option<String>,
-    #[arg(long, env = "PERSUADER_TIMEOUT", default_value_t = 120)]
-    pub timeout: u64,
+    /// Timeout in seconds for LLM requests and MCP servers; overrides
+    /// `[llm] timeout_secs` (MCP servers default to 120 s).
+    #[arg(long, env = "PERSUADER_TIMEOUT")]
+    pub timeout: Option<u64>,
     #[arg(long, env = "PERSUADER_GIT_COMMIT_VERIFY", default_value_t = true, action = ArgAction::Set)]
     pub git_commit_verify: bool,
     #[arg(long, env = "PERSUADER_MCP", default_value_t = true, action = ArgAction::Set)]
     pub mcp: bool,
+    /// Connect the hosted Tableau MCP server (https://mcp.tableau.com) at
+    /// startup; signs in through the browser on first use.
+    #[arg(long, env = "PERSUADER_TABLEAU", default_value_t = true, action = ArgAction::Set)]
+    pub tableau: bool,
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 10)]
     pub max_tool_calls: usize,
     /// Fraction of the context window at which old tool context is offloaded
@@ -124,6 +133,9 @@ pub struct Args {
     pub tool_offload_tokens: usize,
     #[arg(skip)]
     pub mcp_servers: serde_json::Value,
+    /// liter-llm client configuration from the `[llm]` config table.
+    #[arg(skip)]
+    pub llm: liter_llm::LlmConfig,
 }
 
 impl Args {
@@ -149,6 +161,7 @@ impl Args {
         combined.extend(raw_args.into_iter().skip(1));
         let mut args = Self::try_parse_from(combined)?;
         args.mcp_servers = config.get("mcp_servers").cloned().unwrap_or_default();
+        args.llm = crate::config::llm_config(&config)?;
         if args.verbose {
             for key in unknown {
                 eprintln!("Warning: ignoring unsupported config key `{key}`");
@@ -158,7 +171,8 @@ impl Args {
     }
 
     /// Resolves the API key and base URL for `model`, preferring the generic
-    /// `--api-key`/`--api-base` over provider specific settings.
+    /// `--api-key`/`--api-base` over provider specific settings and those over
+    /// `api_key`/`base_url` from the `[llm]` config table.
     pub fn credentials_for(&self, model: &str) -> (Option<String>, Option<String>) {
         let provider = model.split_once('/').map(|(provider, _)| provider);
         let is_anthropic = provider == Some("anthropic")
@@ -181,7 +195,23 @@ impl Args {
             .api_base
             .clone()
             .or_else(|| is_openai.then(|| self.openai_api_base.clone()).flatten());
-        (key, base)
+        (
+            key.or_else(|| self.llm.api_key.clone()),
+            base.or_else(|| self.llm.base_url.clone()),
+        )
+    }
+
+    /// The liter-llm client configuration for `model`: the `[llm]` table with
+    /// the resolved credentials and `--timeout` applied.
+    pub fn llm_config_for(&self, model: &str) -> liter_llm::LlmConfig {
+        let (api_key, base_url) = self.credentials_for(model);
+        let mut config = self.llm.clone();
+        config.api_key = api_key;
+        config.base_url = base_url;
+        if let Some(secs) = self.timeout.filter(|secs| *secs > 0) {
+            config.timeout_secs = Some(secs);
+        }
+        config
     }
 
     pub fn selected_model(&self) -> &str {
@@ -248,5 +278,30 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(args.credentials_for("openai/gpt-4o").0.as_deref(), Some("generic"));
+    }
+
+    #[test]
+    fn llm_config_applies_cli_credentials_and_timeout_over_the_llm_table() {
+        let mut args = Args::try_parse_from(["persuader"]).unwrap();
+        args.llm = liter_llm::LlmConfig {
+            api_key: Some("from-file".into()),
+            base_url: Some("http://file/v1".into()),
+            timeout_secs: Some(60),
+            max_retries: Some(3),
+            ..Default::default()
+        };
+        let config = args.llm_config_for("deepseek/deepseek-chat");
+        assert_eq!(config.api_key.as_deref(), Some("from-file"));
+        assert_eq!(config.base_url.as_deref(), Some("http://file/v1"));
+        assert_eq!(config.timeout_secs, Some(60));
+        assert_eq!(config.max_retries, Some(3));
+
+        args.api_key = Some("from-cli".into());
+        args.api_base = Some("http://cli/v1".into());
+        args.timeout = Some(600);
+        let config = args.llm_config_for("deepseek/deepseek-chat");
+        assert_eq!(config.api_key.as_deref(), Some("from-cli"));
+        assert_eq!(config.base_url.as_deref(), Some("http://cli/v1"));
+        assert_eq!(config.timeout_secs, Some(600));
     }
 }

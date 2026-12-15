@@ -197,8 +197,14 @@ impl GitRepo {
         for path in paths {
             let rela_path: &BStr = path.as_bytes().as_bstr();
             match pipeline.worktree_file_to_object(rela_path, &index)? {
-                Some((id, kind, metadata)) => {
-                    let stat = Stat::from_fs(&gix::index::fs::Metadata::from(metadata))?;
+                Some((id, kind, _)) => {
+                    // gix only converts `std::fs::Metadata` on Windows; on unix it needs
+                    // its own stat (for ctime), so read it from the path in both cases.
+                    let workdir = repo.workdir().context("repository has no worktree")?;
+                    let metadata = gix::index::fs::Metadata::from_path_no_follow(
+                        &workdir.join(path.as_str()),
+                    )?;
+                    let stat = Stat::from_fs(&metadata)?;
                     let mode = Mode::from(gix::object::tree::EntryMode::from(kind));
                     index.remove_entries(|_, entry_path, entry| {
                         entry_path == rela_path && entry.stage() != Stage::Unconflicted

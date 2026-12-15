@@ -52,33 +52,45 @@ cargo test
 
 ## Configuration files
 
-On first run, `persuader` creates a default YAML config in a user-writable directory:
+Configuration files use [TOML](https://toml.io), like the [`liter-llm`](https://docs.rs/liter-llm/3.0.4)
+library. On first run, `persuader` creates a commented default config (a copy of
+[`config/persuader.toml`](config/persuader.toml)) in a user-writable directory:
 
-| Platform | Default path                                                                                                                 |
-|----------|------------------------------------------------------------------------------------------------------------------------------|
-| Linux    | `$XDG_CONFIG_HOME/persuader/persuader.conf.yml`, or `~/.config/persuader/persuader.conf.yml` when `XDG_CONFIG_HOME` is unset |
-| macOS    | `~/Library/Application Support/persuader/persuader.conf.yml`                                                                 |
-| Windows  | `%APPDATA%\persuader\persuader.conf.yml`                                                                                     |
+| Platform | Default path                                                                                                   |
+|----------|----------------------------------------------------------------------------------------------------------------|
+| Linux    | `$XDG_CONFIG_HOME/persuader/.persuader.toml`, or `~/.config/persuader/.persuader.toml` when `XDG_CONFIG_HOME` is unset |
+| macOS    | `~/Library/Application Support/persuader/.persuader.toml`                                                      |
+| Windows  | `%APPDATA%\persuader\.persuader.toml`                                                                          |
 
 The installed default can be edited without `sudo` or administrator access. `PERSUADER_RUST_CONFIG_DIR`
 can override the config directory on any platform. To create the file before the first normal run,
 use `persuader --init-config`; it prints the path and never overwrites an existing file.
 
-Each project can provide `.persuader.conf.yml` at its Git root or in the current directory. If both are
+Each project can provide `.persuader.toml` at its Git root or in the current directory. If both are
 present, the current-directory file wins. `--config PATH` loads that project config instead of the
-automatically discovered project files; the user default is still loaded underneath it. The
-precedence is command-line options, environment variables, project config, then user default config.
-Config keys follow the [persuader 0.82 SchemaStore schema](https://www.schemastore.org/persuader-0.82.json);
-unsupported keys are ignored and are listed when verbose output is enabled.
+automatically discovered project files; the user default is still loaded underneath it. Tables are
+merged key by key. The precedence is command-line options, environment variables, project config, then
+user default config. Unsupported keys are ignored and are listed when verbose output is enabled.
 
-For example, a project can choose a model and add files to the chat:
+Top-level keys are named like the command-line options (`map-tokens` sets `--map-tokens`). The `[llm]`
+table is liter-llm's own client configuration
+([`LlmConfig`](https://docs.rs/liter-llm/3.0.4/liter_llm/struct.LlmConfig.html)), with the same keys,
+units and defaults: `model`, `api_key`, `base_url`, `model_hint`, `timeout_secs` (60),
+`connect_timeout_secs` (10), `max_retries` (3), `load_env` (true), `max_response_bytes`,
+`blocked_networks`, `temperature`, `max_tokens`, `[llm.headers]`, `[[llm.providers]]` and
+`[llm.bedrock]`. A top-level `model` or `--model` takes precedence over `[llm] model`; `--api-key`,
+`--api-base` and `--timeout` take precedence over `api_key`, `base_url` and `timeout_secs`.
 
-```yaml
-model: sonnet
-file:
-  - src/main.rs
-read:
-  - README.md
+For example, a project can choose a local model and add files to the chat:
+
+```toml
+file = ["src/main.rs"]
+read = ["README.md"]
+
+[llm]
+model = "openai/qwen3-coder-30b"
+base_url = "http://localhost:1234/v1"
+timeout_secs = 600
 ```
 
 ## Configuring an API key
@@ -266,30 +278,59 @@ the configured `--test-cmd` after code edits; the default is `cargo test`.
 ## MCP tools
 
 The model can call tools from [Model Context Protocol](https://modelcontextprotocol.io) servers in
-`code`, `ask` and `architect` modes. Configure servers under `mcp_servers` in `.persuader.conf.yml` or a
-project `.persuader.conf.yml` (project entries override user entries with the same name):
+`code`, `ask` and `architect` modes. Configure servers under `[mcp_servers]` in the user config or a
+project `.persuader.toml` (project entries override user entries with the same name):
 
-```yaml
-mcp_servers:
-  fs: # stdio server, started as a child process
-    command: npx
-    args: [ "-y", "@modelcontextprotocol/server-filesystem", "." ]
-    env: { FOO: bar }
-  docs: # streamable-HTTP server
-    url: https://example.com/mcp
-    headers: { Authorization: "Bearer ..." }
+```toml
+[mcp_servers.fs] # stdio server, started as a child process
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+env = { FOO = "bar" }
+
+[mcp_servers.docs] # streamable-HTTP server
+url = "https://example.com/mcp"
+headers = { Authorization = "Bearer ..." }
 ```
 
-- Servers start concurrently at launch; each must initialize within `--timeout` seconds. A server
+- Servers start concurrently at launch; each must initialize within `--timeout` seconds (default 120). A server
   that fails prints a warning and the session continues without it.
 - Tools are exposed to the model as `<server>__<tool>`. Before every call the tool prints
   `Tool call: server/tool <arguments>` and asks for approval. A declined call is reported to the
   model as "User declined the tool call".
 - **`--yes-always true` approves every tool call automatically.** Only use it with servers you trust.
+- **Brave mode (`--brave true`) runs every tool call without confirmation**, while other prompts
+  (shell commands, adding output to the chat, ...) still ask. Toggle it at runtime with
+  `/brave`, `/brave on` or `/brave off`.
 - `--max-tool-calls` (default 10) limits tool calls per request; after that the model must answer
   without tools.
 - `--mcp false` disables MCP entirely. Use `/mcp` to list connected servers and their tools.
-- Only tools are supported (no MCP resources, prompts, sampling or OAuth).
+- Only tools are supported (no MCP resources, prompts or sampling). OAuth is used for the built-in
+  Tableau server below.
+
+### Tableau (hosted Tableau MCP)
+
+The [hosted Tableau MCP server](https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp)
+(`https://mcp.tableau.com`) is connected automatically at startup, so its tools are available as
+`tableau__<tool>` in every session.
+
+- Sign-in uses OAuth 2.1 through rmcp (discovery, dynamic client registration, PKCE, token refresh).
+  On the first start persuader opens the browser for the Tableau Cloud sign-in and waits up to five
+  minutes for it. The credentials are cached in `~/.persuader/tableau-oauth.json` (or
+  `$PERSUADER_STATE_DIR`) and refreshed silently afterwards.
+- Tableau Cloud does not offer dynamic client registration. It identifies OAuth clients by a
+  [Client ID Metadata Document](https://client.dev/): a JSON file on a public HTTPS URL that is also
+  the client id. [`docs/oauth/client-metadata.json`](docs/oauth/client-metadata.json) is that document,
+  published by GitHub Pages (Settings → Pages: deploy from branch `main`, folder `/docs`) at
+  `https://uxmichael.github.io/persuader/oauth/client-metadata.json`. To host it elsewhere, change
+  `client_id` in the file and set `TABLEAU_MCP_CLIENT_METADATA_URL` to the same URL.
+- The browser redirect goes to `http://127.0.0.1:33418/callback`; set `TABLEAU_MCP_REDIRECT_PORT`
+  (and the `redirect_uris` in the document) if that port is taken.
+- To switch to another Tableau Cloud site, delete `tableau-oauth.json` and start persuader again.
+- `--tableau false` (or `tableau = false` in the config) turns it off; `--mcp false` disables it
+  together with all other servers. An `[mcp_servers.tableau]` entry replaces the built-in server.
+- Optional environment variables: `TABLEAU_MCP_URL` (other endpoint), `TABLEAU_MCP_CLIENT_ID` and
+  `TABLEAU_MCP_CLIENT_SECRET` (pre-registered OAuth client instead of dynamic registration),
+  `TABLEAU_MCP_SCOPE` (space-separated scopes).
 
 ## In-chat commands
 
@@ -357,6 +398,7 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--no-git <BOOL>`                          | `PERSUADER_NO_GIT`                          | `false`                        |
 | `--map-tokens <N>`                         | `PERSUADER_MAP_TOKENS`                      | `1024`                         |
 | `-y, --yes-always <BOOL>`                  | `PERSUADER_YES_ALWAYS`                      | `false`                        |
+| `--brave <BOOL>`                           | `PERSUADER_BRAVE`                           | `false`                        |
 | `-m, --message <TEXT>`                     | `PERSUADER_MESSAGE`                         | –                              |
 | `--read <FILE>` (repeatable)               | –                                           | –                              |
 | `--input-history-file <PATH>`              | `PERSUADER_INPUT_HISTORY_FILE`              | `~/.persuader.input.history`   |
@@ -376,12 +418,14 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--lazy <BOOL>`                            | –                                           | per model                      |
 | `--overeager <BOOL>`                       | –                                           | per model                      |
 | `--git-commit-verify <BOOL>`               | `PERSUADER_GIT_COMMIT_VERIFY`               | `true`                         |
-| `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `120`                          |
+| `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `[llm] timeout_secs`; MCP 120  |
 | `--mcp <BOOL>`                             | `PERSUADER_MCP`                             | `true`                         |
+| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `true`                         |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
 
-`--timeout` currently applies only to MCP server startup and tool calls. `--encoding` and
+`--timeout` overrides `[llm] timeout_secs` for LLM requests and also limits MCP server startup and
+tool calls (120 seconds when unset). `--encoding` and
 `--verbose` are accepted but do not currently alter behavior. Run
 `persuader --help` for the full list.
 
@@ -389,7 +433,7 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 
 - `.persuader.chat.history.md`: a Markdown log of the conversation, in the current directory.
 - `~/.persuader.input.history`: the history of your prompts, used for arrow-key recall.
-- The per-user `.persuader.conf.yml` described above, created on the first run.
+- The per-user `.persuader.toml` described above, created on the first run.
 
 You may want to add `.persuader*` to your `.gitignore`.
 
@@ -399,7 +443,7 @@ You may want to add `.persuader*` to your `.gitignore`.
 src/
   main.rs        entry point, interactive loop, slash commands
   args.rs        command-line options (clap)
-  config.rs      YAML configuration loading and CLI precedence
+  config.rs      TOML configuration loading, liter-llm `[llm]` table, CLI precedence
   models.rs      model aliases and per-model settings
   llm.rs         LLM backend trait, liter-llm backend, test mock
   io.rs          terminal input/output, completion, history

@@ -21,6 +21,8 @@ use anyhow::{Context, Result, anyhow};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use args::Args;
@@ -31,8 +33,13 @@ use models::ModelSettings;
 use prompts::{ADDED_FILES, RUN_OUTPUT};
 use repo::GitRepo;
 
+/// MCP timeout when `--timeout` is not given.
+const MCP_TIMEOUT_SECS: u64 = 120;
+
 struct ConsoleToolApprover {
     yes_always: bool,
+    /// Brave mode, shared with the `/brave` command so it can be toggled at runtime.
+    brave: Arc<AtomicBool>,
     pretty: bool,
 }
 
@@ -44,7 +51,7 @@ impl ToolApprover for ConsoleToolApprover {
         } else {
             println!("{text}");
         }
-        if self.yes_always {
+        if self.yes_always || self.brave.load(Ordering::Relaxed) {
             return true;
         }
         print!("Allow this tool call? [y/N] ");
@@ -59,6 +66,7 @@ impl ToolApprover for ConsoleToolApprover {
 
 async fn connect_mcp(
     enabled: bool,
+    tableau: bool,
     config: &serde_json::Value,
     timeout: Duration,
     coder: &mut Coder,
@@ -71,15 +79,23 @@ async fn connect_mcp(
         Ok(servers) => servers,
         Err(error) => {
             io.tool_warning(&format!("Ignoring mcp_servers: {error:#}"));
-            return;
+            Default::default()
         }
     };
-    if servers.is_empty() {
-        return;
-    }
-    let (manager, warnings) = mcp::McpManager::connect_all(servers, timeout).await;
+    let (mut manager, warnings) = mcp::McpManager::connect_all(servers, timeout).await;
     for warning in warnings {
         io.tool_warning(&warning);
+    }
+    // The hosted Tableau MCP server is available by default; an entry named
+    // `tableau` in `[mcp_servers]` replaces it.
+    if tableau && !manager.has_server(mcp::TABLEAU_SERVER_NAME) {
+        let notify = |message: &str| io.tool_output(message);
+        if let Err(error) = mcp::connect_tableau(&mut manager, &notify).await {
+            io.tool_warning(&format!(
+                "MCP server `{}` unavailable: {error:#}",
+                mcp::TABLEAU_SERVER_NAME
+            ));
+        }
     }
     if !manager.is_empty() {
         coder.mcp = Some(Box::new(manager));
@@ -133,6 +149,7 @@ async fn run() -> Result<()> {
     );
     let (api_key, api_base) = args.credentials_for(&settings.name);
     let api_key_configured = api_key.is_some();
+    let llm_config = args.llm_config_for(&settings.name);
     let provider_context = model_info::query_provider_context_window(
         &settings.name,
         api_base.as_deref(),
@@ -166,7 +183,7 @@ async fn run() -> Result<()> {
     let mut coder = Coder::new(
         root.clone(),
         settings,
-        Box::new(LiterBackend::new(api_key, api_base).with_timeout(args.timeout)),
+        Box::new(LiterBackend::new(llm_config)),
         repo,
     );
     coder.stream = args.stream;
@@ -190,14 +207,17 @@ async fn run() -> Result<()> {
     coder.max_tool_calls = args.max_tool_calls;
     coder.compaction_threshold = args.context_compaction_threshold;
     coder.tool_offload_tokens = args.tool_offload_tokens;
+    let brave = Arc::new(AtomicBool::new(args.brave));
     coder.tool_approver = Box::new(ConsoleToolApprover {
         yes_always: args.yes_always,
+        brave: Arc::clone(&brave),
         pretty: args.pretty,
     });
     connect_mcp(
         args.mcp,
+        args.tableau,
         &args.mcp_servers,
-        Duration::from_secs(args.timeout),
+        Duration::from_secs(args.timeout.unwrap_or(MCP_TIMEOUT_SECS)),
         &mut coder,
         &io,
     )
@@ -228,6 +248,9 @@ async fn run() -> Result<()> {
     if let Some(mcp) = &coder.mcp {
         io.tool_output(&format!("MCP tools available: {}", mcp.tool_specs().len()));
     }
+    if brave.load(Ordering::Relaxed) {
+        io.tool_warning("Brave mode is on: tool calls run without confirmation.");
+    }
     io.tool_output("Enter a message, or use /help for commands. Ctrl-C or /exit to quit.");
 
     loop {
@@ -239,7 +262,7 @@ async fn run() -> Result<()> {
             continue;
         }
         if let Some(command) = commands::parse_command(line) {
-            match handle_command(&command.name, &command.arguments, &mut coder, &mut io) {
+            match handle_command(&command.name, &command.arguments, &mut coder, &mut io, &brave) {
                 Ok(true) => break,
                 Ok(false) => {}
                 Err(error) => {
@@ -390,10 +413,11 @@ fn handle_command(
     arguments: &str,
     coder: &mut Coder,
     io: &mut InputOutput,
+    brave: &AtomicBool,
 ) -> Result<bool> {
     match name {
         "exit" | "quit" => return Ok(true),
-        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /help /exit"),
+        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /brave /help /exit"),
         "add" | "read-only" => {
             let paths = commands::expand_paths(&coder.root, arguments);
             if paths.is_empty() { io.tool_warning("No matching files were found."); }
@@ -498,6 +522,17 @@ fn handle_command(
             Some(mcp) => io.tool_output(&mcp.describe()),
             None => io.tool_output("No MCP servers connected."),
         },
+        "brave" => {
+            let enabled = match arguments.trim().to_ascii_lowercase().as_str() {
+                "" => !brave.load(Ordering::Relaxed),
+                "on" | "true" | "yes" | "1" => true,
+                "off" | "false" | "no" | "0" => false,
+                _ => { io.tool_warning("Usage: /brave [on|off]"); return Ok(false); }
+            };
+            brave.store(enabled, Ordering::Relaxed);
+            if enabled { io.tool_warning("Brave mode on: tool calls run without confirmation."); }
+            else { io.tool_output("Brave mode off: tool calls require confirmation."); }
+        }
         other => io.tool_warning(&format!("Unknown command /{other}. Use /help for available commands.")),
     }
     Ok(false)
