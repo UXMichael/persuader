@@ -3,3 +3,10 @@
 /.persuader-desk/
 /.persuader.chat.history.md
 /.persuader.input.history
+/.aider-desk/
+/.agents/
+/.cargo/
+/.claude/
+/.junie/
+/.zed/
+/.mcp.json
