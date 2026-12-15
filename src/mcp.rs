@@ -14,6 +14,9 @@ use std::time::Duration;
 
 const MAX_TOOL_NAME: usize = 64;
 
+/// Name under which the Tableau MCP server is registered in the manager.
+pub const TABLEAU_SERVER_NAME: &str = "tableau";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpServerConfig {
     Stdio {
@@ -48,21 +51,21 @@ pub fn parse_mcp_config(value: &Value) -> Result<BTreeMap<String, McpServerConfi
         let kind = match field("type").or_else(|| field("transport")) {
             None | Some(Value::Null) => None,
             Some(kind) => Some(
-                yaml_scalar(kind)
+                config_scalar(kind)
                     .ok_or_else(|| anyhow!("mcp server `{name}`: `type` must be a string"))?
                     .to_ascii_lowercase()
                     .replace(['-', '_'], ""),
             ),
         };
         let config = if let Some(command) = field("command") {
-            let command = yaml_scalar(command)
+            let command = config_scalar(command)
                 .ok_or_else(|| anyhow!("mcp server `{name}`: `command` must be a string"))?;
             let args = match field("args") {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Array(items)) => items
                     .iter()
                     .map(|item| {
-                        yaml_scalar(item)
+                        config_scalar(item)
                             .ok_or_else(|| anyhow!("mcp server `{name}`: `args` must be strings"))
                     })
                     .collect::<Result<_>>()?,
@@ -74,7 +77,7 @@ pub fn parse_mcp_config(value: &Value) -> Result<BTreeMap<String, McpServerConfi
                 env: string_map(field("env"), &name, "env")?,
             }
         } else if let Some(url) = field("url") {
-            let url = yaml_scalar(url)
+            let url = config_scalar(url)
                 .ok_or_else(|| anyhow!("mcp server `{name}`: `url` must be a string"))?;
             let headers = string_map(field("headers"), &name, "headers")?;
             match kind.as_deref() {
@@ -92,7 +95,7 @@ pub fn parse_mcp_config(value: &Value) -> Result<BTreeMap<String, McpServerConfi
     Ok(servers)
 }
 
-fn yaml_scalar(value: &Value) -> Option<String> {
+fn config_scalar(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Number(number) => Some(number.to_string()),
@@ -111,7 +114,7 @@ fn string_map(
         None | Some(Value::Null) => {}
         Some(Value::Object(map)) => {
             for (name, value) in map {
-                let (name, Some(value)) = (name.clone(), yaml_scalar(value)) else {
+                let (name, Some(value)) = (name.clone(), config_scalar(value)) else {
                     bail!("mcp server `{server}`: `{key}` must map strings to strings");
                 };
                 result.insert(name, value);
@@ -260,6 +263,24 @@ impl McpManager {
         (manager, warnings)
     }
 
+    /// Connect a server that is not described by the `mcp_servers` config,
+    /// e.g. the Tableau server which authenticates via browser OAuth 2.1.
+    pub async fn add_server(&mut self, name: &str, config: McpServerConfig) -> Result<()> {
+        let (client, tools) = tokio::time::timeout(self.timeout, connect(&config))
+            .await
+            .map_err(|_| anyhow!("timed out after {}s", self.timeout.as_secs()))?
+            .map_err(|error| anyhow!("MCP server `{name}` unavailable: {error:#}"))?;
+        let index = self.servers.len();
+        self.servers.push(ConnectedServer {
+            name: name.to_string(),
+            client,
+        });
+        for tool in tools {
+            self.add_tool(index, tool);
+        }
+        Ok(())
+    }
+
     fn add_tool(&mut self, server: usize, tool: Value) {
         let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
             return;
@@ -289,6 +310,23 @@ impl McpManager {
     pub fn is_empty(&self) -> bool {
         self.servers.is_empty()
     }
+}
+
+/// Signs in to Tableau through the browser (OAuth 2.1 with PKCE) and connects
+/// <https://mcp.tableau.com> to the manager alongside the configured servers.
+pub async fn connect_tableau(manager: &mut McpManager) -> Result<()> {
+    let token = tableau::authorization_header()
+        .await
+        .context("Tableau OAuth login failed")?;
+    manager
+        .add_server(
+            TABLEAU_SERVER_NAME,
+            McpServerConfig::Http {
+                url: tableau::TABLEAU_MCP_URL.to_string(),
+                headers: BTreeMap::from([("Authorization".into(), token)]),
+            },
+        )
+        .await
 }
 
 #[async_trait]
@@ -428,19 +466,19 @@ mod tests {
 
     #[test]
     fn parses_stdio_and_http_servers() {
-        let yaml: Value = serde_saphyr::from_str(
+        let config: Value = toml::from_str(
             r#"
-fs:
-  command: npx
-  args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
-  env: { FOO: bar }
-docs:
-  url: https://example.com/mcp
-  headers: { Authorization: "Bearer abc" }
+[fs]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+env = { FOO = "bar" }
+[docs]
+url = "https://example.com/mcp"
+headers = { Authorization = "Bearer abc" }
 "#,
         )
         .unwrap();
-        let servers = parse_mcp_config(&yaml).unwrap();
+        let servers = parse_mcp_config(&config).unwrap();
         assert_eq!(
             servers["fs"],
             McpServerConfig::Stdio {
@@ -464,27 +502,27 @@ docs:
 
     #[test]
     fn rejects_server_without_command_or_url() {
-        let yaml: Value = serde_saphyr::from_str("broken:\n  args: [x]\n").unwrap();
-        let error = parse_mcp_config(&yaml).unwrap_err().to_string();
+        let config: Value = toml::from_str("[broken]\nargs = [\"x\"]\n").unwrap();
+        let error = parse_mcp_config(&config).unwrap_err().to_string();
         assert!(error.contains("broken"));
         assert!(error.contains("`command`"));
     }
 
     #[test]
     fn parses_sse_server_and_rejects_unknown_type() {
-        let yaml: Value = serde_saphyr::from_str(
+        let config: Value = toml::from_str(
             r#"
-ide:
-  type: sse
-  url: http://127.0.0.1:64522/sse
-  headers: { X-Project: "C:/work" }
-stream:
-  type: streamable-http
-  url: http://127.0.0.1:64522/stream
+[ide]
+type = "sse"
+url = "http://127.0.0.1:64522/sse"
+headers = { X-Project = "C:/work" }
+[stream]
+type = "streamable-http"
+url = "http://127.0.0.1:64522/stream"
 "#,
         )
         .unwrap();
-        let servers = parse_mcp_config(&yaml).unwrap();
+        let servers = parse_mcp_config(&config).unwrap();
         assert_eq!(
             servers["ide"],
             McpServerConfig::Sse {
@@ -494,8 +532,8 @@ stream:
         );
         assert!(matches!(servers["stream"], McpServerConfig::Http { .. }));
 
-        let yaml: Value = serde_saphyr::from_str("x:\n  type: ws\n  url: ws://h\n").unwrap();
-        assert!(parse_mcp_config(&yaml).unwrap_err().to_string().contains("`ws`"));
+        let config: Value = toml::from_str("[x]\ntype = \"ws\"\nurl = \"ws://h\"\n").unwrap();
+        assert!(parse_mcp_config(&config).unwrap_err().to_string().contains("`ws`"));
     }
 
     #[test]
