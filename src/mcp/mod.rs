@@ -1,3 +1,4 @@
+pub mod sap_adt;
 pub mod sse;
 
 use crate::llm::ToolSpec;
@@ -19,6 +20,8 @@ const MAX_TOOL_NAME: usize = 64;
 
 /// Name under which the Tableau MCP server is registered in the manager.
 pub const TABLEAU_SERVER_NAME: &str = "tableau";
+/// Name under which the integrated SAP ADT server is registered.
+pub const SAP_ADT_SERVER_NAME: &str = "sap_adt";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpServerConfig {
@@ -327,6 +330,42 @@ pub async fn connect_tableau(manager: &mut McpManager, notify: &dyn Fn(&str)) ->
     .map_err(|_| anyhow!("timed out after {}s", manager.timeout.as_secs()))??;
     manager.add_server(TABLEAU_SERVER_NAME, client, tools);
     Ok(())
+}
+
+/// Starts the integrated SAP ADT MCP server ([`sap_adt`]) in-process and
+/// connects it to the manager. The logon is checked first, so a wrong URL or
+/// password is reported at startup instead of at the first tool call.
+pub async fn connect_sap_adt(
+    manager: &mut McpManager,
+    config: sap_adt::SapAdtConfig,
+) -> Result<()> {
+    let client = sap_adt::AdtClient::new(&config, manager.timeout)?;
+    tokio::time::timeout(manager.timeout, client.connect())
+        .await
+        .map_err(|_| anyhow!("timed out after {}s", manager.timeout.as_secs()))?
+        .with_context(|| format!("could not log on to {}", config.url))?;
+    let server = sap_adt::SapAdtServer::new(client, config.edit);
+    let (client, tools) = tokio::time::timeout(manager.timeout, serve_in_process(server))
+        .await
+        .map_err(|_| anyhow!("timed out after {}s", manager.timeout.as_secs()))??;
+    manager.add_server(SAP_ADT_SERVER_NAME, client, tools);
+    Ok(())
+}
+
+/// Runs `server` on one end of an in-memory pipe and connects a client to
+/// the other end. The server task ends when the client disconnects.
+async fn serve_in_process<S: rmcp::ServerHandler>(
+    server: S,
+) -> Result<(RunningService<RoleClient, ()>, Vec<Value>)> {
+    let (server_io, client_io) = tokio::io::duplex(1 << 16);
+    tokio::spawn(async move {
+        if let Ok(running) = server.serve(server_io).await {
+            let _ = running.waiting().await;
+        }
+    });
+    let client = ().serve(client_io).await.context("initialization failed")?;
+    let tools = list_tools(&client).await?;
+    Ok((client, tools))
 }
 
 #[async_trait]

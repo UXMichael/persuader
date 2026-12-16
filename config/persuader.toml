@@ -58,10 +58,6 @@ show-diffs = false
 git-commit-verify = true
 # Connect to the MCP servers configured under [mcp_servers].
 mcp = true
-# Connect the hosted Tableau MCP server (https://mcp.tableau.com) at startup.
-# Set to true to enable it; the first start then opens the browser for the
-# Tableau Cloud sign-in.
-tableau = false
 # Check every edit with the installed language servers (rust-analyzer,
 # typescript-language-server, abaplint, pyright, gopls, clangd, ...) and send new
 # errors back to the model; also enables the lsp_* navigation tools.
@@ -175,6 +171,40 @@ load_env = true
 #
 # [llm.in_flight_limit]
 # max_in_flight = 4              # concurrent requests (default: unlimited)
+
+# --- Integrated MCP tools ----------------------------------------------------
+# persuader brings two MCP servers of its own. Both are off by default; their
+# tools appear as `tableau__<tool>` and `sap_adt__<tool>` and every call asks
+# for approval like any other MCP tool. `mcp = false` disables them too, and
+# an [mcp_servers] entry with the same name replaces them. Each key also has a
+# command line option and a PERSUADER_* environment variable, e.g.
+# `[sap_adt] url` is `--sap-adt-url` / PERSUADER_SAP_ADT_URL.
+
+[tableau]
+# Connect the hosted Tableau MCP server (https://mcp.tableau.com) at startup.
+# The first start opens the browser for the Tableau Cloud sign-in.
+enabled = false
+
+[sap_adt]
+# Connect an SAP ABAP system through the ABAP Development Tools (ADT) REST API:
+# search and read ABAP objects, where-used lists, ABAP SQL queries, syntax
+# check, ABAP Unit, ATC, transports, version history, runtime errors (ST22)
+# and source editing. The SAP system must have the ADT services active
+# (SICF node /sap/bc/adt), see the README.
+enabled = false
+# URL of the SAP system's HTTP(S) port (ICM), without a path.
+# url = "https://sap.example.com:44300"
+# SAP user. The password is never read from this file: set the
+# PERSUADER_SAP_ADT_PASSWORD environment variable.
+# user = "DEVELOPER"
+# Logon client (sap-client; empty = the system default) and language (sap-language).
+# client = "100"
+language = "EN"
+# Accept self-signed or otherwise invalid TLS certificates (test systems only).
+insecure_tls = false
+# Offer the tool that changes ABAP source on the system (replace_string_in_abap_object).
+# Set to false for read-only access.
+edit = true
 
 # --- MCP servers -------------------------------------------------------------
 # Project entries override user entries with the same name.

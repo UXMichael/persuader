@@ -164,8 +164,8 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
         args.push(model.to_string());
     }
 
-    for (key, value) in entries {
-        let key = key.as_str();
+    for (display, lookup, value) in flatten_integrated_tools(entries, &mut unknown) {
+        let key = lookup.as_str();
         if key == "config" || key == "mcp_servers" || key == "lsp_servers" || key == LLM_TABLE {
             continue;
         }
@@ -184,7 +184,7 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
                 continue;
             }
             if !append_positional_values(value, &mut args) {
-                unknown.push(key.to_string());
+                unknown.push(display.clone());
             }
             continue;
         }
@@ -198,7 +198,7 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
             .get_arguments()
             .find(|argument| argument.get_long() == Some(lookup_key))
         else {
-            unknown.push(key.to_string());
+            unknown.push(display.clone());
             continue;
         };
         let id = argument.get_id().as_str();
@@ -206,14 +206,57 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
             continue;
         }
         let Some(long) = argument.get_long() else {
-            unknown.push(key.to_string());
+            unknown.push(display.clone());
             continue;
         };
         if !append_option_values(long, argument.get_action(), value, invert_bool, &mut args) {
-            unknown.push(key.to_string());
+            unknown.push(display.clone());
         }
     }
     (args, unknown)
+}
+
+/// Config sections of the integrated MCP servers. Their keys map to the
+/// options `--<section>` (`enabled`) and `--<section>-<key>`, so
+/// `[sap_adt] url = "..."` is `--sap-adt-url ...`. A plain boolean (the
+/// older `tableau = true`) maps to `--<section>`.
+const INTEGRATED_TOOL_SECTIONS: [&str; 2] = ["tableau", "sap_adt"];
+
+/// Keys that must not come from a config file (a project config could be
+/// committed); they are only read from the environment.
+const ENV_ONLY_KEYS: [&str; 1] = ["sap_adt.password"];
+
+/// The top-level entries as `(name for messages, option name, value)`, with
+/// the integrated tool sections expanded to their options.
+fn flatten_integrated_tools<'a>(
+    entries: &'a Map<String, Value>,
+    unknown: &mut Vec<String>,
+) -> Vec<(String, String, &'a Value)> {
+    let mut items = Vec::new();
+    for (key, value) in entries {
+        let section = INTEGRATED_TOOL_SECTIONS.contains(&key.as_str());
+        match value {
+            Value::Object(table) if section => {
+                let option = key.replace('_', "-");
+                for (name, value) in table {
+                    let display = format!("{key}.{name}");
+                    if ENV_ONLY_KEYS.contains(&display.as_str()) {
+                        unknown.push(format!("{display} (use the environment variable)"));
+                        continue;
+                    }
+                    let lookup = if name == "enabled" {
+                        option.clone()
+                    } else {
+                        format!("{option}-{}", name.replace('_', "-"))
+                    };
+                    items.push((display, lookup, value));
+                }
+            }
+            _ if section => items.push((key.clone(), key.replace('_', "-"), value)),
+            _ => items.push((key.clone(), key.clone(), value)),
+        }
+    }
+    items
 }
 
 fn has_explicit_value(matches: &ArgMatches, id: &str) -> bool {
@@ -361,6 +404,54 @@ mod tests {
         let args = Args::try_parse_from(argv).unwrap();
         assert_eq!(args.max_tool_calls, 3);
         assert!(!args.mcp);
+    }
+
+    #[test]
+    fn integrated_tool_sections_map_to_their_options() {
+        let config: Value = toml::from_str(
+            r#"
+[tableau]
+enabled = true
+[sap_adt]
+enabled = true
+url = "https://sap.example.com:44300"
+user = "DEVELOPER"
+client = "100"
+insecure_tls = true
+edit = false
+password = "do-not-store"
+unknown_key = 1
+"#,
+        )
+        .unwrap();
+        let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert_eq!(
+            unknown,
+            vec![
+                "sap_adt.password (use the environment variable)".to_string(),
+                "sap_adt.unknown_key".to_string()
+            ]
+        );
+        let mut argv = vec![OsString::from("persuader")];
+        argv.extend(tokens.into_iter().map(OsString::from));
+        let args = Args::try_parse_from(argv).unwrap();
+        assert!(args.tableau);
+        assert!(args.sap_adt);
+        assert_eq!(
+            args.sap_adt_url.as_deref(),
+            Some("https://sap.example.com:44300")
+        );
+        assert_eq!(args.sap_adt_user.as_deref(), Some("DEVELOPER"));
+        assert_eq!(args.sap_adt_client.as_deref(), Some("100"));
+        assert!(args.sap_adt_insecure_tls);
+        assert!(!args.sap_adt_edit);
+
+        // The older top-level spelling still works.
+        let config: Value = toml::from_str("tableau = true\n").unwrap();
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert!(unknown.is_empty());
+        assert_eq!(tokens, vec!["--tableau", "true"]);
     }
 
     #[test]
