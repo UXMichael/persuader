@@ -310,8 +310,9 @@ headers = { Authorization = "Bearer ..." }
 ### Tableau (hosted Tableau MCP)
 
 The [hosted Tableau MCP server](https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp)
-(`https://mcp.tableau.com`) is connected automatically at startup, so its tools are available as
-`tableau__<tool>` in every session.
+(`https://mcp.tableau.com`) is built in but off by default. Enable it with `tableau = true` in the
+config (or `--tableau true` / `PERSUADER_TABLEAU=true`); it is then connected at startup and its tools
+are available as `tableau__<tool>`.
 
 - Sign-in uses OAuth 2.1 through rmcp (discovery, dynamic client registration, PKCE, token refresh).
   On the first start persuader opens the browser for the Tableau Cloud sign-in and waits up to five
@@ -326,8 +327,7 @@ The [hosted Tableau MCP server](https://tableau.github.io/tableau-mcp/docs/hoste
 - The browser redirect goes to `http://127.0.0.1:33418/callback`; set `TABLEAU_MCP_REDIRECT_PORT`
   (and the `redirect_uris` in the document) if that port is taken.
 - To switch to another Tableau Cloud site, delete `tableau-oauth.json` and start persuader again.
-- `--tableau false` (or `tableau = false` in the config) turns it off; `--mcp false` disables it
-  together with all other servers. An `[mcp_servers.tableau]` entry replaces the built-in server.
+- `--mcp false` disables it together with all other servers. An `[mcp_servers.tableau]` entry replaces the built-in server.
 - Optional environment variables: `TABLEAU_MCP_URL` (other endpoint), `TABLEAU_MCP_CLIENT_ID` and
   `TABLEAU_MCP_CLIENT_SECRET` (pre-registered OAuth client instead of dynamic registration),
   `TABLEAU_MCP_SCOPE` (space-separated scopes).
@@ -420,7 +420,7 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--git-commit-verify <BOOL>`               | `PERSUADER_GIT_COMMIT_VERIFY`               | `true`                         |
 | `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `[llm] timeout_secs`; MCP 120  |
 | `--mcp <BOOL>`                             | `PERSUADER_MCP`                             | `true`                         |
-| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `true`                         |
+| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `false`                        |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
 
