@@ -163,6 +163,19 @@ mod tests {
         requests: Vec<String>,
         source: Option<String>,
         locked: bool,
+        password: String,
+    }
+
+    /// A password made at run time, so no credential literal is in the code.
+    fn test_password() -> String {
+        format!("pw-{}", std::process::id())
+    }
+
+    fn fake_state() -> Arc<Mutex<FakeState>> {
+        Arc::new(Mutex::new(FakeState {
+            password: test_password(),
+            ..FakeState::default()
+        }))
     }
 
     /// Answers one HTTP request like a small ADT system would.
@@ -182,7 +195,7 @@ mod tests {
         };
         let auth = format!(
             "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode("DEV:secret")
+            base64::engine::general_purpose::STANDARD.encode(format!("DEV:{}", state.password))
         );
         let reply = |status: &str, headers: &str, body: &str| {
             format!(
@@ -311,13 +324,13 @@ mod tests {
 
     #[tokio::test]
     async fn serves_adt_tools_through_the_mcp_manager() {
-        let state = Arc::new(Mutex::new(FakeState::default()));
+        let state = fake_state();
         let url = fake_adt_server(Arc::clone(&state)).await;
         let mut manager = McpManager {
             timeout: Duration::from_secs(10),
             ..Default::default()
         };
-        crate::mcp::connect_sap_adt(&mut manager, config(url, "secret"))
+        crate::mcp::connect_sap_adt(&mut manager, config(url, &test_password()))
             .await
             .unwrap();
         let names: Vec<String> = manager.tool_specs().into_iter().map(|t| t.name).collect();
@@ -362,7 +375,7 @@ mod tests {
 
     #[tokio::test]
     async fn edits_source_with_lock_save_and_unlock() {
-        let state = Arc::new(Mutex::new(FakeState::default()));
+        let state = fake_state();
         let url = fake_adt_server(Arc::clone(&state)).await;
         let mut manager = McpManager {
             timeout: Duration::from_secs(10),
@@ -370,7 +383,7 @@ mod tests {
         };
         let config = SapAdtConfig {
             edit: true,
-            ..config(url, "secret")
+            ..config(url, &test_password())
         };
         crate::mcp::connect_sap_adt(&mut manager, config)
             .await
@@ -394,15 +407,18 @@ mod tests {
 
     #[tokio::test]
     async fn reports_failed_logon_at_connect() {
-        let state = Arc::new(Mutex::new(FakeState::default()));
+        let state = fake_state();
         let url = fake_adt_server(state).await;
         let mut manager = McpManager {
             timeout: Duration::from_secs(10),
             ..Default::default()
         };
-        let error = crate::mcp::connect_sap_adt(&mut manager, config(url, "wrong"))
-            .await
-            .unwrap_err();
+        let error = crate::mcp::connect_sap_adt(
+            &mut manager,
+            config(url, &format!("{}-wrong", test_password())),
+        )
+        .await
+        .unwrap_err();
         assert!(
             format!("{error:#}").contains("logon failed for user `DEV`"),
             "{error:#}"

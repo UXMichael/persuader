@@ -345,7 +345,7 @@ mod tests {
             &SapAdtConfig {
                 url: "https://sap.example.com:44300/ignored".into(),
                 user: "DEV".into(),
-                password: "secret".into(),
+                password: format!("pw-{}", std::process::id()),
                 client: Some("100".into()),
                 language: Some("EN".into()),
                 ..SapAdtConfig::default()
