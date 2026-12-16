@@ -76,7 +76,7 @@ pub fn handle_command(
 ) -> Result<bool> {
     match name {
         "exit" | "quit" => return Ok(true),
-        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /brave /help /exit"),
+        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /lsp /brave /help /exit"),
         "add" | "read-only" => {
             let paths = expand_paths(&coder.root, arguments);
             if paths.is_empty() { io.tool_warning("No matching files were found."); }
@@ -180,6 +180,10 @@ pub fn handle_command(
         "mcp" => match &coder.tools.mcp {
             Some(mcp) => io.tool_output(&mcp.describe()),
             None => io.tool_output("No MCP servers connected."),
+        },
+        "lsp" => match &coder.lsp {
+            Some(lsp) => io.tool_output(&lsp.describe()),
+            None => io.tool_output("Language servers are disabled or none is installed (see `lsp` in the config)."),
         },
         "brave" => {
             let enabled = match arguments.trim().to_ascii_lowercase().as_str() {

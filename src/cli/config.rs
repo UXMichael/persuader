@@ -166,7 +166,7 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
 
     for (key, value) in entries {
         let key = key.as_str();
-        if key == "config" || key == "mcp_servers" || key == LLM_TABLE {
+        if key == "config" || key == "mcp_servers" || key == "lsp_servers" || key == LLM_TABLE {
             continue;
         }
         if (key == "model"
@@ -301,7 +301,7 @@ fn config_scalar(value: &Value) -> Option<String> {
     }
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)

@@ -1,0 +1,5 @@
+Your edits were applied, but the language server reports new errors:
+
+{errors}
+
+Fix these errors. Return only the edits needed to fix them.

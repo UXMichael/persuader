@@ -3,7 +3,8 @@
 //! Two kinds of tools are combined in a [`Toolbox`]:
 //!
 //! - **Built-in tools** ([`builtin`]) work on the agent's own state, for
-//!   example the content offloaded from the context window. They are local,
+//!   example the content offloaded from the context window, or ask the local
+//!   language servers about the code (definition, references, ...). They are local,
 //!   read-only and trusted, so they run without asking for approval, and they
 //!   are available whether or not MCP servers are connected.
 //! - **External tools** come from a [`ToolExecutor`], normally the
@@ -20,6 +21,7 @@ use async_trait::async_trait;
 
 use crate::context::OffloadStore;
 use crate::llm::ToolSpec;
+use crate::lsp::LspManager;
 
 /// Tool result sent to the model when the user declines a tool call.
 pub const TOOL_DECLINED: &str = "User declined the tool call";
@@ -27,6 +29,10 @@ pub const TOOL_DECLINED: &str = "User declined the tool call";
 /// Agent state that built-in tools can read.
 pub struct ToolContext<'a> {
     pub offload: &'a OffloadStore,
+    /// The language servers, when enabled.
+    pub lsp: Option<&'a LspManager>,
+    /// Workspace root that relative paths in tool arguments refer to.
+    pub root: &'a std::path::Path,
 }
 
 /// A provider of external tools, such as the connected MCP servers.

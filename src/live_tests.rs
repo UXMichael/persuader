@@ -1,5 +1,6 @@
 //! Integration tests against locally hosted OpenAI-compatible servers and
-//! the IntelliJ MCP server.
+//! the IntelliJ MCP server, and (`live_lsp_*`) against the installed
+//! language servers; these skip themselves when a server is not installed.
 //!
 //! They are ignored by default (GitHub cannot reach the servers); run them
 //! with `cargo live-test` (alias for
@@ -452,3 +453,120 @@ live_tests!(
     "qwen3.8-dflash2-27b-FLM",
     lemonade
 );
+
+/// Edits `file` (relative to `root`) from `before` to `after` and returns the
+/// errors the installed language server reports as new. `None` when no
+/// server for the file is installed.
+async fn lsp_new_errors(
+    root: &std::path::Path,
+    file: &str,
+    before: &str,
+    after: &str,
+) -> Option<(crate::lsp::LspManager, Vec<crate::lsp::Diagnostic>)> {
+    use crate::lsp::{LspManager, config::builtin_servers};
+    let path = root.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, before).unwrap();
+    let manager = LspManager::new(root, builtin_servers(), Duration::from_secs(120));
+    let baseline = manager.baseline(std::slice::from_ref(&path)).await;
+    let notices = manager.take_notices();
+    if !notices.is_empty() {
+        eprintln!("skipped: {notices:?}");
+        return None;
+    }
+    fs::write(&path, after).unwrap();
+    let errors = manager
+        .new_errors(std::slice::from_ref(&path), &baseline)
+        .await;
+    eprintln!("{}", manager.format_diagnostics(&errors, 20));
+    Some((manager, errors))
+}
+
+#[tokio::test]
+#[ignore = "needs rust-analyzer"]
+async fn live_lsp_rust_analyzer_reports_new_errors_and_definitions() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let before = "fn helper() -> u32 { 1 }\n\nfn main() {\n    println!(\"{}\", helper());\n}\n";
+    let after = "fn helper() -> u32 { 1 }\n\nfn main() {\n    let text: String = helper();\n    println!(\"{text}\");\n}\n";
+    let Some((manager, errors)) = lsp_new_errors(root, "src/main.rs", before, after).await else {
+        return;
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.line == 3 && error.code.as_deref() == Some("E0308")),
+        "{errors:?}"
+    );
+    let (result, _) = manager
+        .position_request(
+            "textDocument/definition",
+            &root.join("src/main.rs"),
+            4,
+            Some("helper"),
+            None,
+            serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        manager.format_locations(&result),
+        "src/main.rs:1:4: fn helper() -> u32 { 1 }"
+    );
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "needs typescript-language-server"]
+async fn live_lsp_typescript_reports_new_errors_and_references() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("tsconfig.json"),
+        "{\"compilerOptions\": {\"strict\": true}}\n",
+    )
+    .unwrap();
+    let before =
+        "export function twice(n: number): number {\n  return n * 2;\n}\nconst a = twice(1);\n";
+    let after = "export function twice(n: number): number {\n  return n * 2;\n}\nconst a: string = twice(1);\n";
+    let Some((manager, errors)) = lsp_new_errors(root, "src/a.ts", before, after).await else {
+        return;
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.line == 3 && error.code.as_deref() == Some("2322")),
+        "{errors:?}"
+    );
+    let (result, _) = manager
+        .position_request(
+            "textDocument/references",
+            &root.join("src/a.ts"),
+            1,
+            Some("twice"),
+            None,
+            serde_json::json!({"context": {"includeDeclaration": true}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(manager.format_locations(&result).lines().count(), 2);
+    manager.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "needs pyright"]
+async fn live_lsp_pyright_reports_new_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let before = "def twice(n: int) -> int:\n    return n * 2\n";
+    let after = "def twice(n: int) -> int:\n    return n * 2\n\nvalue: str = twice(1)\n";
+    let Some((manager, errors)) = lsp_new_errors(temp.path(), "a.py", before, after).await else {
+        return;
+    };
+    assert!(errors.iter().any(|error| error.line == 3), "{errors:?}");
+    manager.shutdown().await;
+}

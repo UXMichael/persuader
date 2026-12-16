@@ -1,6 +1,6 @@
 [package]
 name = "Persuader"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -41,6 +41,7 @@ tree-sitter-javascript = { version = "0.25", optional = true }
 tree-sitter-python = { version = "0.25", optional = true }
 tree-sitter-rust = { version = "0.24", optional = true }
 tree-sitter-typescript = { version = "0.23", optional = true }
+which = "8"
 
 [features]
 default = ["lang-c", "lang-cpp", "lang-go", "lang-java", "lang-javascript", "lang-python", "lang-rust", "lang-typescript"]

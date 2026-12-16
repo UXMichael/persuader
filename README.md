@@ -320,7 +320,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
-(`RUN_OUTPUT`) or `{fnames}` (`ADDED_FILES`). Keep them in your version where you want that part to
+(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`) or `{errors}` (`LSP_ERRORS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
 
@@ -334,6 +334,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `COMMIT_MESSAGE`                                       | commit messages written by the weak model         |
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
 | `RUN_OUTPUT`, `ADDED_FILES`                            | command output and `/add` messages                |
+| `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 
 ## MCP tools
 
@@ -392,6 +393,79 @@ are available as `tableau__<tool>`.
   `TABLEAU_MCP_CLIENT_SECRET` (pre-registered OAuth client instead of dynamic registration),
   `TABLEAU_MCP_SCOPE` (space-separated scopes).
 
+## Language servers (LSP)
+
+persuader uses the language servers installed on your machine to check every edit. After the model's
+edits are written, the server of each changed file analyses them, and errors that the edit
+introduced (compared with a snapshot taken just before the edit) are sent back to the model, which
+fixes them in a reflection (up to `max-reflections` times). Errors that already existed do not
+trigger a fix. This helps local models in particular, which often produce code that does not compile.
+
+The same servers back built-in tools the model can call without approval (they only read code):
+
+| Tool                     | What it returns                                            |
+|--------------------------|------------------------------------------------------------|
+| `lsp_diagnostics`        | errors and warnings of a file                              |
+| `lsp_definition`         | where a symbol is defined                                  |
+| `lsp_references`         | all references to a symbol                                 |
+| `lsp_hover`              | type, signature and documentation of a symbol              |
+| `lsp_document_symbols`   | outline of a file                                          |
+| `lsp_workspace_symbols`  | symbols in the project by name                             |
+
+Positions are given as file, line and symbol name (columns are optional), because models count
+columns unreliably.
+
+A server starts the first time a file of its language is edited or queried, once per project root
+(the outermost directory with a root marker such as `Cargo.toml` or `tsconfig.json`), and only if
+its executable is found on `PATH` (or in the project's `node_modules/.bin`). persuader tells you
+once per language when no server is installed. `/lsp` shows which servers are installed and running.
+
+| Language              | Server (first one found is used)                                                    |
+|-----------------------|-------------------------------------------------------------------------------------|
+| Rust                  | `rust-analyzer` (`rustup component add rust-analyzer`)                              |
+| TypeScript/JavaScript | `typescript-language-server --stdio` (TypeScript up to 6), `vtsls`, TypeScript 7: `tsgo --lsp` / `tsc --lsp` |
+| ABAP                  | abaplint: the server of the [abaplint VS Code extension](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abaplint) is found automatically (VS Code, Insiders, VSCodium, Cursor, Windsurf), run with `node` |
+| Python                | `pyright-langserver`, `basedpyright-langserver`, `pylsp`                            |
+| Go                    | `gopls`                                                                             |
+| C/C++                 | `clangd`                                                                            |
+| Java, Kotlin, C#      | `jdtls`, `kotlin-language-server`, `csharp-ls`                                      |
+| PHP, Ruby, Lua        | `intelephense` / `phpactor`, `ruby-lsp` / `solargraph`, `lua-language-server`       |
+| SAP CAP (CDS)         | `cds-lsp` (`npm i -g @sap/cds-lsp`)                                                 |
+| Others                | Bash, Zig, Swift, Haskell, Elixir, Dart, Scala, OCaml, Svelte, YAML, JSON, CSS, HTML, Terraform, TOML, Dockerfile |
+
+Settings:
+
+- `lsp = false` (or `--lsp false`) turns the language servers off.
+- `lsp-timeout = 30` is how long persuader waits for a server to start and finish checking an edit.
+  If it takes longer (for example the first `cargo check` of a large project), the edit is not
+  checked and you get a notice; raise the value for large projects.
+- `[lsp_servers.<name>]` changes a built-in server or adds one. An entry named like a built-in
+  server only changes the keys it sets; `enabled = false` turns a server off:
+
+```toml
+[lsp_servers.rust]
+settings = { rust-analyzer = { check = { command = "clippy" } } }  # answers workspace/configuration
+
+[lsp_servers.abap]                # when the abaplint server is somewhere else
+command = "node"
+args = ["C:/tools/vscode-abaplint/out-native/server.js", "--stdio"]
+
+[lsp_servers.python]
+enabled = false
+
+[lsp_servers.mylang]              # a new server
+command = "mylang-ls"
+args = ["--stdio"]
+extensions = ["my"]
+root_markers = ["mylang.json"]
+language_id = "mylang"            # default: derived from the extension
+initialization_options = { }
+env = { }
+```
+
+In ACP mode the editor has its own language servers, but the model cannot see them; persuader starts
+its own so that edits are checked there too. Dry runs (`--dry-run`) are not checked.
+
 ## In-chat commands
 
 | Command                       | Description                                                         |
@@ -414,6 +488,7 @@ are available as `tableau__<tool>`.
 | `/model [name]`               | Show or switch the main model                                       |
 | `/map`, `/map-refresh`        | Print the repository map                                            |
 | `/mcp`                        | List connected MCP servers and their tools                          |
+| `/lsp`                        | Show the installed and running language servers                     |
 | `/help`                       | List the commands                                                   |
 | `/exit`, `/quit`              | Leave (Ctrl-C and Ctrl-D also work)                                 |
 
@@ -542,6 +617,8 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `[llm] timeout_secs`; MCP 120  |
 | `--mcp <BOOL>`                             | `PERSUADER_MCP`                             | `true`                         |
 | `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `false`                        |
+| `--lsp <BOOL>`                             | `PERSUADER_LSP`                             | `true`                         |
+| `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
 
@@ -578,7 +655,8 @@ src/
     models.rs      model aliases and per-model settings
     model_info.rs  model metadata (context windows) from litellm and providers
   tools/           Toolbox: one entry point to offer and run tools, approval policy
-    builtin/       built-in tools (read_offloaded_context), available without MCP
+    builtin/       built-in tools (read_offloaded_context, lsp_*), available without MCP
+  lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction

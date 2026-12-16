@@ -114,6 +114,7 @@ impl SessionFactory for AgentSetup {
             &|message| eprintln!("{message}"),
         )
         .await;
+        crate::setup_lsp(args, &mut coder, &|warning| eprintln!("Warning: {warning}"));
         for file in &args.files {
             coder.add_file(file, false);
         }
@@ -197,7 +198,7 @@ where
         connection.respond(request.id, result);
     }
     for session in sessions.values_mut() {
-        session.coder.tools.shutdown().await;
+        crate::shutdown_mcp(&mut session.coder).await;
     }
     drop(sessions);
     connection.close();
@@ -502,7 +503,7 @@ async fn run_turn(
         }
         Err(error) => Err(describe_send_error(error, coder, api_key_configured)),
     };
-    for notice in coder.notices.drain(..) {
+    for notice in coder.take_notices() {
         updates.text(&format!("\n\n> {notice}\n"));
     }
     result
