@@ -1,0 +1,522 @@
+use super::*;
+use crate::llm::models::ModelSettings;
+use crate::llm::{ChatMessage, LlmBackend, LlmResponse, MockBackend, ToolSpec};
+use crate::tools::ToolExecutor;
+use std::fs;
+use tokio::io::{
+    AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
+};
+
+const EDIT: &str =
+    "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() {}\n>>>>>>> REPLACE";
+
+/// A tool server whose single tool records its calls.
+#[derive(Default)]
+struct FakeTools {
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl ToolExecutor for FakeTools {
+    fn tool_specs(&self) -> Vec<ToolSpec> {
+        vec![ToolSpec {
+            name: "fs__read".into(),
+            description: Some("Read a file".into()),
+            parameters: json!({"type": "object"}),
+        }]
+    }
+
+    fn display_name(&self, exposed_name: &str) -> Option<String> {
+        (exposed_name == "fs__read").then(|| "fs/read".to_string())
+    }
+
+    async fn call(&self, _exposed_name: &str, args_json: &str) -> Result<String> {
+        self.calls.lock().unwrap().push(args_json.to_string());
+        Ok("file content".to_string())
+    }
+
+    fn describe(&self) -> String {
+        "fs (1 tools)".to_string()
+    }
+}
+
+/// Never answers, so a prompt turn runs until it is cancelled.
+struct HangingBackend;
+
+#[async_trait]
+impl LlmBackend for HangingBackend {
+    async fn send(
+        &self,
+        _model: &str,
+        _messages: &[ChatMessage],
+        _tools: &[ToolSpec],
+        _stream: bool,
+        _on_chunk: Option<Box<dyn FnMut(String) + Send>>,
+    ) -> Result<LlmResponse> {
+        std::future::pending().await
+    }
+}
+
+struct TestSessions {
+    backend: Option<Arc<MockBackend>>,
+    tool_calls: Option<Arc<Mutex<Vec<String>>>>,
+    auto_approve: bool,
+    editor_servers: Mutex<Vec<Map<String, Value>>>,
+}
+
+impl TestSessions {
+    fn new(backend: Option<Arc<MockBackend>>) -> Self {
+        Self {
+            backend,
+            tool_calls: None,
+            auto_approve: false,
+            editor_servers: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait(?Send)]
+impl SessionFactory for TestSessions {
+    async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
+        self.editor_servers.lock().unwrap().push(editor_mcp_servers);
+        let backend: Box<dyn LlmBackend> = match &self.backend {
+            Some(backend) => Box::new(Arc::clone(backend)),
+            None => Box::new(HangingBackend),
+        };
+        let mut coder = Coder::new(
+            cwd.to_path_buf(),
+            ModelSettings::from_name("sonnet", None, Some("diff")),
+            backend,
+            None,
+        );
+        coder.auto_commits = false;
+        coder.stream = true;
+        if let Some(calls) = &self.tool_calls {
+            coder.tools.mcp = Some(Box::new(FakeTools {
+                calls: Arc::clone(calls),
+            }));
+        }
+        Ok(coder)
+    }
+
+    fn auto_approve(&self) -> bool {
+        self.auto_approve
+    }
+
+    fn api_key_configured(&self) -> bool {
+        true
+    }
+}
+
+/// The editor side of the connection.
+struct Client {
+    writer: WriteHalf<DuplexStream>,
+    lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+}
+
+/// What the client saw until a response arrived.
+#[derive(Default)]
+struct Exchange {
+    response: Value,
+    updates: Vec<Value>,
+    permission_requests: Vec<Value>,
+}
+
+impl Exchange {
+    fn updates_of(&self, kind: &str) -> Vec<&Value> {
+        self.updates
+            .iter()
+            .filter(|update| update["sessionUpdate"] == kind)
+            .collect()
+    }
+
+    fn message_text(&self) -> String {
+        self.updates_of("agent_message_chunk")
+            .iter()
+            .filter_map(|update| update["content"]["text"].as_str())
+            .collect()
+    }
+}
+
+impl Client {
+    async fn send(&mut self, message: Value) {
+        let mut line = message.to_string();
+        line.push('\n');
+        self.writer.write_all(line.as_bytes()).await.unwrap();
+    }
+
+    async fn request(&mut self, id: u64, method: &str, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+    }
+
+    async fn next(&mut self) -> Value {
+        let line = tokio::time::timeout(Duration::from_secs(10), self.lines.next_line())
+            .await
+            .expect("timed out waiting for the agent")
+            .unwrap()
+            .expect("the agent closed the connection");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    /// Reads until the response to request `id`, answering permission
+    /// requests with `option` (`None` cancels them).
+    async fn exchange(&mut self, id: u64, option: Option<&str>) -> Exchange {
+        let mut exchange = Exchange::default();
+        loop {
+            let message = self.next().await;
+            match message["method"].as_str() {
+                Some("session/update") => {
+                    exchange.updates.push(message["params"]["update"].clone())
+                }
+                Some("session/request_permission") => {
+                    let outcome = match option {
+                        Some(option) => json!({"outcome": "selected", "optionId": option}),
+                        None => json!({"outcome": "cancelled"}),
+                    };
+                    self.send(json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}}))
+                        .await;
+                    exchange.permission_requests.push(message["params"].clone());
+                }
+                Some(other) => panic!("unexpected request {other}"),
+                None if message["id"] == id => {
+                    exchange.response = message;
+                    return exchange;
+                }
+                None => panic!("unexpected response {message}"),
+            }
+        }
+    }
+
+    async fn new_session(&mut self, id: u64, cwd: &Path) -> String {
+        self.request(id, "session/new", json!({"cwd": cwd, "mcpServers": []}))
+            .await;
+        let exchange = self.exchange(id, None).await;
+        exchange.response["result"]["sessionId"]
+            .as_str()
+            .expect("session id")
+            .to_string()
+    }
+}
+
+/// Runs the agent with `factory` while `client` drives it.
+async fn with_agent<F>(factory: &TestSessions, client: impl FnOnce(Client) -> F)
+where
+    F: std::future::Future<Output = ()>,
+{
+    let (client_side, agent_side) = tokio::io::duplex(1 << 20);
+    let (agent_reader, agent_writer) = tokio::io::split(agent_side);
+    let (client_reader, client_writer) = tokio::io::split(client_side);
+    let client = client(Client {
+        writer: client_writer,
+        lines: BufReader::new(client_reader).lines(),
+    });
+    let (served, ()) = tokio::join!(serve(agent_reader, agent_writer, factory), client);
+    served.unwrap();
+}
+
+fn file_uri(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    if path.starts_with('/') {
+        format!("file://{path}")
+    } else {
+        format!("file:///{path}")
+    }
+}
+
+#[test]
+fn file_uris_become_local_paths() {
+    assert_eq!(
+        file_uri_to_path("file:///home/me/src/main.rs"),
+        Some(PathBuf::from("/home/me/src/main.rs"))
+    );
+    assert_eq!(
+        file_uri_to_path("file:///C:/Users/me/My%20Project/lib.rs#L3-L9"),
+        Some(PathBuf::from("C:/Users/me/My Project/lib.rs"))
+    );
+    assert_eq!(file_uri_to_path("https://example.com/a.rs"), None);
+    assert_eq!(file_uri_to_path("file://"), None);
+}
+
+#[test]
+fn editor_mcp_servers_use_the_config_format() {
+    let servers = editor_mcp_servers(&json!([
+        {"name": "idea", "command": "java", "args": ["-jar", "mcp.jar"], "env": [{"name": "PORT", "value": "64342"}]},
+        {"type": "http", "name": "web", "url": "http://127.0.0.1:64522/stream", "headers": [{"name": "Authorization", "value": "Bearer x"}]},
+        {"type": "sse", "name": "events", "url": "http://127.0.0.1:64522/sse", "headers": []},
+        {"command": "nameless"},
+    ]));
+    let parsed = crate::mcp::parse_mcp_config(&Value::Object(servers)).unwrap();
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(
+        parsed["idea"],
+        crate::mcp::McpServerConfig::Stdio {
+            command: "java".into(),
+            args: vec!["-jar".into(), "mcp.jar".into()],
+            env: [("PORT".to_string(), "64342".to_string())].into(),
+        }
+    );
+    assert_eq!(
+        parsed["web"],
+        crate::mcp::McpServerConfig::Http {
+            url: "http://127.0.0.1:64522/stream".into(),
+            headers: [("Authorization".to_string(), "Bearer x".to_string())].into(),
+        }
+    );
+    assert!(matches!(
+        parsed["events"],
+        crate::mcp::McpServerConfig::Sse { .. }
+    ));
+}
+
+#[test]
+fn prompt_blocks_become_text_and_chat_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("main.rs");
+    fs::write(&file, "fn main() {}\n").unwrap();
+    let input = prompt_input(&[
+        json!({"type": "text", "text": "Explain"}),
+        json!({"type": "resource_link", "uri": file_uri(&file), "name": "main.rs"}),
+        json!({"type": "resource", "resource": {"uri": "zed:///selection", "text": "let x = 1;"}}),
+        json!({"type": "image", "data": "", "mimeType": "image/png"}),
+    ]);
+    assert_eq!(
+        input.files,
+        vec![file_uri_to_path(&file_uri(&file)).unwrap()]
+    );
+    assert_eq!(
+        input.text,
+        "Explain\n\nzed:///selection\n```\nlet x = 1;\n```"
+    );
+}
+
+#[tokio::test]
+async fn initialize_and_session_modes() {
+    let temp = tempfile::tempdir().unwrap();
+    let factory = TestSessions::new(Some(Arc::new(MockBackend::new(Vec::<String>::new()))));
+    with_agent(&factory, |mut client| async move {
+        client
+            .request(1, "initialize", json!({"protocolVersion": 1, "clientCapabilities": {}}))
+            .await;
+        let init = client.exchange(1, None).await.response;
+        assert_eq!(init["result"]["protocolVersion"], 1);
+        assert_eq!(init["result"]["agentInfo"]["name"], "persuader");
+        assert_eq!(init["result"]["authMethods"], json!([]));
+
+        client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": temp.path(), "mcpServers": [{"name": "idea", "command": "idea-mcp", "args": [], "env": []}]}),
+            )
+            .await;
+        let new = client.exchange(2, None).await.response;
+        let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+        assert_eq!(new["result"]["modes"]["currentModeId"], "code");
+        assert_eq!(
+            new["result"]["modes"]["availableModes"].as_array().unwrap().len(),
+            3
+        );
+
+        client
+            .request(3, "session/set_mode", json!({"sessionId": session, "modeId": "ask"}))
+            .await;
+        assert_eq!(client.exchange(3, None).await.response["result"], json!({}));
+        client
+            .request(4, "session/set_mode", json!({"sessionId": session, "modeId": "yolo"}))
+            .await;
+        assert_eq!(client.exchange(4, None).await.response["error"]["code"], rpc::INVALID_PARAMS);
+        client
+            .request(5, "session/prompt", json!({"sessionId": "nope", "prompt": []}))
+            .await;
+        assert_eq!(client.exchange(5, None).await.response["error"]["code"], rpc::INVALID_PARAMS);
+        client.request(6, "session/load", json!({})).await;
+        assert_eq!(client.exchange(6, None).await.response["error"]["code"], METHOD_NOT_FOUND);
+        client
+            .request(7, "session/new", json!({"cwd": temp.path().join("missing"), "mcpServers": []}))
+            .await;
+        assert_eq!(client.exchange(7, None).await.response["error"]["code"], rpc::INVALID_PARAMS);
+    })
+    .await;
+    let servers = factory.editor_servers.lock().unwrap();
+    assert_eq!(servers[0]["idea"]["command"], "idea-mcp");
+}
+
+#[tokio::test]
+async fn prompt_streams_the_reply_and_reports_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("main.rs");
+    fs::write(&file, "fn old() {}\n").unwrap();
+    let backend = Arc::new(MockBackend::new([EDIT]));
+    let factory = TestSessions::new(Some(Arc::clone(&backend)));
+    let uri = file_uri(&file);
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [
+                    {"type": "text", "text": "Rename old to new"},
+                    {"type": "resource_link", "uri": uri, "name": "main.rs"},
+                ]}),
+            )
+            .await;
+        let exchange = client.exchange(2, None).await;
+        assert_eq!(exchange.response["result"]["stopReason"], "end_turn");
+        assert!(exchange.message_text().contains("fn new() {}"));
+        let edits = exchange.updates_of("tool_call");
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0]["kind"], "edit");
+        assert_eq!(edits[0]["title"], "Edit main.rs");
+        assert_eq!(edits[0]["content"][0]["type"], "diff");
+        assert_eq!(edits[0]["content"][0]["oldText"], "fn old() {}\n");
+        assert_eq!(edits[0]["content"][0]["newText"], "fn new() {}\n");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+            "fn new() {}\n"
+        );
+    })
+    .await;
+    // The linked file was added to the chat, so the model saw its content.
+    let requests = backend.requests.lock().unwrap();
+    assert!(
+        requests[0]
+            .iter()
+            .any(|message| message.content.contains("fn old() {}"))
+    );
+}
+
+fn tool_reply(id: &str) -> LlmResponse {
+    LlmResponse {
+        tool_calls: vec![ToolCallRequest {
+            id: id.into(),
+            name: "fs__read".into(),
+            arguments: "{\"path\":\"main.rs\"}".into(),
+        }],
+        ..Default::default()
+    }
+}
+
+fn text_reply(text: &str) -> LlmResponse {
+    LlmResponse {
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn rejected_tool_calls_do_not_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1"),
+        text_reply("ok"),
+    ]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    factory.tool_calls = Some(Arc::clone(&calls));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "read it"}]}),
+            )
+            .await;
+        let exchange = client.exchange(2, Some("reject_once")).await;
+        assert_eq!(exchange.response["result"]["stopReason"], "end_turn");
+        assert_eq!(exchange.permission_requests.len(), 1);
+        let request = &exchange.permission_requests[0];
+        let tool_call = &exchange.updates_of("tool_call")[0];
+        assert_eq!(request["toolCall"]["toolCallId"], tool_call["toolCallId"]);
+        assert_eq!(tool_call["title"], "fs/read");
+        assert_eq!(request["toolCall"]["rawInput"]["path"], "main.rs");
+        let result = &exchange.updates_of("tool_call_update")[0];
+        assert_eq!(result["status"], "failed");
+    })
+    .await;
+    assert!(calls.lock().unwrap().is_empty());
+    let requests = backend.requests.lock().unwrap();
+    assert!(
+        requests[1]
+            .iter()
+            .any(|message| message.content == TOOL_DECLINED)
+    );
+}
+
+#[tokio::test]
+async fn always_allowed_tools_are_not_asked_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1"),
+        tool_reply("call_2"),
+        text_reply("ok"),
+    ]));
+    let mut factory = TestSessions::new(Some(backend));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    factory.tool_calls = Some(Arc::clone(&calls));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "read twice"}]}),
+            )
+            .await;
+        let exchange = client.exchange(2, Some("allow_always")).await;
+        assert_eq!(exchange.permission_requests.len(), 1);
+        let results = exchange.updates_of("tool_call_update");
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|result| result["status"] == "completed"));
+        assert_eq!(results[0]["content"][0]["content"]["text"], "file content");
+    })
+    .await;
+    assert_eq!(calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn auto_approve_skips_the_permission_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        tool_reply("call_1"),
+        text_reply("ok"),
+    ]));
+    let mut factory = TestSessions::new(Some(backend));
+    factory.auto_approve = true;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    factory.tool_calls = Some(Arc::clone(&calls));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "read"}]}),
+            )
+            .await;
+        let exchange = client.exchange(2, None).await;
+        assert!(exchange.permission_requests.is_empty());
+    })
+    .await;
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn cancel_ends_the_turn_with_cancelled() {
+    let temp = tempfile::tempdir().unwrap();
+    let factory = TestSessions::new(None);
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(2, "session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": "hang"}]}))
+            .await;
+        client
+            .send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}))
+            .await;
+        let exchange = client.exchange(2, None).await;
+        assert_eq!(exchange.response["result"]["stopReason"], "cancelled");
+    })
+    .await;
+}

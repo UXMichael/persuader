@@ -40,16 +40,19 @@ pub trait ToolExecutor: Send + Sync {
     async fn shutdown(&mut self) {}
 }
 
-/// Decides whether an external tool call may run.
+/// Decides whether an external tool call may run. Asynchronous because the
+/// ACP approver asks the editor and waits for the user's answer.
+#[async_trait]
 pub trait ToolApprover: Send + Sync {
-    fn approve(&self, server_tool: &str, args: &str) -> bool;
+    async fn approve(&self, server_tool: &str, args: &str) -> bool;
 }
 
 /// Declines every external tool call.
 pub struct DenyTools;
 
+#[async_trait]
 impl ToolApprover for DenyTools {
-    fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
         false
     }
 }

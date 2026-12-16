@@ -1,3 +1,4 @@
+mod acp;
 mod cli;
 mod coders;
 mod context;
@@ -32,13 +33,17 @@ use repo::GitRepo;
 /// MCP timeout when `--timeout` is not given.
 const MCP_TIMEOUT_SECS: u64 = 120;
 
+/// Connects the configured MCP servers (and Tableau, if enabled) to `coder`.
+/// `warn` receives connection problems, `notify` progress such as the
+/// Tableau sign-in.
 async fn connect_mcp(
     enabled: bool,
     tableau: bool,
     config: &serde_json::Value,
     timeout: Duration,
     coder: &mut Coder,
-    io: &InputOutput,
+    warn: &dyn Fn(&str),
+    notify: &dyn Fn(&str),
 ) {
     if !enabled {
         return;
@@ -46,28 +51,54 @@ async fn connect_mcp(
     let servers = match mcp::parse_mcp_config(config) {
         Ok(servers) => servers,
         Err(error) => {
-            io.tool_warning(&format!("Ignoring mcp_servers: {error:#}"));
+            warn(&format!("Ignoring mcp_servers: {error:#}"));
             Default::default()
         }
     };
     let (mut manager, warnings) = mcp::McpManager::connect_all(servers, timeout).await;
     for warning in warnings {
-        io.tool_warning(&warning);
+        warn(&warning);
     }
     // The hosted Tableau MCP server is available by default; an entry named
     // `tableau` in `[mcp_servers]` replaces it.
-    if tableau && !manager.has_server(mcp::TABLEAU_SERVER_NAME) {
-        let notify = |message: &str| io.tool_output(message);
-        if let Err(error) = mcp::connect_tableau(&mut manager, &notify).await {
-            io.tool_warning(&format!(
-                "MCP server `{}` unavailable: {error:#}",
-                mcp::TABLEAU_SERVER_NAME
-            ));
-        }
+    if tableau
+        && !manager.has_server(mcp::TABLEAU_SERVER_NAME)
+        && let Err(error) = mcp::connect_tableau(&mut manager, notify).await
+    {
+        warn(&format!(
+            "MCP server `{}` unavailable: {error:#}",
+            mcp::TABLEAU_SERVER_NAME
+        ));
     }
     if !manager.is_empty() {
         coder.tools.mcp = Some(Box::new(manager));
     }
+}
+
+/// Applies the settings shared by the terminal REPL and ACP sessions.
+fn configure_coder(coder: &mut Coder, args: &Args) {
+    coder.stream = args.stream;
+    coder.dry_run = args.dry_run;
+    coder.auto_commits = args.auto_commits;
+    coder.dirty_commits = args.dirty_commits;
+    coder.map_tokens = args.map_tokens;
+    coder.max_reflections = args.max_reflections;
+    coder.max_chat_history_tokens = args.max_chat_history_tokens;
+    coder.suggest_shell_commands = args.suggest_shell_commands;
+    coder.chat_language = args.chat_language.clone();
+    coder.show_diffs = args.show_diffs;
+    coder.commit_prompt = args
+        .commit_prompt
+        .clone()
+        .unwrap_or_else(|| prompts::COMMIT_MESSAGE.text().to_string());
+    coder.attribute_commit_message_author = args.attribute_commit_message_author;
+    coder.git_commit_verify = args.git_commit_verify;
+    coder.auto_test = args.auto_test;
+    coder.test_cmd = args.test_cmd.clone();
+    coder.chat_mode = args.chat_mode.clone();
+    coder.max_tool_calls = args.max_tool_calls;
+    coder.compaction_threshold = args.context_compaction_threshold;
+    coder.tool_offload_tokens = args.tool_offload_tokens;
 }
 
 async fn shutdown_mcp(coder: &mut Coder) {
@@ -153,12 +184,26 @@ async fn run() -> Result<()> {
     if let Some(size) = provider_context {
         settings.context_window = size;
     }
+    if args.acp {
+        // stdout carries the protocol; everything else goes to stderr, which
+        // editors show in their agent logs.
+        for warning in metadata_warnings.iter().chain(&prompt_overrides.warnings) {
+            eprintln!("Warning: {warning}");
+        }
+        return acp::serve_stdio(acp::AgentSetup {
+            args,
+            settings,
+            llm_config,
+            api_key_configured,
+        })
+        .await;
+    }
     let mut io = InputOutput::new(
         root.clone(),
         args.yes_always,
         args.pretty,
-        args.input_history_file.map(PathBuf::from),
-        args.chat_history_file.map(PathBuf::from),
+        args.input_history_file.clone().map(PathBuf::from),
+        args.chat_history_file.clone().map(PathBuf::from),
     )?;
     for warning in metadata_warnings.iter().chain(&prompt_overrides.warnings) {
         io.tool_warning(warning);
@@ -191,27 +236,7 @@ async fn run() -> Result<()> {
         Box::new(LiterBackend::new(llm_config)),
         repo,
     );
-    coder.stream = args.stream;
-    coder.dry_run = args.dry_run;
-    coder.auto_commits = args.auto_commits;
-    coder.dirty_commits = args.dirty_commits;
-    coder.map_tokens = args.map_tokens;
-    coder.max_reflections = args.max_reflections;
-    coder.max_chat_history_tokens = args.max_chat_history_tokens;
-    coder.suggest_shell_commands = args.suggest_shell_commands;
-    coder.chat_language = args.chat_language;
-    coder.show_diffs = args.show_diffs;
-    coder.commit_prompt = args
-        .commit_prompt
-        .unwrap_or_else(|| prompts::COMMIT_MESSAGE.text().to_string());
-    coder.attribute_commit_message_author = args.attribute_commit_message_author;
-    coder.git_commit_verify = args.git_commit_verify;
-    coder.auto_test = args.auto_test;
-    coder.test_cmd = args.test_cmd;
-    coder.chat_mode = args.chat_mode.clone();
-    coder.max_tool_calls = args.max_tool_calls;
-    coder.compaction_threshold = args.context_compaction_threshold;
-    coder.tool_offload_tokens = args.tool_offload_tokens;
+    configure_coder(&mut coder, &args);
     let brave = Arc::new(AtomicBool::new(args.brave));
     coder.tools.approver = Box::new(ConsoleToolApprover {
         yes_always: args.yes_always,
@@ -224,7 +249,8 @@ async fn run() -> Result<()> {
         &args.mcp_servers,
         Duration::from_secs(args.timeout.unwrap_or(MCP_TIMEOUT_SECS)),
         &mut coder,
-        &io,
+        &|warning| io.tool_warning(warning),
+        &|message| io.tool_output(message),
     )
     .await;
     for file in &args.files {

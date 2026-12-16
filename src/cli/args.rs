@@ -79,6 +79,10 @@ pub struct Args {
     /// Brave mode: run every MCP tool call without asking for confirmation.
     #[arg(long, env = "PERSUADER_BRAVE", default_value_t = false, action = ArgAction::Set)]
     pub brave: bool,
+    /// Run as an Agent Client Protocol (ACP) agent on stdin/stdout, for
+    /// editors such as Zed, JetBrains IDEs or VS Code. `-acp` works as well.
+    #[arg(long, env = "PERSUADER_ACP", action = ArgAction::SetTrue)]
+    pub acp: bool,
     #[arg(long, short, env = "PERSUADER_MESSAGE")]
     pub message: Option<String>,
     #[arg(value_name = "FILE")]
@@ -146,7 +150,7 @@ pub struct Args {
 
 impl Args {
     pub fn parse_with_config() -> Result<Self> {
-        let raw_args = std::env::args_os().collect::<Vec<_>>();
+        let raw_args = normalize_args(std::env::args_os());
         let matches = Self::command().get_matches_from(raw_args.iter().cloned());
         let mut initial_matches = matches.clone();
         let initial = Self::from_arg_matches(&mut initial_matches)?;
@@ -241,9 +245,35 @@ impl Args {
     }
 }
 
+/// Accepts the single-dash spelling `-acp` that editor agent configs often
+/// use, which clap would otherwise read as the short flags `-a -c -p`.
+fn normalize_args(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+    args.into_iter()
+        .map(|arg| {
+            if arg == "-acp" {
+                OsString::from("--acp")
+            } else {
+                arg
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acp_mode_accepts_single_and_double_dash() {
+        assert!(!Args::try_parse_from(["persuader"]).unwrap().acp);
+        for flag in ["-acp", "--acp"] {
+            let args = normalize_args([OsString::from("persuader"), OsString::from(flag)]);
+            assert!(Args::try_parse_from(args).unwrap().acp, "{flag}");
+        }
+        // Only the exact flag is rewritten, not file names or values.
+        let args = normalize_args(["persuader", "-m", "-acpx"].map(OsString::from));
+        assert_eq!(args[2], OsString::from("-acpx"));
+    }
 
     #[test]
     fn tableau_is_off_unless_enabled() {

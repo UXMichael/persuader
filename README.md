@@ -405,6 +405,64 @@ are available as `tableau__<tool>`.
 
 Press Tab to complete command names and file paths.
 
+## Editor integration (ACP)
+
+`persuader -acp` (or `--acp`) runs persuader as an [Agent Client Protocol](https://agentclientprotocol.com)
+agent: the editor starts it as a subprocess and talks JSON-RPC on stdin/stdout (protocol version 1).
+Any editor with ACP support can use it, for example JetBrains IDEs (RustRover, IntelliJ IDEA, ...),
+Zed, or VS Code through an ACP client extension.
+
+**JetBrains IDEs**: AI Chat → *Add Custom Agent* creates `~/.jetbrains/acp.json`
+(`%USERPROFILE%\.jetbrains\acp.json` on Windows). Add persuader under `agent_servers`:
+
+```json
+{
+  "agent_servers": {
+    "Persuader": {
+      "command": "C:\\Users\\me\\.cargo\\bin\\persuader.exe",
+      "args": ["-acp"],
+      "env": {
+        "PERSUADER_MODEL": "openai/qwen/qwen3-coder-30b",
+        "PERSUADER_API_BASE": "http://localhost:1234/v1"
+      }
+    }
+  }
+}
+```
+
+**Zed**: add the same entry to `settings.json` with `"type": "custom"`:
+
+```json
+{
+  "agent_servers": {
+    "Persuader": {
+      "type": "custom",
+      "command": "persuader",
+      "args": ["-acp"],
+      "env": {}
+    }
+  }
+}
+```
+
+How it behaves:
+
+- All options work as usual. Pass them in `args` or `env` (`PERSUADER_*`), or keep them in the
+  config files: persuader reads the user config and the `.persuader.toml` of the directory the
+  editor starts it in (normally the project).
+- Every chat in the editor is a session with its own working directory, git repository and chat
+  history. Files you attach or mention in the prompt are added to the chat.
+- Replies stream into the editor. Each edit shows up as a diff, and auto-commits work as in the
+  terminal.
+- MCP tool calls ask for approval in the editor (*Allow*, *Always allow* for the rest of the
+  session, *Reject*) unless `--yes-always` or `--brave` is on. MCP servers the editor passes along
+  (for example the IDE's own MCP server) are connected in addition to `[mcp_servers]`; a config
+  entry with the same name wins.
+- The chat modes `code`, `ask` and `architect` are offered as session modes. In architect mode the
+  editor asks whether the editor model should implement the plan.
+- stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
+  logs. Slash commands, suggested shell commands and `--auto-test` are not available in ACP mode.
+
 ## Repository map
 
 When git is available, the tool builds a compact map of the definitions in the tracked files (functions, structs,
@@ -448,6 +506,7 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `-y, --yes-always <BOOL>`                  | `PERSUADER_YES_ALWAYS`                      | `false`                        |
 | `--brave <BOOL>`                           | `PERSUADER_BRAVE`                           | `false`                        |
 | `-m, --message <TEXT>`                     | `PERSUADER_MESSAGE`                         | –                              |
+| `--acp` (also `-acp`)                      | `PERSUADER_ACP`                             | `false` (ACP agent on stdio)   |
 | `--read <FILE>` (repeatable)               | –                                           | –                              |
 | `--input-history-file <PATH>`              | `PERSUADER_INPUT_HISTORY_FILE`              | `~/.persuader.input.history`   |
 | `--chat-history-file <PATH>`               | `PERSUADER_CHAT_HISTORY_FILE`               | `.persuader.chat.history.md`   |
@@ -491,6 +550,8 @@ You may want to add `.persuader*` to your `.gitignore`.
 ```
 src/
   main.rs          entry point: startup wiring, interactive loop, follow-ups
+  acp/             Agent Client Protocol mode (`--acp`) for editors
+    rpc.rs         newline-delimited JSON-RPC transport on stdin/stdout
   cli/             terminal front end
     args.rs        command-line options (clap)
     config.rs      TOML configuration loading, liter-llm `[llm]` table, CLI precedence

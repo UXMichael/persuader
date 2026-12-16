@@ -41,7 +41,9 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 ## Layout
 
 ```
-src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode
+src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
+src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
+                      their own Coder, editor approval, `CoderObserver` updates; tests in tests.rs
 src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (TOML
                       loading/merging), commands.rs (/slash commands), io.rs (rustyline, output),
                       shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs
@@ -101,6 +103,8 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 
 - Never weaken tool-call approval: external (MCP) tools must ask unless `--yes-always` or brave mode
   is on, and suggested shell commands always ask, even with `--yes-always`.
+- In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
+  report through `Coder::observer` or stderr.
 - Auto-commits must commit only the paths persuader changed and preserve the user's other staged
   changes (covered by `repo::tests::commits_only_requested_paths_and_preserves_other_staged_changes`).
 - Never commit secrets. API keys come from env vars (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or

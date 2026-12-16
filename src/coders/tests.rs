@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 
 struct AllowTools;
 
+#[async_trait]
 impl ToolApprover for AllowTools {
-    fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
         true
     }
 }

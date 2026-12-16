@@ -39,6 +39,15 @@ impl Toolbox {
         specs
     }
 
+    /// Name shown to the user for a tool call: `server/tool` for external
+    /// tools, the plain name for built-in and unknown tools.
+    pub fn display_name(&self, name: &str) -> String {
+        self.mcp
+            .as_ref()
+            .and_then(|mcp| mcp.display_name(name))
+            .unwrap_or_else(|| name.to_string())
+    }
+
     pub fn is_builtin(&self, name: &str) -> bool {
         builtin::find(name).is_some()
     }
@@ -56,7 +65,7 @@ impl Toolbox {
         else {
             return format!("Error: unknown tool `{}`", call.name);
         };
-        if !self.approver.approve(&display, &call.arguments) {
+        if !self.approver.approve(&display, &call.arguments).await {
             return TOOL_DECLINED.to_string();
         }
         match mcp.call(&call.name, &call.arguments).await {
