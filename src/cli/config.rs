@@ -601,6 +601,9 @@ unknown_key = 1
         assert_eq!(llm.max_retries, Some(defaults.max_retries));
         assert_eq!(llm.load_env, Some(defaults.load_env));
         assert!(llm.api_key.is_none() && llm.base_url.is_none());
+        // Commented-out examples for a local Ollama server.
+        assert!(DEFAULT_CONFIG.contains("\n# base_url = \"http://localhost:11434/v1\"\n"));
+        assert!(DEFAULT_CONFIG.contains("\n# api_key = \"secret-api-key\"\n"));
 
         let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
         let (tokens, unknown) = config_to_args(&config, &matches);

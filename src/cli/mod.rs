@@ -8,3 +8,4 @@ pub mod config;
 pub mod errors;
 pub mod io;
 pub mod shell;
+pub mod spinner;

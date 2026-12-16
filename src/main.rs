@@ -13,6 +13,7 @@ mod tools;
 mod utils;
 
 use anyhow::{Context, Result, anyhow};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +28,7 @@ use cli::io::InputOutput;
 use cli::shell::{add_output_to_chat, run_shell_command};
 use coders::Coder;
 use llm::models::ModelSettings;
-use llm::{ChatMessage, LiterBackend, model_info};
+use llm::{ChatMessage, LiterBackend, connection, model_info};
 use prompts::RUN_OUTPUT;
 use repo::GitRepo;
 
@@ -217,12 +218,33 @@ async fn run() -> Result<()> {
     let (api_key, api_base) = args.credentials_for(&settings.name);
     let api_key_configured = api_key.is_some();
     let llm_config = args.llm_config_for(&settings.name);
-    let provider_context = model_info::query_provider_context_window(
-        &settings.name,
-        api_base.as_deref(),
-        api_key.as_deref(),
-    )
-    .await;
+    // ACP editors start the agent in the background; the check would only add
+    // startup time there, and stdout belongs to the protocol.
+    let connection = if args.acp {
+        None
+    } else {
+        cli::io::output(
+            "32",
+            &format!(
+                "Connecting to LLM {} at {}...",
+                settings.name,
+                connection::target(&settings.name, api_base.as_deref())
+            ),
+            args.pretty,
+        );
+        Some(connection::check_connection(&llm_config, &settings.name).await)
+    };
+    let provider_context = match &connection {
+        Some(Err(_)) => None,
+        _ => {
+            model_info::query_provider_context_window(
+                &settings.name,
+                api_base.as_deref(),
+                api_key.as_deref(),
+            )
+            .await
+        }
+    };
     if let Some(size) = provider_context {
         settings.context_window = size;
     }
@@ -247,6 +269,19 @@ async fn run() -> Result<()> {
         args.input_history_file.clone().map(PathBuf::from),
         args.chat_history_file.clone().map(PathBuf::from),
     )?;
+    match connection {
+        Some(Ok(connected)) => {
+            io.tool_output("Connected.");
+            if let Some(warning) = connected.warning {
+                io.tool_warning(&warning);
+            }
+        }
+        // A one-shot message cannot succeed; the REPL stays usable so the
+        // server can be started or the model switched without a restart.
+        Some(Err(error)) if args.message.is_some() => return Err(anyhow!("{error}")),
+        Some(Err(error)) => io.tool_error(&error),
+        None => {}
+    }
     for warning in metadata_warnings.iter().chain(&prompt_overrides.warnings) {
         io.tool_warning(warning);
     }
@@ -279,6 +314,8 @@ async fn run() -> Result<()> {
         repo,
     );
     configure_coder(&mut coder, &args);
+    // Terminal mode only (ACP configures its own coders); the spinner draws on stderr.
+    coder.spinner = std::io::stderr().is_terminal();
     let brave = Arc::new(AtomicBool::new(args.brave));
     coder.tools.approver = Box::new(ConsoleToolApprover {
         yes_always: args.yes_always,

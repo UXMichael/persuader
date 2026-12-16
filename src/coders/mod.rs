@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::cli::spinner::{Spinner, ThinkFilter};
 use crate::context::history::ChatSummary;
 use crate::context::{
     self, DEFAULT_COMPACTION_THRESHOLD, DEFAULT_OFFLOAD_TOKENS, OffloadStore, PREVIEW_TOKENS,
@@ -195,6 +196,9 @@ pub struct Coder {
     pub observer: Option<std::sync::Arc<dyn CoderObserver>>,
     /// Language servers that check edits and back the `lsp_*` tools.
     pub lsp: Option<std::sync::Arc<LspManager>>,
+    /// Show a "Thinking" spinner on stderr while waiting for the answer
+    /// (terminal mode only, never with an observer).
+    pub spinner: bool,
 }
 
 impl Coder {
@@ -214,6 +218,7 @@ impl Coder {
             backend,
             messages: Vec::new(),
             stream: true,
+            spinner: false,
             dry_run: false,
             auto_commits: true,
             dirty_commits: false,
@@ -800,19 +805,41 @@ impl Coder {
             {
                 messages = flatten_tool_history(&messages, TOOL_LIMIT_INSTRUCTION);
             }
-            let callback = self.stream.then(|| match self.observer.clone() {
-                Some(observer) => Box::new(move |chunk: String| observer.text(&chunk))
-                    as Box<dyn FnMut(String) + Send>,
-                None => Box::new(|chunk: String| {
-                    print!("{chunk}");
-                    let _ = std::io::Write::flush(&mut std::io::stdout());
-                }) as Box<dyn FnMut(String) + Send>,
+            let display = (self.spinner && self.observer.is_none()).then(|| {
+                std::sync::Arc::new(std::sync::Mutex::new(ThinkingDisplay {
+                    spinner: Some(Spinner::start("Thinking")),
+                    filter: ThinkFilter::default(),
+                }))
             });
-            let mut response = match self
+            let callback = self
+                .stream
+                .then(|| match (self.observer.clone(), display.clone()) {
+                    (Some(observer), _) => Box::new(move |chunk: String| observer.text(&chunk))
+                        as Box<dyn FnMut(String) + Send>,
+                    (None, Some(display)) => Box::new(move |chunk: String| {
+                        if let Ok(mut display) = display.lock() {
+                            let visible = display.filter.push(&chunk);
+                            display.print(&visible);
+                        }
+                    })
+                        as Box<dyn FnMut(String) + Send>,
+                    (None, None) => Box::new(|chunk: String| {
+                        print!("{chunk}");
+                        let _ = std::io::Write::flush(&mut std::io::stdout());
+                    }) as Box<dyn FnMut(String) + Send>,
+                });
+            let result = self
                 .backend
                 .send(&self.model.name, &messages, tools, self.stream, callback)
-                .await
+                .await;
+            if let Some(display) = display
+                && let Ok(mut display) = display.lock()
             {
+                let rest = display.filter.finish();
+                display.print(&rest);
+                display.spinner = None;
+            }
+            let mut response = match result {
                 Ok(response) => response,
                 Err(error) if !flattened && !tools.is_empty() && is_tool_format_error(&error) => {
                     // The server could not parse a tool call; retry once with
@@ -1175,3 +1202,23 @@ impl Coder {
 
 #[cfg(test)]
 mod tests;
+
+/// Spinner plus `<think>` filter for one streamed terminal answer.
+struct ThinkingDisplay {
+    spinner: Option<Spinner>,
+    filter: ThinkFilter,
+}
+
+impl ThinkingDisplay {
+    /// Prints visible answer text, stopping the spinner first.
+    fn print(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(mut spinner) = self.spinner.take() {
+            spinner.stop();
+        }
+        print!("{text}");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
+}

@@ -220,7 +220,8 @@ impl InputOutput {
     }
 }
 
-fn output(color: &str, text: &str, pretty: bool) {
+/// Prints a status line, colored when `pretty` is on.
+pub fn output(color: &str, text: &str, pretty: bool) {
     if pretty {
         println!("\x1b[{color}m{text}\x1b[0m");
     } else {
