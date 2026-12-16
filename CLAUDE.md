@@ -1,0 +1,116 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+## What this is
+
+`persuader` is a Rust port of [aider](https://github.com/aider-AI/aider): a terminal AI pair
+programmer. The user adds files to a chat, the LLM answers with edits, persuader applies them and
+(inside a git repo) auto-commits each change. It also calls MCP tools, including the hosted Tableau
+MCP server, which it connects at startup.
+
+- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
+- Workspace: root crate (binary only, **no lib target**) plus `tableau/` (Tableau MCP OAuth client).
+- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.13.0` in **both** crates.
+  Bump them together.
+- The author develops on Windows (RustRover) and runs local models (LM Studio, Lemonade). Keep paths
+  and shell handling cross-platform.
+
+## Commands
+
+```sh
+cargo build                      # debug build -> target/debug/persuader(.exe)
+cargo test                       # all unit tests (~107, live tests are #[ignore]d)
+cargo test editblock             # filter by name
+cargo test -p tableau            # tableau crate only
+cargo clippy                     # lint
+cargo fmt                        # format
+cargo run -- -m "say hi" --dry-run true --no-git true   # one-shot smoke test
+cargo live-test                  # live tests against local LLMs + IntelliJ MCP (alias in .cargo/config.toml)
+```
+
+- `cargo test --lib` and `cargo test --test <x>` do not apply (no lib, no `tests/` dir).
+- `cargo live-test` needs the author's LAN servers (LM Studio `192.168.178.22:1234`, Lemonade
+  `192.168.178.29:13305`, IntelliJ MCP `127.0.0.1:64522`). It cannot run in CI or a cloud container;
+  don't expect it to pass there. Overrides: `PERSUADER_LIVE_*` env vars, see `src/live_tests.rs`.
+- The tree is not fully `cargo fmt`-clean and clippy reports some warnings today. Don't add new
+  warnings, and keep formatting-only churn out of feature commits (separate `style:` commit if needed).
+- Before committing: `cargo build && cargo test`, plus `cargo clippy` on the files you touched.
+
+## Layout
+
+```
+src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode
+src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (TOML
+                      loading/merging), commands.rs (/slash commands), io.rs (rustyline, output),
+                      shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs
+src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats editblock.rs (diff,
+                      SEARCH/REPLACE), udiff.rs, wholefile.rs; shell.rs; Coder tests in tests.rs
+src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
+                      errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
+                      metadata download/cache + server context probing (model_info.rs)
+src/context/          OffloadStore: large tool output offloaded to files, history summarization
+src/tools/            Toolbox = built-in tools (no approval) + external ToolExecutor (MCP, approval)
+src/tools/builtin/    BuiltinTool trait; register new tools in builtin::all()
+src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsing, tool naming
+                      `<server>__<tool>`, Tableau hookup; sse.rs
+src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs)
+src/prompts.rs        all system prompts as Rust string consts
+src/live_tests.rs     #[ignore]d integration tests against real servers
+tableau/              hosted Tableau MCP: OAuth 2.1 via rmcp, FileCredentialStore, loopback login
+config/persuader.toml default user config (copied on first run, keep comments accurate)
+.persuader.toml       this repo's own project config (Lemonade + IntelliJ MCP, author's machine)
+docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Pages from /docs
+```
+
+## Conventions
+
+- Errors: `anyhow::Result` with `.context(...)`/`.with_context(...)`. Avoid `unwrap()` outside tests.
+- Async: tokio. Tool executors use `async_trait`.
+- Tests live next to the code in `#[cfg(test)] mod tests`; filesystem/git tests use `tempfile`.
+  Add a test for every behavior change. Don't hit the network in unit tests (use fixtures, as the
+  model-metadata test does).
+- Comments and docs are in English. Module-level `//!` docs explain the why; keep them current.
+- Commit messages: Conventional Commits, `<type>: <description>` (feat, fix, refactor, docs, test,
+  chore, style, build, ci, perf), imperative, ≤72 chars, details as `-` bullets in the body.
+  Older commits are prefixed `persuader: `; that prefix is no longer required.
+
+## Things to keep in sync
+
+- **New CLI option:** add it in `src/cli/args.rs` (with `env = "PERSUADER_..."`), make sure the
+  matching top-level TOML key works through `config_to_args` in `src/cli/config.rs`, document it in
+  `config/persuader.toml` and the options table in `README.md`.
+- **Config precedence:** CLI > env vars > project `.persuader.toml` (cwd beats git root, or
+  `--config`) > user default config. The `[llm]` table is liter-llm's `LlmConfig` 1:1; don't
+  invent keys there.
+- **New model alias/settings:** `src/llm/models.rs` and the model table in `README.md`.
+- **New slash command:** `src/cli/commands.rs`, `/help` output and the README command table.
+- **New built-in tool:** implement `BuiltinTool` in `src/tools/builtin/` and list it in `all()`.
+  Built-ins must be local, read-only and safe to run without approval. Anything else is an external
+  tool that goes through `ToolApprover`.
+- **Prompts:** edit the consts in `src/prompts.rs`. The `src/prompts/*.txt` files are **not**
+  loaded by the code right now. If you change a prompt, update the matching `.txt` copy too, or ask
+  before removing/wiring them up.
+
+## Safety rules for this codebase
+
+- Never weaken tool-call approval: external (MCP) tools must ask unless `--yes-always` or brave mode
+  is on, and suggested shell commands always ask, even with `--yes-always`.
+- Auto-commits must commit only the paths persuader changed and preserve the user's other staged
+  changes (covered by `repo::tests::commits_only_requested_paths_and_preserves_other_staged_changes`).
+- Never commit secrets. API keys come from env vars (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or
+  `--api-key`. Tableau OAuth tokens live in `~/.persuader/tableau-oauth.json`
+  (`PERSUADER_STATE_DIR`), never in the repo.
+- `.persuader.toml` contains the author's local LAN addresses and Windows paths on purpose; don't
+  "fix" them unless asked.
+- Changing `docs/oauth/client-metadata.json` changes the live Tableau OAuth client (GitHub Pages).
+  Only touch it on request.
+
+## Known doc drift
+
+- `README.md` still says there is "no tree-sitter repo map"; `src/repo/map.rs` does use tree-sitter
+  (regex fallback for other languages). The installer section still mentions `OWNER/REPO`.
+- `DEVELOP.md` mentions a `.githooks/pre-push` hook, but `.githooks/` is not in the repo.
+- `AGENTS.md` describes components as "agents"; the actual modules are listed under Layout above.
+
+Fix these when you are already editing the relevant section, otherwise leave them.
