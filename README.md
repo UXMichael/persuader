@@ -15,18 +15,32 @@ Release artifacts are built for Linux, macOS (Intel and Apple Silicon), and 64-b
 release workflow produces shell and PowerShell installers that install `persuader` under the user's
 Cargo home, without requiring administrator permissions.
 
-After replacing `OWNER/REPO` with this project's published GitHub repository, install with:
+Install the latest release with:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/OWNER/REPO/releases/latest/download/persuader-Rust-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/UXMichael/persuader/releases/latest/download/Persuader-installer.sh | sh
 ```
 
 ```powershell
-irm https://github.com/OWNER/REPO/releases/latest/download/persuader-Rust-installer.ps1 | iex
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/UXMichael/persuader/releases/latest/download/Persuader-installer.ps1 | iex"
 ```
 
-The repository URL in `Cargo.toml` is currently a placeholder, so the release URL must be updated
-before publishing installers.
+Archives for each platform are attached to every
+[GitHub release](https://github.com/UXMichael/persuader/releases).
+
+### Publishing a release
+
+Releases are built by `.github/workflows/release.yml` ([dist](https://opensource.axo.dev/cargo-dist/)).
+Bump `version` in `Cargo.toml`, merge, then push a matching tag:
+
+```sh
+git tag 0.3.1
+git push origin 0.3.1
+```
+
+The workflow builds all platforms and creates the GitHub release itself. Do not create the release
+in the GitHub UI first: the workflow then fails with "a release with the same tag name already
+exists". A version with a suffix such as `0.3.1-beta.1` is published as a prerelease.
 
 ## Building
 
