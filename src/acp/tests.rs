@@ -3,6 +3,7 @@ use crate::llm::models::ModelSettings;
 use crate::llm::{ChatMessage, LlmBackend, LlmResponse, MockBackend, ToolSpec};
 use crate::tools::ToolExecutor;
 use std::fs;
+use std::time::Duration;
 use tokio::io::{
     AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
 };

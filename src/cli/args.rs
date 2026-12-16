@@ -129,8 +129,36 @@ pub struct Args {
     pub mcp: bool,
     /// Connect the hosted Tableau MCP server (https://mcp.tableau.com) at
     /// startup; signs in through the browser on first use. Off by default.
+    /// TOML: `[tableau] enabled` (a top-level `tableau = true` still works).
     #[arg(long, env = "PERSUADER_TABLEAU", default_value_t = false, action = ArgAction::Set)]
     pub tableau: bool,
+    /// Start the integrated SAP ADT MCP server (ABAP objects, SQL, ATC, unit
+    /// tests, transports on an SAP system). Off by default. TOML: `[sap_adt]
+    /// enabled`.
+    #[arg(long, env = "PERSUADER_SAP_ADT", default_value_t = false, action = ArgAction::Set)]
+    pub sap_adt: bool,
+    /// URL of the SAP system for ADT, e.g. https://sap.example.com:44300.
+    #[arg(long, env = "PERSUADER_SAP_ADT_URL")]
+    pub sap_adt_url: Option<String>,
+    /// SAP user for ADT.
+    #[arg(long, env = "PERSUADER_SAP_ADT_USER")]
+    pub sap_adt_user: Option<String>,
+    /// SAP password for ADT; prefer the environment variable over the
+    /// command line.
+    #[arg(long, env = "PERSUADER_SAP_ADT_PASSWORD", hide_env_values = true)]
+    pub sap_adt_password: Option<String>,
+    /// SAP logon client (sap-client), e.g. 100.
+    #[arg(long, env = "PERSUADER_SAP_ADT_CLIENT")]
+    pub sap_adt_client: Option<String>,
+    /// SAP logon language (sap-language).
+    #[arg(long, env = "PERSUADER_SAP_ADT_LANGUAGE", default_value = "EN")]
+    pub sap_adt_language: Option<String>,
+    /// Accept self-signed or otherwise invalid TLS certificates of the SAP system.
+    #[arg(long, env = "PERSUADER_SAP_ADT_INSECURE_TLS", default_value_t = false, action = ArgAction::Set)]
+    pub sap_adt_insecure_tls: bool,
+    /// Offer the SAP ADT tool that edits ABAP source (every call still asks).
+    #[arg(long, env = "PERSUADER_SAP_ADT_EDIT", default_value_t = true, action = ArgAction::Set)]
+    pub sap_adt_edit: bool,
     /// Check every edit with the installed language servers and offer the
     /// `lsp_*` navigation tools. Servers start on first use of a language.
     #[arg(long, env = "PERSUADER_LSP", default_value_t = true, action = ArgAction::Set)]
@@ -183,8 +211,14 @@ impl Args {
         args.mcp_servers = config.get("mcp_servers").cloned().unwrap_or_default();
         args.lsp_servers = config.get("lsp_servers").cloned().unwrap_or_default();
         args.llm = crate::cli::config::llm_config(&config)?;
-        if args.verbose {
-            for key in unknown {
+        for key in unknown {
+            // Secrets in config files are always reported, other keys only
+            // with --verbose.
+            if let Some(key) = key.strip_suffix(" (use the environment variable)") {
+                eprintln!(
+                    "Warning: ignoring config key `{key}`; set it in the environment instead"
+                );
+            } else if args.verbose {
                 eprintln!("Warning: ignoring unsupported config key `{key}`");
             }
         }
@@ -289,7 +323,32 @@ mod tests {
     #[test]
     fn tableau_is_off_unless_enabled() {
         assert!(!Args::try_parse_from(["persuader"]).unwrap().tableau);
-        assert!(Args::try_parse_from(["persuader", "--tableau", "true"]).unwrap().tableau);
+        assert!(
+            Args::try_parse_from(["persuader", "--tableau", "true"])
+                .unwrap()
+                .tableau
+        );
+    }
+
+    #[test]
+    fn sap_adt_is_off_unless_enabled() {
+        let args = Args::try_parse_from(["persuader"]).unwrap();
+        assert!(!args.sap_adt);
+        assert!(args.sap_adt_edit);
+        assert_eq!(args.sap_adt_language.as_deref(), Some("EN"));
+        let args = Args::try_parse_from([
+            "persuader",
+            "--sap-adt",
+            "true",
+            "--sap-adt-url",
+            "https://sap:44300",
+            "--sap-adt-client",
+            "100",
+        ])
+        .unwrap();
+        assert!(args.sap_adt);
+        assert_eq!(args.sap_adt_url.as_deref(), Some("https://sap:44300"));
+        assert_eq!(args.sap_adt_client.as_deref(), Some("100"));
     }
 
     #[test]

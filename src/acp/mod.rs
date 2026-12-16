@@ -31,7 +31,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::cli::args::Args;
@@ -105,10 +104,8 @@ impl SessionFactory for AgentSetup {
             servers.entry(name).or_insert(server);
         }
         crate::connect_mcp(
-            args.mcp,
-            args.tableau,
+            args,
             &Value::Object(servers),
-            Duration::from_secs(args.timeout.unwrap_or(crate::MCP_TIMEOUT_SECS)),
             &mut coder,
             &|warning| eprintln!("Warning: {warning}"),
             &|message| eprintln!("{message}"),

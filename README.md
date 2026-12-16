@@ -367,13 +367,23 @@ headers = { Authorization = "Bearer ..." }
 - `--mcp false` disables MCP entirely. Use `/mcp` to list connected servers and their tools.
 - Only tools are supported (no MCP resources, prompts or sampling). OAuth is used for the built-in
   Tableau server below.
+- Two MCP servers are built in: [Tableau](#tableau-hosted-tableau-mcp) and
+  [SAP ADT](#sap-adt-abap-systems). Both are off by default and have their own section in the
+  config file (`[tableau]`, `[sap_adt]`); an `[mcp_servers]` entry with the same name replaces them.
 
 ### Tableau (hosted Tableau MCP)
 
 The [hosted Tableau MCP server](https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp)
-(`https://mcp.tableau.com`) is built in but off by default. Enable it with `tableau = true` in the
-config (or `--tableau true` / `PERSUADER_TABLEAU=true`); it is then connected at startup and its tools
-are available as `tableau__<tool>`.
+(`https://mcp.tableau.com`) is built in but off by default. Enable it in the config (or with
+`--tableau true` / `PERSUADER_TABLEAU=true`); it is then connected at startup and its tools are
+available as `tableau__<tool>`:
+
+```toml
+[tableau]
+enabled = true
+```
+
+The older top-level spelling `tableau = true` still works.
 
 - Sign-in uses OAuth 2.1 through rmcp (discovery, dynamic client registration, PKCE, token refresh).
   On the first start persuader opens the browser for the Tableau Cloud sign-in and waits up to five
@@ -392,6 +402,71 @@ are available as `tableau__<tool>`.
 - Optional environment variables: `TABLEAU_MCP_URL` (other endpoint), `TABLEAU_MCP_CLIENT_ID` and
   `TABLEAU_MCP_CLIENT_SECRET` (pre-registered OAuth client instead of dynamic registration),
   `TABLEAU_MCP_SCOPE` (space-separated scopes).
+
+### SAP ADT (ABAP systems)
+
+persuader has an integrated MCP server for SAP ABAP systems. It talks to the system through the
+ABAP Development Tools (ADT) REST API, the same interface Eclipse ADT uses, and needs nothing
+installed on your machine. The tools are a Rust port of the ADT tools of the VS Code extension
+[ABAP remote filesystem](https://marcellourbani.github.io/vscode_abap_remote_fs/) (without the parts
+that need VS Code, such as the debugger, webviews and test recording). It is off by default:
+
+```toml
+[sap_adt]
+enabled = true
+url = "https://sap.example.com:44300"  # HTTP(S) port of the system, no path
+user = "DEVELOPER"
+client = "100"                         # sap-client; leave out for the system default
+language = "EN"
+insecure_tls = false                   # true accepts self-signed certificates (test systems)
+edit = true                            # false hides the editing tool (read-only access)
+```
+
+The password is only read from the environment variable `PERSUADER_SAP_ADT_PASSWORD` (or
+`--sap-adt-password`), never from a config file, so a project `.persuader.toml` with the SAP
+settings can be committed safely. persuader logs on at startup and prints a warning if the system is
+unreachable or the logon fails.
+
+**Requirements on the SAP system.** The ADT backend must be installed and active in the SAP ERP /
+S/4HANA system, otherwise every call fails with `404` or `403`:
+
+- SAP NetWeaver AS ABAP 7.31 SP04 or newer, or any S/4HANA / ABAP Platform release. ADT is part of
+  the ABAP stack, but its services must be enabled. Some tools need newer releases (for example the
+  SQL data preview, ATC runs and where-used snippets); older systems answer those calls with an error.
+- The ICF services under `/sap/bc/adt` are active (transaction `SICF`, service path
+  `/default_host/sap/bc/adt`), and the HTTP or HTTPS port in `url` is reachable (transaction `SMICM`).
+  If Eclipse ADT can connect to the system over HTTP, persuader can too.
+- The user has the ADT authorizations, typically through the developer role
+  `SAP_BC_DWB_ABAPDEVELOPER`: `S_ADT_RES`, `S_RFC` for the `SADT_*` function groups, `S_DEVELOP`
+  (display, and change for editing), table authorizations for SQL queries and a developer key on
+  systems that still require one for changes.
+
+Tools (exposed as `sap_adt__<tool>`; every call asks for approval like any MCP tool):
+
+| Tool                            | What it does                                                         |
+|---------------------------------|----------------------------------------------------------------------|
+| `search_objects`                | find repository objects by name pattern and type                     |
+| `get_object_source`             | read source (active or inactive, line range, single class method)   |
+| `get_object_by_uri`             | read any ADT resource by URI                                         |
+| `get_object_info`               | metadata: package, responsible, last change, line count, includes    |
+| `search_object_source`          | text or regex search in the source of one or more objects            |
+| `find_usages`                   | where-used list of an object or of a symbol at a position            |
+| `get_sql_syntax`                | ABAP SQL guide for the model                                         |
+| `run_sql_query`                 | ABAP SQL `SELECT` through the data preview                           |
+| `get_abap_diagnostics`          | syntax check                                                         |
+| `activate_object`               | activate objects, list inactive objects                              |
+| `run_unit_tests`                | run ABAP Unit tests                                                  |
+| `run_atc_analysis`              | ABAP Test Cockpit findings (default or given check variant)          |
+| `get_object_transport_status`   | lock/transport status of an object                                   |
+| `manage_transports`             | transport requests of a user, tasks and objects of a request         |
+| `get_version_history`           | versions, source of a version, diff between two versions             |
+| `analyze_dumps`                 | runtime errors (ST22): list and full text                            |
+| `get_sap_system_info`           | clients, release, S/4HANA or ECC, time zone, software components     |
+| `replace_string_in_abap_object` | edit source: lock, save as inactive version, unlock (`edit = true`)  |
+
+Edits only create inactive versions; the model then runs the syntax check and activates. For objects
+in a transportable package it has to pass a transport request, which it should only do with one you
+chose (`get_object_transport_status` shows the candidates).
 
 ## Language servers (LSP)
 
@@ -616,7 +691,15 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--git-commit-verify <BOOL>`               | `PERSUADER_GIT_COMMIT_VERIFY`               | `true`                         |
 | `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `[llm] timeout_secs`; MCP 120  |
 | `--mcp <BOOL>`                             | `PERSUADER_MCP`                             | `true`                         |
-| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `false`                        |
+| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `false` (`[tableau] enabled`)  |
+| `--sap-adt <BOOL>`                         | `PERSUADER_SAP_ADT`                         | `false` (`[sap_adt] enabled`)  |
+| `--sap-adt-url <URL>`                      | `PERSUADER_SAP_ADT_URL`                     | – (`[sap_adt] url`)            |
+| `--sap-adt-user <USER>`                    | `PERSUADER_SAP_ADT_USER`                    | – (`[sap_adt] user`)           |
+| `--sap-adt-password <PASSWORD>`            | `PERSUADER_SAP_ADT_PASSWORD`                | – (environment only)           |
+| `--sap-adt-client <CLIENT>`                | `PERSUADER_SAP_ADT_CLIENT`                  | system default                 |
+| `--sap-adt-language <LANG>`                | `PERSUADER_SAP_ADT_LANGUAGE`                | `EN`                           |
+| `--sap-adt-insecure-tls <BOOL>`            | `PERSUADER_SAP_ADT_INSECURE_TLS`            | `false`                        |
+| `--sap-adt-edit <BOOL>`                    | `PERSUADER_SAP_ADT_EDIT`                    | `true`                         |
 | `--lsp <BOOL>`                             | `PERSUADER_LSP`                             | `true`                         |
 | `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
@@ -658,6 +741,7 @@ src/
     builtin/       built-in tools (read_offloaded_context, lsp_*), available without MCP
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
+    sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction
     history.rs     chat history summarization

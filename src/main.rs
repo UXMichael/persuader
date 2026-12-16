@@ -34,22 +34,22 @@ use repo::GitRepo;
 /// MCP timeout when `--timeout` is not given.
 const MCP_TIMEOUT_SECS: u64 = 120;
 
-/// Connects the configured MCP servers (and Tableau, if enabled) to `coder`.
+/// Connects the configured MCP servers and the enabled integrated ones
+/// (Tableau, SAP ADT) to `coder`. `servers` is the `[mcp_servers]` table.
 /// `warn` receives connection problems, `notify` progress such as the
 /// Tableau sign-in.
 async fn connect_mcp(
-    enabled: bool,
-    tableau: bool,
-    config: &serde_json::Value,
-    timeout: Duration,
+    args: &Args,
+    servers: &serde_json::Value,
     coder: &mut Coder,
     warn: &dyn Fn(&str),
     notify: &dyn Fn(&str),
 ) {
-    if !enabled {
+    if !args.mcp {
         return;
     }
-    let servers = match mcp::parse_mcp_config(config) {
+    let timeout = Duration::from_secs(args.timeout.unwrap_or(MCP_TIMEOUT_SECS));
+    let servers = match mcp::parse_mcp_config(servers) {
         Ok(servers) => servers,
         Err(error) => {
             warn(&format!("Ignoring mcp_servers: {error:#}"));
@@ -60,9 +60,9 @@ async fn connect_mcp(
     for warning in warnings {
         warn(&warning);
     }
-    // The hosted Tableau MCP server is available by default; an entry named
-    // `tableau` in `[mcp_servers]` replaces it.
-    if tableau
+    // The integrated servers are off by default; an entry with the same name
+    // in `[mcp_servers]` replaces them.
+    if args.tableau
         && !manager.has_server(mcp::TABLEAU_SERVER_NAME)
         && let Err(error) = mcp::connect_tableau(&mut manager, notify).await
     {
@@ -70,6 +70,19 @@ async fn connect_mcp(
             "MCP server `{}` unavailable: {error:#}",
             mcp::TABLEAU_SERVER_NAME
         ));
+    }
+    if !manager.has_server(mcp::SAP_ADT_SERVER_NAME) {
+        let result = match mcp::sap_adt::SapAdtConfig::from_args(args) {
+            Ok(Some(config)) => mcp::connect_sap_adt(&mut manager, config).await,
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
+            warn(&format!(
+                "MCP server `{}` unavailable: {error:#}",
+                mcp::SAP_ADT_SERVER_NAME
+            ));
+        }
     }
     if !manager.is_empty() {
         coder.tools.mcp = Some(Box::new(manager));
@@ -273,10 +286,8 @@ async fn run() -> Result<()> {
         pretty: args.pretty,
     });
     connect_mcp(
-        args.mcp,
-        args.tableau,
+        &args,
         &args.mcp_servers,
-        Duration::from_secs(args.timeout.unwrap_or(MCP_TIMEOUT_SECS)),
         &mut coder,
         &|warning| io.tool_warning(warning),
         &|message| io.tool_output(message),

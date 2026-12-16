@@ -62,6 +62,9 @@ src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull dia
                       lazy start per language+root, baseline/new_errors around each edit
 src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsing, tool naming
                       `<server>__<tool>`, Tableau hookup; sse.rs
+src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over a duplex pipe):
+                      client.rs (ADT HTTP: basic auth, CSRF, cookies, stateful locks), tools.rs
+                      (tool schemas + implementations, ported from vscode_abap_remote_fs), xml.rs
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs)
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
@@ -89,6 +92,9 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 - **New CLI option:** add it in `src/cli/args.rs` (with `env = "PERSUADER_..."`), make sure the
   matching top-level TOML key works through `config_to_args` in `src/cli/config.rs`, document it in
   `config/persuader.toml` and the options table in `README.md`.
+- **Integrated MCP servers** (`tableau`, `sap_adt`) have their own config sections; keys map to
+  `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
+  `sap_adt.password` come only from the environment.
 - **Config precedence:** CLI > env vars > project `.persuader.toml` (cwd beats git root, or
   `--config`) > user default config. The `[llm]` table is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.
