@@ -320,7 +320,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
-(`RUN_OUTPUT`) or `{fnames}` (`ADDED_FILES`). Keep them in your version where you want that part to
+(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`) or `{errors}` (`LSP_ERRORS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
 
@@ -334,6 +334,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `COMMIT_MESSAGE`                                       | commit messages written by the weak model         |
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
 | `RUN_OUTPUT`, `ADDED_FILES`                            | command output and `/add` messages                |
+| `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 
 ## MCP tools
 
