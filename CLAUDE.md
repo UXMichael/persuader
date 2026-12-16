@@ -20,7 +20,7 @@ MCP server, which it connects at startup.
 
 ```sh
 cargo build                      # debug build -> target/debug/persuader(.exe)
-cargo test                       # all unit tests (~107, live tests are #[ignore]d)
+cargo test                       # all unit tests (~110, live tests are #[ignore]d)
 cargo test editblock             # filter by name
 cargo test -p tableau            # tableau crate only
 cargo clippy                     # lint
@@ -33,8 +33,9 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 - `cargo live-test` needs the author's LAN servers (LM Studio `192.168.178.22:1234`, Lemonade
   `192.168.178.29:13305`, IntelliJ MCP `127.0.0.1:64522`). It cannot run in CI or a cloud container;
   don't expect it to pass there. Overrides: `PERSUADER_LIVE_*` env vars, see `src/live_tests.rs`.
-- The tree is not fully `cargo fmt`-clean and clippy reports some warnings today. Don't add new
-  warnings, and keep formatting-only churn out of feature commits (separate `style:` commit if needed).
+- `tableau/src/lib.rs` is not `cargo fmt`-clean and clippy reports some warnings today. Don't add
+  new warnings, and keep formatting-only churn out of feature commits (separate `style:` commit if
+  needed). Format only the files you touched (`rustfmt --edition 2024 <files>`).
 - Before committing: `cargo build && cargo test`, plus `cargo clippy` on the files you touched.
 
 ## Layout
@@ -55,7 +56,8 @@ src/tools/builtin/    BuiltinTool trait; register new tools in builtin::all()
 src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsing, tool naming
                       `<server>__<tool>`, Tableau hookup; sse.rs
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs)
-src/prompts.rs        all system prompts as Rust string consts
+src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
+src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/live_tests.rs     #[ignore]d integration tests against real servers
 tableau/              hosted Tableau MCP: OAuth 2.1 via rmcp, FileCredentialStore, loopback login
 config/persuader.toml default user config (copied on first run, keep comments accurate)
@@ -88,9 +90,12 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 - **New built-in tool:** implement `BuiltinTool` in `src/tools/builtin/` and list it in `all()`.
   Built-ins must be local, read-only and safe to run without approval. Anything else is an external
   tool that goes through `ToolApprover`.
-- **Prompts:** edit the consts in `src/prompts.rs`. The `src/prompts/*.txt` files are **not**
-  loaded by the code right now. If you change a prompt, update the matching `.txt` copy too, or ask
-  before removing/wiring them up.
+- **Prompts:** the texts live only in `src/prompts/*.txt`. Use them via `prompts::NAME.text()`
+  (returns the user's override or the built-in). A new prompt needs a `.txt` file plus a line in
+  the `prompts!` list. Never inline prompt text in Rust code, or user overrides stop applying.
+  Keep placeholders (`{fence[0]}`, `{final_reminders}`, ...) intact; README "Custom prompts" lists
+  them. Override directories: user config `prompts/` < `.persuader/prompts/` (git root, cwd) <
+  `--prompts-dir`.
 
 ## Safety rules for this codebase
 
@@ -108,9 +113,7 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 
 ## Known doc drift
 
-- `README.md` still says there is "no tree-sitter repo map"; `src/repo/map.rs` does use tree-sitter
-  (regex fallback for other languages). The installer section still mentions `OWNER/REPO`.
-- `DEVELOP.md` mentions a `.githooks/pre-push` hook, but `.githooks/` is not in the repo.
+- `README.md`: the installer section still uses `OWNER/REPO` and an unverified artifact name.
 - `AGENTS.md` describes components as "agents"; the actual modules are listed under Layout above.
 
 Fix these when you are already editing the relevant section, otherwise leave them.
