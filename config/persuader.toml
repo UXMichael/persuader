@@ -60,6 +60,10 @@ mcp = true
 tableau = true
 # Maximum number of tool calls per message.
 max-tool-calls = 10
+# Directory with custom prompt files (highest priority). Without it, prompts are
+# read from `prompts/` next to this file and `.persuader/prompts/` in the
+# project; `persuader --init-prompts` writes the built-in prompts for editing.
+# prompts-dir = "/path/to/prompts"
 
 # Files added to the chat for every project:
 # file = ["src/main.rs"]

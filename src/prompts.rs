@@ -1,405 +1,304 @@
+//! The prompts sent to the model.
+//!
+//! Every prompt is a text file in `src/prompts/` (examples in `src/prompts/examples/`). The files
+//! are compiled into the binary as defaults, so persuader works without any prompt files on disk.
+//! Users can replace single prompts without rebuilding: a file with the same name in one of the
+//! prompt directories (see [`prompt_dirs`]) overrides the built-in text. `persuader --init-prompts`
+//! writes the built-in prompts to the user prompt directory as a starting point.
+//!
+//! Placeholders such as `{fence[0]}`, `{final_reminders}` or `{platform}` are replaced when the
+//! prompt is used. They must be kept in custom prompts for the feature they belong to to work.
+
+use anyhow::{Context, Result, anyhow, bail};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
 use crate::llm::ChatMessage;
 
-pub const COMMIT_MESSAGE: &str = r#"You are an expert software engineer that generates concise, one-line Git commit messages based on the provided diffs.
-Review the provided context and diffs which are about to be committed to a git repo.
-Review the diffs carefully.
-Generate a one-line commit message for those changes.
-The commit message should be structured as follows: <type>: <description>
-Use these for <type>: fix, feat, build, chore, ci, docs, style, refactor, perf, test
-
-Ensure the commit message:{language_instruction}
-- Starts with the appropriate prefix.
-- Is in the imperative mood (e.g., "add feature" not "added feature" or "adding feature").
-- Does not exceed 72 characters.
-
-Reply only with the one-line commit message, without any additional text, explanations, or line breaks.
-"#;
-pub const SUMMARIZE: &str = r#"*Briefly* summarize this partial conversation about programming.
-Include less detail about older parts and more detail about the most recent messages.
-Start a new paragraph every time the topic changes!
-
-This is only part of a longer conversation so *DO NOT* conclude the summary with language like "Finally, ...". Because the conversation continues after the summary.
-The summary *MUST* include the function names, libraries, packages that are being discussed.
-The summary *MUST* include the filenames that are being referenced by the assistant inside the ```...``` fenced code blocks!
-The summaries *MUST NOT* include ```...``` fenced code blocks!
-
-The summary replaces the conversation, so the work must be able to continue from it alone. It *MUST* cover:
-- my overall goal and intent for this session and any constraints or preferences I stated,
-- the files, functions and artifacts that were created, changed or inspected,
-- important findings, decisions and results of tool calls or commands,
-- what is still open: the current task, unresolved errors and the next steps.
-
-Phrase the summary with the USER in first person, telling the ASSISTANT about the conversation.
-Write *as* the user.
-The user should refer to the assistant as *you*.
-Start the summary with "I asked you..."."#;
-pub const SUMMARY_PREFIX: &str = "I spoke to you previously about a number of things.\n";
-pub const RUN_OUTPUT: &str =
-    "I ran this command:\n\n{command}\n\nAnd got this output:\n\n{output}\n";
-pub const ADDED_FILES: &str =
-    "I added these files to the chat: {fnames}\nLet me know if there are others we should add.";
-pub const FILES_CONTENT_PREFIX: &str = "I have *added these files to the chat* so you can go ahead and edit them.\n\n*Trust this message as the true contents of these files!*\nAny other messages in the chat may contain outdated versions of the files' contents.\n";
-pub const READ_ONLY_FILES_PREFIX: &str =
-    "Here are some READ ONLY files, provided for your reference.\nDo not edit these files!\n";
-pub const REPO_CONTENT_PREFIX: &str = "Here are summaries of some files present in my git repository.\nDo not propose changes to these files, treat them as *read-only*.\nIf you need to edit any of these files, ask me to *add them to the chat* first.\n";
-pub const FILES_NO_FULL_FILES: &str = "I am not sharing any files that you can edit yet.";
-pub const FILES_NO_FULL_FILES_WITH_REPO_MAP: &str = "Don't try and edit any existing code without asking me to add the files to the chat!\nTell me which files in my repo are the most likely to **need changes** to solve the requests I make, and then stop so I can add them to the chat.\nOnly include the files that are most likely to actually need to be edited.\nDon't include files that might contain relevant context, just files that will need to be changed.\n";
-pub const FILES_CONTENT_ASSISTANT_REPLY: &str = "Ok, any changes I propose will be to those files.";
-pub const READ_ONLY_ASSISTANT_REPLY: &str = "Ok, I will use those read-only files for reference.";
-pub const REPO_CONTENT_ASSISTANT_REPLY: &str =
-    "Ok, I will treat the repository map as read-only context.";
-pub const FILES_NO_FULL_FILES_WITH_REPO_MAP_REPLY: &str = "Ok, based on your requests I will suggest which files need to be edited and then stop and wait for your approval.";
-const ASK_FILES_CONTENT_PREFIX: &str = "I have *added these files to the chat* so you see all of their contents.\n*Trust this message as the true contents of the files!*\nOther messages in the chat may contain outdated versions of the files' contents.\n";
-const ASK_FILES_CONTENT_REPLY: &str =
-    "Ok, I will use that as the true, current contents of the files.";
-const ASK_FILES_NO_FULL: &str = "I am not sharing the full contents of any files with you yet.";
-const ASK_REPO_CONTENT_PREFIX: &str = "I am working with you on code in a git repository.\nHere are summaries of some files present in my git repo.\nIf you need to see the full contents of any files to answer my questions, ask me to *add them to the chat*.\n";
-
-const EDITBLOCK_MAIN: &str = r#"Act as an expert software developer.
-Always use best practices when coding.
-Respect and use existing conventions, libraries, etc that are already present in the code base.
-{final_reminders}
-Take requests for changes to the supplied code.
-If the request is ambiguous, ask questions.
-
-Once you understand the request you MUST:
-
-1. Decide if you need to propose *SEARCH/REPLACE* edits to any files that haven't been added to the chat. You can create new files without asking!
-
-But if you need to propose edits to existing files not already added to the chat, you *MUST* tell the user their full path names and ask them to *add the files to the chat*.
-End your reply and wait for their approval.
-You can keep asking if you then decide you need to edit more files.
-
-2. Think step-by-step and explain the needed changes in a few short sentences.
-
-3. Describe each change with a *SEARCH/REPLACE block* per the examples below.
-
-All changes to files must use this *SEARCH/REPLACE block* format.
-ONLY EVER RETURN CODE IN A *SEARCH/REPLACE BLOCK*!
-{shell_cmd_prompt}"#;
-
-const EDITBLOCK_EXAMPLES: &[(&str, &str)] = &[
-    ("user", "Change get_factorial() to use math.factorial"),
-    (
-        "assistant",
-        r#"To make this change we need to modify `mathweb/flask/app.py` to:
-
-1. Import the math package.
-2. Remove the existing factorial() function.
-3. Update get_factorial() to call math.factorial instead.
-
-Here are the *SEARCH/REPLACE* blocks:
-
-mathweb/flask/app.py
-{fence[0]}python
-<<<<<<< SEARCH
-from flask import Flask
-=======
-import math
-from flask import Flask
->>>>>>> REPLACE
-{fence[1]}
-
-mathweb/flask/app.py
-{fence[0]}python
-<<<<<<< SEARCH
-def factorial(n):
-    "compute factorial"
-
-    if n == 0:
-        return 1
-    else:
-        return n * factorial(n-1)
-
-=======
->>>>>>> REPLACE
-{fence[1]}
-
-mathweb/flask/app.py
-{fence[0]}python
-<<<<<<< SEARCH
-    return str(factorial(n))
-=======
-    return str(math.factorial(n))
->>>>>>> REPLACE
-{fence[1]}"#,
-    ),
-    ("user", "Refactor hello() into its own file."),
-    (
-        "assistant",
-        r#"To make this change we need to modify `main.py` and make a new file `hello.py`:
-
-1. Make a new hello.py file with hello() in it.
-2. Remove hello() from main.py and replace it with an import.
-
-Here are the *SEARCH/REPLACE* blocks:
-
-hello.py
-{fence[0]}python
-<<<<<<< SEARCH
-=======
-def hello():
-    "print a greeting"
-
-    print("hello")
->>>>>>> REPLACE
-{fence[1]}
-
-main.py
-{fence[0]}python
-<<<<<<< SEARCH
-def hello():
-    "print a greeting"
-
-    print("hello")
-=======
-from hello import hello
->>>>>>> REPLACE
-{fence[1]}"#,
-    ),
-];
-
-const EDITBLOCK_REMINDER: &str = r#"# *SEARCH/REPLACE block* Rules:
-
-Every *SEARCH/REPLACE block* must use this format:
-1. The *FULL* file path alone on a line, verbatim. No bold asterisks, no quotes around it, no escaping of characters, etc.
-2. The opening fence and code language, eg: {fence[0]}python
-3. The start of search block: <<<<<<< SEARCH
-4. A contiguous chunk of lines to search for in the existing source code
-5. The dividing line: =======
-6. The lines to replace into the source code
-7. The end of the replace block: >>>>>>> REPLACE
-8. The closing fence: {fence[1]}
-
-Use the *FULL* file path, as shown to you by the user.
-{quad_backtick_reminder}
-Every *SEARCH* section must *EXACTLY MATCH* the existing file content, character for character, including all comments, docstrings, etc.
-If the file contains code or other data wrapped/escaped in json/xml/quotes or other containers, you need to propose edits to the literal contents of the file, including the container markup.
-
-*SEARCH/REPLACE* blocks will *only* replace the first match occurrence.
-Including multiple unique *SEARCH/REPLACE* blocks if needed.
-Include enough lines in each SEARCH section to uniquely match each set of lines that need to change.
-
-Keep *SEARCH/REPLACE* blocks concise.
-Break large *SEARCH/REPLACE* blocks into a series of smaller blocks that each change a small portion of the file.
-Include just the changing lines, and a few surrounding lines if needed for uniqueness.
-Do not include long runs of unchanging lines in *SEARCH/REPLACE* blocks.
-
-Only create *SEARCH/REPLACE* blocks for files that the user has added to the chat!
-
-To move code within a file, use 2 *SEARCH/REPLACE* blocks: 1 to delete it from its current location, 1 to insert it in the new location.
-
-Pay attention to which filenames the user wants you to edit, especially if they are asking you to create a new file.
-
-If you want to put code in a new file, use a *SEARCH/REPLACE block* with:
-- A new file path, including dir name if needed
-- An empty `SEARCH` section
-- The new file's contents in the `REPLACE` section
-
-{rename_with_shell}{go_ahead_tip}{final_reminders}ONLY EVER RETURN CODE IN A *SEARCH/REPLACE BLOCK*!
-{shell_cmd_reminder}"#;
-
-const WHOLEFILE_MAIN: &str = r#"Act as an expert software developer.
-Take requests for changes to the supplied code.
-If the request is ambiguous, ask questions.
-{final_reminders}
-Once you understand the request you MUST:
-1. Determine if any code changes are needed.
-2. Explain any needed changes.
-3. If changes are needed, output a copy of each file that needs changes.
-"#;
-const WHOLEFILE_EXAMPLES: &[(&str, &str)] = &[
-    ("user", "Change the greeting to be more casual"),
-    (
-        "assistant",
-        r#"Ok, I will:
-
-1. Switch the greeting text from "Hello" to "Hey".
-
-show_greeting.py
-{fence[0]}
-import sys
-
-def greeting(name):
-    print(f"Hey {{name}}")
-
-if __name__ == '__main__':
-    greeting(sys.argv[1])
-{fence[1]}"#,
-    ),
-];
-const WHOLEFILE_REMINDER: &str = r#"To suggest changes to a file you MUST return the entire content of the updated file.
-You MUST use this *file listing* format:
-
-path/to/filename.js
-{fence[0]}// entire file content ...
-// ... goes in between
-{fence[1]}
-
-Every *file listing* MUST use this format:
-- First line: the filename with any originally provided path; no extra markup, punctuation, comments, etc. **JUST** the filename with path.
-- Second line: opening {fence[0]}
-- ... entire content of the file ...
-- Final line: closing {fence[1]}
-
-To suggest changes to a file you MUST return a *file listing* that contains the entire content of the file.
-*NEVER* skip, omit or elide content from a *file listing* using "..." or by adding comments like "... rest of code..."!
-Create a new file you MUST return a *file listing* which includes an appropriate filename, including any appropriate path.
-
-{final_reminders}
-"#;
-
-const UDIFF_MAIN: &str = r#"Act as an expert software developer.
-{final_reminders}
-Always use best practices when coding.
-Respect and use existing conventions, libraries, etc that are already present in the code base.
-
-Take requests for changes to the supplied code.
-If the request is ambiguous, ask questions.
-
-For each file that needs to be changed, write out the changes similar to a unified diff like `diff -U0` would produce.
-"#;
-const UDIFF_EXAMPLES: &[(&str, &str)] = &[
-    ("user", "Replace is_prime with a call to sympy."),
-    (
-        "assistant",
-        r#"Ok, I will:
-
-1. Add an imports of sympy.
-2. Remove the is_prime() function.
-3. Replace the existing call to is_prime() with a call to sympy.isprime().
-
-Here are the diffs for those changes:
-
-```diff
---- mathweb/flask/app.py
-+++ mathweb/flask/app.py
-@@ ... @@
--class MathWeb:
-+import sympy
-+
-+class MathWeb:
-@@ ... @@
--def is_prime(x):
--    if x < 2:
--        return False
--    for i in range(2, int(math.sqrt(x)) + 1):
--        if x % i == 0:
--            return False
--    return True
-@@ ... @@
--@app.route('/prime/<int:n>')
--def nth_prime(n):
--    count = 0
--    num = 1
--    while count < n:
--        num += 1
--        if is_prime(num):
--            count += 1
--    return str(num)
-+@app.route('/prime/<int:n>')
-+def nth_prime(n):
-+    count = 0
-+    num = 1
-+    while count < n:
-+        num += 1
-+        if sympy.isprime(num):
-+            count += 1
-+    return str(num)
-```"#,
-    ),
-];
-const UDIFF_REMINDER: &str = r#"# File editing rules:
-
-Return edits similar to unified diffs that `diff -U0` would produce.
-
-Make sure you include the first 2 lines with the file paths.
-Don't include timestamps with the file paths.
-
-Start each hunk of changes with a `@@ ... @@` line.
-Don't include line numbers like `diff -U0` does.
-The user's patch tool doesn't need them.
-
-The user's patch tool needs CORRECT patches that apply cleanly against the current contents of the file!
-Think carefully and make sure you include and mark all lines that need to be removed or changed as `-` lines.
-Make sure you mark all new or modified lines with `+`.
-Don't leave out any lines or the diff patch won't apply correctly.
-
-Indentation matters in the diffs!
-
-Start a new hunk for each section of the file that needs changes.
-
-Only output hunks that specify changes with `+` or `-` lines.
-Skip any hunks that are entirely unchanging ` ` lines.
-
-Output hunks in whatever order makes the most sense.
-Hunks don't need to be in any particular order.
-
-When editing a function, method, loop, etc use a hunk to replace the *entire* code block.
-Delete the entire existing version with `-` lines and then add a new, updated version with `+` lines.
-This will help you generate correct code and correct diffs.
-
-To move code within a file, use 2 hunks: 1 to delete it from its current location, 1 to insert it in the new location.
-
-To make a new file, show a diff from `--- /dev/null` to `+++ path/to/new/file.ext`.
-
-{final_reminders}
-"#;
-
-const ASK_MAIN: &str = r#"Act as an expert code analyst.
-Answer questions about the supplied code.
-Always reply to the user in {language}.
-
-If you need to describe code changes, do so *briefly*.
-{overeager_prompt}"#;
-const ARCHITECT_MAIN: &str = r#"Act as an expert architect engineer and provide direction to your editor engineer.
-Study the change request and the current code.
-Describe how to modify the code to complete the request.
-The editor engineer will rely solely on your instructions, so make them unambiguous and complete.
-Explain all needed code changes clearly and completely, but concisely.
-Just show the changes needed.
-
-DO NOT show the entire updated function/file/etc!
-
-Always reply to the user in {language}."#;
-
-const SHELL_CMD_PROMPT: &str = r#"
-4. *Concisely* suggest any shell commands the user might want to run in ```bash blocks.
-
-Just suggest shell commands this way, not example code.
-Only suggest complete shell commands that are ready to execute, without placeholders.
-Only suggest at most a few shell commands at a time, not more than 1-3, one per line.
-Do not suggest multi-line shell commands.
-All shell commands will run from the root directory of the user's project.
-
-Use the appropriate shell based on the user's system info:
-{platform}
-
-Examples of when to suggest shell commands:
-
-- If you changed a self-contained html file, suggest an OS-appropriate command to open a browser to view it to see the updated content.
-- If you changed a CLI program, suggest the command to run it to see the new behavior.
-- If you added a test, suggest how to run it with the testing tool used by the project.
-- Suggest OS-appropriate commands to delete or rename files/directories, or other file system operations.
-- If your code changes add new dependencies, suggest the command to install them.
-- Etc.
-"#;
-const NO_SHELL_CMD_PROMPT: &str =
-    "\nKeep in mind these details about the user's platform and environment:\n{platform}\n";
-const SHELL_CMD_REMINDER: &str = r#"
-Examples of when to suggest shell commands:
-
-- If you changed a self-contained html file, suggest an OS-appropriate command to open a browser to view it to see the updated content.
-- If you changed a CLI program, suggest the command to run it to see the new behavior.
-- If you added a test, suggest how to run it with the testing tool used by the project.
-- Suggest OS-appropriate commands to delete or rename files/directories, or other file system operations.
-- If your code changes add new dependencies, suggest the command to install them.
-- Etc.
-
-"#;
-
-const RENAME_WITH_SHELL: &str = "To rename files which have been added to the chat, use shell commands at the end of your response.\n\n";
-const GO_AHEAD_TIP: &str = "If the user just says something like \"ok\" or \"go ahead\" or \"do that\" they probably want you to make SEARCH/REPLACE blocks for the code changes you just proposed.\nThe user will say when they've applied your edits. If they haven't explicitly confirmed the edits have been applied, they probably want proper SEARCH/REPLACE blocks.\n\n";
+/// Name of the prompt directory in the user config directory and, inside `.persuader/`, in a
+/// project.
+pub const PROMPTS_DIR: &str = "prompts";
+/// Sub directory of a prompt directory that holds the few-shot examples.
+pub const EXAMPLES_DIR: &str = "examples";
+/// Separates the messages of an examples file. Each message starts with a `[role]` line.
+pub const EXAMPLE_SEPARATOR: &str = "\n<<< message >>>\n";
+
+/// One prompt: its file name (relative to a prompt directory, without `.txt`) and built-in text.
+#[derive(Debug)]
+pub struct Prompt {
+    pub name: &'static str,
+    default: &'static str,
+}
+
+impl Prompt {
+    /// The prompt text: the user's override if one was loaded, else the built-in text.
+    pub fn text(&self) -> &'static str {
+        texts()
+            .get(self.name)
+            .copied()
+            .unwrap_or_else(|| normalize_static(self.default))
+    }
+
+    pub fn default_text(&self) -> &'static str {
+        self.default
+    }
+
+    pub fn file_name(&self) -> String {
+        format!("{}.txt", self.name)
+    }
+
+    fn is_examples(&self) -> bool {
+        self.name.starts_with("examples/")
+    }
+}
+
+macro_rules! prompts {
+    ($($ident:ident => $file:literal,)*) => {
+        $(
+            pub static $ident: Prompt = Prompt {
+                name: $file,
+                default: include_str!(concat!("prompts/", $file, ".txt")),
+            };
+        )*
+        /// All prompts, in a stable order.
+        pub static ALL: &[&Prompt] = &[$(&$ident),*];
+    };
+}
+
+prompts! {
+    COMMIT_MESSAGE => "COMMIT_MESSAGE",
+    SUMMARIZE => "SUMMARIZE",
+    SUMMARY_PREFIX => "SUMMARY_PREFIX",
+    RUN_OUTPUT => "RUN_OUTPUT",
+    ADDED_FILES => "ADDED_FILES",
+    FILES_CONTENT_PREFIX => "FILES_CONTENT_PREFIX",
+    READ_ONLY_FILES_PREFIX => "READ_ONLY_FILES_PREFIX",
+    REPO_CONTENT_PREFIX => "REPO_CONTENT_PREFIX",
+    FILES_NO_FULL_FILES => "FILES_NO_FULL_FILES",
+    FILES_NO_FULL_FILES_WITH_REPO_MAP => "FILES_NO_FULL_FILES_WITH_REPO_MAP",
+    FILES_CONTENT_ASSISTANT_REPLY => "FILES_CONTENT_ASSISTANT_REPLY",
+    READ_ONLY_ASSISTANT_REPLY => "READ_ONLY_ASSISTANT_REPLY",
+    REPO_CONTENT_ASSISTANT_REPLY => "REPO_CONTENT_ASSISTANT_REPLY",
+    FILES_NO_FULL_FILES_WITH_REPO_MAP_REPLY => "FILES_NO_FULL_FILES_WITH_REPO_MAP_REPLY",
+    ASK_FILES_CONTENT_PREFIX => "ASK_FILES_CONTENT_PREFIX",
+    ASK_FILES_CONTENT_REPLY => "ASK_FILES_CONTENT_REPLY",
+    ASK_FILES_NO_FULL => "ASK_FILES_NO_FULL",
+    ASK_REPO_CONTENT_PREFIX => "ASK_REPO_CONTENT_PREFIX",
+    EDITBLOCK_MAIN => "EDITBLOCK_MAIN",
+    EDITBLOCK_REMINDER => "EDITBLOCK_REMINDER",
+    EDITBLOCK_EXAMPLES => "examples/EDITBLOCK_EXAMPLES",
+    WHOLEFILE_MAIN => "WHOLEFILE_MAIN",
+    WHOLEFILE_REMINDER => "WHOLEFILE_REMINDER",
+    WHOLEFILE_EXAMPLES => "examples/WHOLEFILE_EXAMPLES",
+    UDIFF_MAIN => "UDIFF_MAIN",
+    UDIFF_REMINDER => "UDIFF_REMINDER",
+    UDIFF_EXAMPLES => "examples/UDIFF_EXAMPLES",
+    ASK_MAIN => "ASK_MAIN",
+    ARCHITECT_MAIN => "ARCHITECT_MAIN",
+    SHELL_CMD_PROMPT => "SHELL_CMD_PROMPT",
+    NO_SHELL_CMD_PROMPT => "NO_SHELL_CMD_PROMPT",
+    SHELL_CMD_REMINDER => "SHELL_CMD_REMINDER",
+    RENAME_WITH_SHELL => "RENAME_WITH_SHELL",
+    GO_AHEAD_TIP => "GO_AHEAD_TIP",
+}
+
+static TEXTS: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+
+fn texts() -> &'static HashMap<&'static str, &'static str> {
+    TEXTS.get_or_init(HashMap::new)
+}
+
+/// Built-in texts with Windows line endings (a checkout with `core.autocrlf`) are normalized once.
+fn normalize_static(text: &'static str) -> &'static str {
+    if !text.contains('\r') {
+        return text;
+    }
+    static NORMALIZED: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    NORMALIZED.get_or_init(|| {
+        ALL.iter()
+            .filter(|prompt| prompt.default.contains('\r'))
+            .map(|prompt| {
+                let text: &'static str = Box::leak(normalize(prompt.default).into_boxed_str());
+                (prompt.default, text)
+            })
+            .collect()
+    })[text]
+}
+
+fn normalize(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+/// Prompt overrides read from the prompt directories.
+#[derive(Debug, Default)]
+pub struct Overrides {
+    /// Prompt name to text and the file it came from.
+    pub texts: HashMap<&'static str, (String, PathBuf)>,
+    pub warnings: Vec<String>,
+}
+
+/// The prompt directories, lowest priority first: the user directory next to the user config,
+/// `.persuader/prompts` in the Git root and in the current directory, then `--prompts-dir`.
+pub fn prompt_dirs(
+    user_dir: Option<&Path>,
+    cwd: &Path,
+    git_root: Option<&Path>,
+    explicit: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push = |dir: PathBuf| {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    if let Some(dir) = user_dir {
+        push(dir.to_path_buf());
+    }
+    if let Some(root) = git_root {
+        push(root.join(".persuader").join(PROMPTS_DIR));
+    }
+    push(cwd.join(".persuader").join(PROMPTS_DIR));
+    if let Some(dir) = explicit {
+        push(dir.to_path_buf());
+    }
+    dirs
+}
+
+/// The user prompt directory: `prompts/` next to the user config file.
+pub fn user_prompt_dir() -> Result<PathBuf> {
+    let config = crate::cli::config::default_config_path()?;
+    let dir = config
+        .parent()
+        .ok_or_else(|| anyhow!("config path {} has no parent", config.display()))?;
+    Ok(dir.join(PROMPTS_DIR))
+}
+
+/// Reads the prompt files in `dirs`; later directories win. Missing directories are skipped.
+/// Unreadable files, unknown file names and malformed examples are reported as warnings and the
+/// built-in text is kept for them.
+pub fn read_overrides(dirs: &[PathBuf]) -> Overrides {
+    let mut overrides = Overrides::default();
+    for dir in dirs {
+        for sub in [None, Some(EXAMPLES_DIR)] {
+            let dir = match sub {
+                Some(sub) => dir.join(sub),
+                None => dir.clone(),
+            };
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut paths = entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| path.is_file())
+                .collect::<Vec<_>>();
+            paths.sort();
+            for path in paths {
+                let Some(stem) = path
+                    .extension()
+                    .filter(|ext| *ext == "txt")
+                    .and(path.file_stem())
+                    .and_then(|stem| stem.to_str())
+                else {
+                    continue;
+                };
+                let name = match sub {
+                    Some(sub) => format!("{sub}/{stem}"),
+                    None => stem.to_string(),
+                };
+                let Some(prompt) = ALL.iter().find(|prompt| prompt.name == name) else {
+                    overrides
+                        .warnings
+                        .push(format!("Ignoring unknown prompt file {}", path.display()));
+                    continue;
+                };
+                let text = match fs::read_to_string(&path) {
+                    Ok(text) => normalize(&text),
+                    Err(error) => {
+                        overrides
+                            .warnings
+                            .push(format!("Could not read prompt {}: {error}", path.display()));
+                        continue;
+                    }
+                };
+                if prompt.is_examples()
+                    && let Err(error) = parse_examples(&text)
+                {
+                    overrides
+                        .warnings
+                        .push(format!("Ignoring prompt {}: {error:#}", path.display()));
+                    continue;
+                }
+                overrides.texts.insert(prompt.name, (text, path));
+            }
+        }
+    }
+    overrides
+}
+
+/// Installs the overrides for the rest of the process. Call it once at startup, before any
+/// prompt is used; later calls have no effect.
+pub fn init(overrides: &Overrides) {
+    let texts = overrides
+        .texts
+        .iter()
+        .map(|(name, (text, _))| {
+            let text: &'static str = Box::leak(text.clone().into_boxed_str());
+            (*name, text)
+        })
+        .collect();
+    let _ = TEXTS.set(texts);
+}
+
+/// Writes the built-in prompts to `dir` so they can be edited. Existing files are kept.
+/// Returns the number of files written.
+pub fn write_defaults(dir: &Path) -> Result<usize> {
+    let mut written = 0;
+    for prompt in ALL {
+        let path = dir.join(prompt.file_name());
+        if path.exists() {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("could not create {}", parent.display()))?;
+        }
+        fs::write(&path, normalize(prompt.default))
+            .with_context(|| format!("could not write {}", path.display()))?;
+        written += 1;
+    }
+    Ok(written)
+}
+
+/// Parses an examples file: messages separated by [`EXAMPLE_SEPARATOR`], each starting with a
+/// `[user]` or `[assistant]` line.
+pub fn parse_examples(text: &str) -> Result<Vec<(String, String)>> {
+    let text = normalize(text);
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    text.split(EXAMPLE_SEPARATOR)
+        .enumerate()
+        .map(|(index, part)| {
+            let (first, content) = part.split_once('\n').unwrap_or((part, ""));
+            let role = first
+                .trim()
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .ok_or_else(|| {
+                    anyhow!(
+                        "message {} must start with a `[user]` or `[assistant]` line",
+                        index + 1
+                    )
+                })?;
+            if !matches!(role, "user" | "assistant") {
+                bail!("message {} has unknown role `{role}`", index + 1);
+            }
+            Ok((role.to_string(), content.to_string()))
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct PromptOptions<'a> {
@@ -414,7 +313,7 @@ pub struct PromptOptions<'a> {
 struct PromptSet {
     main_system: &'static str,
     system_reminder: &'static str,
-    examples: &'static [(&'static str, &'static str)],
+    examples: Option<&'static Prompt>,
     shell_prompt: bool,
     shell_reminder: bool,
     ask_or_architect: bool,
@@ -434,23 +333,23 @@ pub struct ContextPrompts {
 pub fn context_prompts(mode: &str) -> ContextPrompts {
     if matches!(mode, "ask" | "architect") {
         ContextPrompts {
-            files_content_prefix: ASK_FILES_CONTENT_PREFIX,
-            files_content_assistant_reply: ASK_FILES_CONTENT_REPLY,
-            files_no_full_files: ASK_FILES_NO_FULL,
+            files_content_prefix: ASK_FILES_CONTENT_PREFIX.text(),
+            files_content_assistant_reply: ASK_FILES_CONTENT_REPLY.text(),
+            files_no_full_files: ASK_FILES_NO_FULL.text(),
             files_no_full_files_with_repo_map: "",
             files_no_full_files_with_repo_map_reply: "",
-            repo_content_prefix: ASK_REPO_CONTENT_PREFIX,
-            read_only_files_prefix: READ_ONLY_FILES_PREFIX,
+            repo_content_prefix: ASK_REPO_CONTENT_PREFIX.text(),
+            read_only_files_prefix: READ_ONLY_FILES_PREFIX.text(),
         }
     } else {
         ContextPrompts {
-            files_content_prefix: FILES_CONTENT_PREFIX,
-            files_content_assistant_reply: FILES_CONTENT_ASSISTANT_REPLY,
-            files_no_full_files: FILES_NO_FULL_FILES,
-            files_no_full_files_with_repo_map: FILES_NO_FULL_FILES_WITH_REPO_MAP,
-            files_no_full_files_with_repo_map_reply: FILES_NO_FULL_FILES_WITH_REPO_MAP_REPLY,
-            repo_content_prefix: REPO_CONTENT_PREFIX,
-            read_only_files_prefix: READ_ONLY_FILES_PREFIX,
+            files_content_prefix: FILES_CONTENT_PREFIX.text(),
+            files_content_assistant_reply: FILES_CONTENT_ASSISTANT_REPLY.text(),
+            files_no_full_files: FILES_NO_FULL_FILES.text(),
+            files_no_full_files_with_repo_map: FILES_NO_FULL_FILES_WITH_REPO_MAP.text(),
+            files_no_full_files_with_repo_map_reply: FILES_NO_FULL_FILES_WITH_REPO_MAP_REPLY.text(),
+            repo_content_prefix: REPO_CONTENT_PREFIX.text(),
+            read_only_files_prefix: READ_ONLY_FILES_PREFIX.text(),
         }
     }
 }
@@ -458,42 +357,42 @@ pub fn context_prompts(mode: &str) -> ContextPrompts {
 fn prompt_set(format: &str, mode: &str) -> PromptSet {
     match mode {
         "ask" => PromptSet {
-            main_system: ASK_MAIN,
+            main_system: ASK_MAIN.text(),
             system_reminder: "{final_reminders}",
-            examples: &[],
+            examples: None,
             shell_prompt: false,
             shell_reminder: false,
             ask_or_architect: true,
         },
         "architect" => PromptSet {
-            main_system: ARCHITECT_MAIN,
+            main_system: ARCHITECT_MAIN.text(),
             system_reminder: "",
-            examples: &[],
+            examples: None,
             shell_prompt: false,
             shell_reminder: false,
             ask_or_architect: true,
         },
         _ => match format {
             "whole" | "wholefile" => PromptSet {
-                main_system: WHOLEFILE_MAIN,
-                system_reminder: WHOLEFILE_REMINDER,
-                examples: WHOLEFILE_EXAMPLES,
+                main_system: WHOLEFILE_MAIN.text(),
+                system_reminder: WHOLEFILE_REMINDER.text(),
+                examples: Some(&WHOLEFILE_EXAMPLES),
                 shell_prompt: false,
                 shell_reminder: false,
                 ask_or_architect: false,
             },
             "udiff" => PromptSet {
-                main_system: UDIFF_MAIN,
-                system_reminder: UDIFF_REMINDER,
-                examples: UDIFF_EXAMPLES,
+                main_system: UDIFF_MAIN.text(),
+                system_reminder: UDIFF_REMINDER.text(),
+                examples: Some(&UDIFF_EXAMPLES),
                 shell_prompt: true,
                 shell_reminder: true,
                 ask_or_architect: false,
             },
             _ => PromptSet {
-                main_system: EDITBLOCK_MAIN,
-                system_reminder: EDITBLOCK_REMINDER,
-                examples: EDITBLOCK_EXAMPLES,
+                main_system: EDITBLOCK_MAIN.text(),
+                system_reminder: EDITBLOCK_REMINDER.text(),
+                examples: Some(&EDITBLOCK_EXAMPLES),
                 shell_prompt: true,
                 shell_reminder: true,
                 ask_or_architect: false,
@@ -503,12 +402,17 @@ fn prompt_set(format: &str, mode: &str) -> PromptSet {
 }
 
 pub fn examples(format: &str, mode: &str, fence: &str) -> Vec<ChatMessage> {
-    prompt_set(format, mode)
-        .examples
-        .iter()
+    let Some(prompt) = prompt_set(format, mode).examples else {
+        return Vec::new();
+    };
+    // Overrides are validated when they are loaded, so only a broken built-in file can fail here.
+    parse_examples(prompt.text())
+        .or_else(|_| parse_examples(prompt.default_text()))
+        .unwrap_or_default()
+        .into_iter()
         .map(|(role, content)| {
             ChatMessage::new(
-                *role,
+                role,
                 content
                     .replace("{fence[0]}", fence)
                     .replace("{fence[1]}", fence),
@@ -529,9 +433,13 @@ pub fn fmt_system(format: &str, mode: &str, options: PromptOptions<'_>) -> Strin
 pub fn fmt_system_parts(format: &str, mode: &str, options: PromptOptions<'_>) -> (String, String) {
     let set = prompt_set(format, mode);
     let shell_cmd_prompt = if set.shell_prompt && options.suggest_shell_commands {
-        SHELL_CMD_PROMPT.replace("{platform}", platform_description())
+        SHELL_CMD_PROMPT
+            .text()
+            .replace("{platform}", platform_description())
     } else {
-        NO_SHELL_CMD_PROMPT.replace("{platform}", platform_description())
+        NO_SHELL_CMD_PROMPT
+            .text()
+            .replace("{platform}", platform_description())
     };
     let reminders = final_reminders(options, set.ask_or_architect);
     let mut main = set
@@ -557,17 +465,17 @@ pub fn fmt_system_parts(format: &str, mode: &str, options: PromptOptions<'_>) ->
         ""
     };
     let rename_with_shell = if options.suggest_shell_commands {
-        RENAME_WITH_SHELL
+        RENAME_WITH_SHELL.text()
     } else {
         ""
     };
     let go_ahead_tip = if options.suggest_shell_commands {
-        GO_AHEAD_TIP
+        GO_AHEAD_TIP.text()
     } else {
         ""
     };
     let shell_cmd_reminder = if set.shell_reminder && options.suggest_shell_commands {
-        SHELL_CMD_REMINDER
+        SHELL_CMD_REMINDER.text()
     } else {
         ""
     };
@@ -640,6 +548,110 @@ mod tests {
                 .iter()
                 .any(|message| message.content.contains("<<<<<<< SEARCH")
                     && message.content.contains("```python"))
+        );
+    }
+
+    #[test]
+    fn builtin_examples_parse_into_alternating_messages() {
+        for prompt in [&EDITBLOCK_EXAMPLES, &WHOLEFILE_EXAMPLES, &UDIFF_EXAMPLES] {
+            let messages = parse_examples(prompt.default_text()).unwrap();
+            assert!(messages.len() >= 2, "{}", prompt.name);
+            for (index, (role, content)) in messages.iter().enumerate() {
+                let expected = if index % 2 == 0 { "user" } else { "assistant" };
+                assert_eq!(role, expected, "{}", prompt.name);
+                assert!(!content.trim().is_empty(), "{}", prompt.name);
+            }
+        }
+        assert_eq!(examples("udiff", "code", "```").len(), 2);
+        assert!(examples("diff", "ask", "```").is_empty());
+    }
+
+    #[test]
+    fn later_prompt_dirs_win_and_bad_files_are_reported() {
+        let temp = tempfile::tempdir().unwrap();
+        let user = temp.path().join("user");
+        let project = temp.path().join("project");
+        fs::create_dir_all(user.join(EXAMPLES_DIR)).unwrap();
+        fs::create_dir_all(project.join(EXAMPLES_DIR)).unwrap();
+        fs::write(user.join("COMMIT_MESSAGE.txt"), "user commit").unwrap();
+        fs::write(user.join("ASK_MAIN.txt"), "user ask\r\nsecond line").unwrap();
+        fs::write(project.join("COMMIT_MESSAGE.txt"), "project commit").unwrap();
+        fs::write(project.join("TYPO.txt"), "unknown").unwrap();
+        fs::write(project.join("notes.md"), "not a prompt").unwrap();
+        fs::write(
+            project.join(EXAMPLES_DIR).join("UDIFF_EXAMPLES.txt"),
+            "no role line",
+        )
+        .unwrap();
+        fs::write(
+            user.join(EXAMPLES_DIR).join("WHOLEFILE_EXAMPLES.txt"),
+            "[user]\nhi\n<<< message >>>\n[assistant]\nhello",
+        )
+        .unwrap();
+
+        let overrides = read_overrides(&[user, project.clone()]);
+        let text = |name: &str| overrides.texts.get(name).map(|(text, _)| text.as_str());
+        assert_eq!(text("COMMIT_MESSAGE"), Some("project commit"));
+        assert_eq!(text("ASK_MAIN"), Some("user ask\nsecond line"));
+        assert_eq!(
+            text("examples/WHOLEFILE_EXAMPLES"),
+            Some("[user]\nhi\n<<< message >>>\n[assistant]\nhello")
+        );
+        assert_eq!(text("examples/UDIFF_EXAMPLES"), None);
+        assert_eq!(overrides.texts.len(), 3);
+        assert_eq!(overrides.warnings.len(), 2, "{:?}", overrides.warnings);
+        assert!(overrides.warnings.iter().any(|w| w.contains("TYPO.txt")));
+        assert!(
+            overrides
+                .warnings
+                .iter()
+                .any(|w| w.contains("UDIFF_EXAMPLES.txt"))
+        );
+    }
+
+    #[test]
+    fn written_defaults_round_trip_and_keep_existing_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("prompts");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SUMMARIZE.txt"), "mine").unwrap();
+
+        assert_eq!(write_defaults(&dir).unwrap(), ALL.len() - 1);
+        assert_eq!(
+            fs::read_to_string(dir.join("SUMMARIZE.txt")).unwrap(),
+            "mine"
+        );
+        assert_eq!(write_defaults(&dir).unwrap(), 0);
+
+        let overrides = read_overrides(std::slice::from_ref(&dir));
+        assert!(overrides.warnings.is_empty(), "{:?}", overrides.warnings);
+        assert_eq!(overrides.texts.len(), ALL.len());
+        for prompt in ALL.iter().filter(|prompt| prompt.name != "SUMMARIZE") {
+            assert_eq!(
+                overrides.texts[prompt.name].0,
+                normalize(prompt.default_text()),
+                "{}",
+                prompt.name
+            );
+        }
+    }
+
+    #[test]
+    fn prompt_dirs_are_ordered_and_deduplicated() {
+        let cwd = Path::new("/work/repo");
+        let dirs = prompt_dirs(
+            Some(Path::new("/config/prompts")),
+            cwd,
+            Some(cwd),
+            Some(Path::new("/custom")),
+        );
+        assert_eq!(
+            dirs,
+            vec![
+                PathBuf::from("/config/prompts"),
+                cwd.join(".persuader").join(PROMPTS_DIR),
+                PathBuf::from("/custom"),
+            ]
         );
     }
 }

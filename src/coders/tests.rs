@@ -298,7 +298,7 @@ async fn history_is_summarized_before_the_threshold_and_transcript_kept() {
 
     assert_eq!(coder.messages.len(), 1);
     let summary = &coder.messages[0].content;
-    assert!(summary.starts_with(&format!("{SUMMARY_PREFIX}Short summary.")));
+    assert!(summary.starts_with(&format!("{}Short summary.", SUMMARY_PREFIX.text())));
     assert!(summary.contains("`history-1`"));
     assert!(
         coder
@@ -331,7 +331,8 @@ async fn send_compacts_proactively_when_the_new_turn_crosses_the_threshold() {
     let requests = backend.requests.lock().unwrap();
     assert_eq!(requests.len(), 2, "no rejected request was needed");
     assert!(coder.messages[0].content.starts_with(&format!(
-        "{SUMMARY_PREFIX}Summary.\n\n(The full conversation"
+        "{}Summary.\n\n(The full conversation",
+        SUMMARY_PREFIX.text()
     )));
     assert!(coder.notices[0].contains("compacted"));
 }
@@ -487,7 +488,7 @@ async fn context_window_errors_compact_the_history_and_retry() {
                 "assistant",
                 format!(
                     "{}Summary of earlier.\n\n(The full conversation before this summary was saved as `history-1`; use `{}` to look up details.)",
-                    prompts::SUMMARY_PREFIX,
+                    prompts::SUMMARY_PREFIX.text(),
                     crate::context::READ_TOOL
                 )
             ),
@@ -658,7 +659,7 @@ fn formats_prompt_examples_reminders_and_context_as_messages() {
             .any(|message| message.content.contains("File: main.rs"))
     );
     assert!(messages.iter().any(|message| message.role == "assistant"
-        && message.content == prompts::FILES_CONTENT_ASSISTANT_REPLY));
+        && message.content == prompts::FILES_CONTENT_ASSISTANT_REPLY.text()));
 }
 
 #[tokio::test]

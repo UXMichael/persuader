@@ -16,4 +16,4 @@ The summary replaces the conversation, so the work must be able to continue from
 Phrase the summary with the USER in first person, telling the ASSISTANT about the conversation.
 Write *as* the user.
 The user should refer to the assistant as *you*.
-Start the summary with "I asked you..."
+Start the summary with "I asked you...".

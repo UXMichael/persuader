@@ -89,12 +89,40 @@ async fn run() -> Result<()> {
         println!("Default config: {}", path.display());
         return Ok(());
     }
+    if args.init_prompts {
+        let dir = match &args.prompts_dir {
+            Some(dir) => PathBuf::from(dir),
+            None => prompts::user_prompt_dir()?,
+        };
+        let written = prompts::write_defaults(&dir)?;
+        println!(
+            "Prompts: {} ({written} of {} files written, existing files kept)",
+            dir.display(),
+            prompts::ALL.len()
+        );
+        return Ok(());
+    }
     let root = std::env::current_dir().context("could not determine current directory")?;
     let repo = if args.no_git {
         None
     } else {
         GitRepo::discover(&root)
     };
+    let prompt_overrides = {
+        let user_dir = prompts::user_prompt_dir().ok();
+        let git_root = repo
+            .as_ref()
+            .map(|repo| repo.root.clone())
+            .or_else(|| GitRepo::discover(&root).map(|repo| repo.root));
+        let dirs = prompts::prompt_dirs(
+            user_dir.as_deref(),
+            &root,
+            git_root.as_deref(),
+            args.prompts_dir.as_deref().map(Path::new),
+        );
+        prompts::read_overrides(&dirs)
+    };
+    prompts::init(&prompt_overrides);
     let (metadata, metadata_warnings) = model_info::load(
         &root,
         repo.as_ref().map(|repo| repo.root.as_path()),
@@ -132,8 +160,19 @@ async fn run() -> Result<()> {
         args.input_history_file.map(PathBuf::from),
         args.chat_history_file.map(PathBuf::from),
     )?;
-    for warning in &metadata_warnings {
+    for warning in metadata_warnings.iter().chain(&prompt_overrides.warnings) {
         io.tool_warning(warning);
+    }
+    if args.verbose {
+        let mut custom = prompt_overrides
+            .texts
+            .values()
+            .map(|(_, path)| path.display().to_string())
+            .collect::<Vec<_>>();
+        custom.sort();
+        for path in custom {
+            io.tool_output(&format!("Custom prompt: {path}"));
+        }
     }
     if args.verbose {
         match provider_context {
@@ -164,7 +203,7 @@ async fn run() -> Result<()> {
     coder.show_diffs = args.show_diffs;
     coder.commit_prompt = args
         .commit_prompt
-        .unwrap_or_else(|| prompts::COMMIT_MESSAGE.to_string());
+        .unwrap_or_else(|| prompts::COMMIT_MESSAGE.text().to_string());
     coder.attribute_commit_message_author = args.attribute_commit_message_author;
     coder.git_commit_verify = args.git_commit_verify;
     coder.auto_test = args.auto_test;
@@ -366,6 +405,7 @@ async fn follow_up_after_response(
                 .join("\n\n");
             if io.confirm_ask("Add command output to the chat?")? {
                 let content = RUN_OUTPUT
+                    .text()
                     .replace("{command}", "Suggested shell commands")
                     .replace("{output}", &transcript);
                 coder.messages.push(ChatMessage::new("user", &content));
