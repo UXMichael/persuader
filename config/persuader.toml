@@ -62,6 +62,12 @@ mcp = true
 # Set to true to enable it; the first start then opens the browser for the
 # Tableau Cloud sign-in.
 tableau = false
+# Check every edit with the installed language servers (rust-analyzer,
+# typescript-language-server, abaplint, pyright, gopls, clangd, ...) and send new
+# errors back to the model; also enables the lsp_* navigation tools.
+lsp = true
+# Seconds to wait for a language server to start or finish checking an edit.
+lsp-timeout = 30
 # Maximum number of tool calls per message.
 max-tool-calls = 10
 # Directory with custom prompt files (highest priority). Without it, prompts are
@@ -181,3 +187,24 @@ load_env = true
 # [mcp_servers.docs]              # remote server (streamable HTTP)
 # url = "https://example.com/mcp"
 # headers = { Authorization = "Bearer <token>" }
+
+# --- Language servers ----------------------------------------------------------
+# Built-in servers are used when installed; an entry named like one of them
+# (rust, typescript, abap, python, go, c, java, ...) changes only the keys it
+# sets, other names add a server. Project entries override user entries.
+#
+# [lsp_servers.rust]
+# settings = { rust-analyzer = { check = { command = "clippy" } } }
+#
+# [lsp_servers.abap]              # abaplint server outside of the VS Code extension
+# command = "node"
+# args = ["/path/to/vscode-abaplint/out-native/server.js", "--stdio"]
+#
+# [lsp_servers.python]
+# enabled = false
+#
+# [lsp_servers.mylang]
+# command = "mylang-ls"
+# args = ["--stdio"]
+# extensions = ["my"]
+# root_markers = ["mylang.json"]

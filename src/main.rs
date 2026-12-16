@@ -5,6 +5,7 @@ mod context;
 #[cfg(test)]
 mod live_tests;
 mod llm;
+mod lsp;
 mod mcp;
 mod prompts;
 mod repo;
@@ -75,6 +76,31 @@ async fn connect_mcp(
     }
 }
 
+/// Sets up the language servers for `coder` (they start on first use).
+fn setup_lsp(args: &Args, coder: &mut Coder, warn: &dyn Fn(&str)) {
+    if !args.lsp {
+        return;
+    }
+    let builtin = lsp::config::builtin_servers();
+    let specs = match lsp::config::apply_config(builtin, &args.lsp_servers) {
+        Ok(specs) => specs,
+        Err(error) => {
+            warn(&format!("Ignoring lsp_servers: {error:#}"));
+            lsp::config::builtin_servers()
+        }
+    };
+    let root = coder
+        .repo
+        .as_ref()
+        .map(|repo| repo.root.clone())
+        .unwrap_or_else(|| coder.root.clone());
+    let timeout = Duration::from_secs(args.lsp_timeout.max(1));
+    let manager = lsp::LspManager::new(&root, specs, timeout);
+    if manager.has_servers() {
+        coder.lsp = Some(Arc::new(manager));
+    }
+}
+
 /// Applies the settings shared by the terminal REPL and ACP sessions.
 fn configure_coder(coder: &mut Coder, args: &Args) {
     coder.stream = args.stream;
@@ -103,6 +129,9 @@ fn configure_coder(coder: &mut Coder, args: &Args) {
 
 async fn shutdown_mcp(coder: &mut Coder) {
     coder.tools.shutdown().await;
+    if let Some(lsp) = coder.lsp.take() {
+        lsp.shutdown().await;
+    }
 }
 
 #[tokio::main]
@@ -253,6 +282,7 @@ async fn run() -> Result<()> {
         &|message| io.tool_output(message),
     )
     .await;
+    setup_lsp(&args, &mut coder, &|warning| io.tool_warning(warning));
     for file in &args.files {
         coder.add_file(file, false);
     }
@@ -278,6 +308,9 @@ async fn run() -> Result<()> {
     }
     if let Some(mcp) = &coder.tools.mcp {
         io.tool_output(&format!("MCP tools available: {}", mcp.tool_specs().len()));
+    }
+    if let Some(lsp) = &coder.lsp {
+        io.tool_output(&format!("Language servers: {}", lsp.server_names()));
     }
     if brave.load(Ordering::Relaxed) {
         io.tool_warning("Brave mode is on: tool calls run without confirmation.");
@@ -362,7 +395,7 @@ async fn run_message(
 }
 
 fn show_notices(coder: &mut Coder, io: &InputOutput) {
-    for notice in coder.notices.drain(..) {
+    for notice in coder.take_notices() {
         io.tool_warning(&notice);
     }
 }

@@ -18,7 +18,8 @@ use crate::llm::{
     ChatMessage, ContextWindowExceeded, LlmBackend, LlmResponse, ToolCallRequest, ToolSpec,
     extract_text_tool_calls, flatten_tool_history, is_tool_format_error, resolve_tool_calls,
 };
-use crate::prompts::{self, COMMIT_MESSAGE, SUMMARY_PREFIX, fmt_system_parts};
+use crate::lsp::{self, LspManager};
+use crate::prompts::{self, COMMIT_MESSAGE, LSP_ERRORS, SUMMARY_PREFIX, fmt_system_parts};
 use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
 use crate::tools::{ToolContext, Toolbox};
@@ -192,6 +193,8 @@ pub struct Coder {
     pub repo_map_cache: std::sync::Mutex<RepoMapCache>,
     /// Receives streamed text, tool calls and edits; `None` prints to stdout.
     pub observer: Option<std::sync::Arc<dyn CoderObserver>>,
+    /// Language servers that check edits and back the `lsp_*` tools.
+    pub lsp: Option<std::sync::Arc<LspManager>>,
 }
 
 impl Coder {
@@ -238,6 +241,7 @@ impl Coder {
             token_ratio: 1.0,
             repo_map_cache: std::sync::Mutex::new(RepoMapCache::default()),
             observer: None,
+            lsp: None,
         }
     }
 
@@ -486,10 +490,47 @@ impl Coder {
                 self.collect_shell_commands(&response.text);
                 return Ok(response.text);
             }
-            match self.apply_response(&response.text) {
+            let changes = self.plan_changes(&response.text);
+            // Diagnostics need written files: not in dry-run mode.
+            let checked =
+                !self.dry_run && changes.as_ref().is_ok_and(|changes| !changes.is_empty());
+            let lsp = self.lsp.clone().filter(|_| checked);
+            let baseline = match (&lsp, &changes) {
+                (Some(lsp), Ok(changes)) => {
+                    let paths: Vec<PathBuf> = changes.keys().cloned().collect();
+                    Some(lsp.baseline(&paths).await)
+                }
+                _ => None,
+            };
+            match changes.and_then(|changes| self.write_changes(changes)) {
                 Ok(changed) => {
                     if self.auto_commits && !self.dry_run && !changed.is_empty() {
                         self.auto_commit(&changed, user_text).await?;
+                    }
+                    if let (Some(lsp), Some(baseline)) = (lsp, baseline) {
+                        let errors = lsp.new_errors(&changed, &baseline).await;
+                        self.notices.extend(lsp.take_notices());
+                        if !errors.is_empty() {
+                            let report = lsp.format_diagnostics(&errors, lsp::MAX_REPORTED);
+                            if reflection < self.max_reflections {
+                                self.notices.push(format!(
+                                    "The language server found {} new error(s); asking the model to fix them:\n{}",
+                                    errors.len(),
+                                    report.trim_end()
+                                ));
+                                self.messages.push(ChatMessage::new(
+                                    "user",
+                                    LSP_ERRORS.text().replace("{errors}", report.trim_end()),
+                                ));
+                                continue;
+                            }
+                            self.notices.push(format!(
+                                "The language server still reports {} error(s) after {} reflection(s):\n{}",
+                                errors.len(),
+                                self.max_reflections,
+                                report.trim_end()
+                            ));
+                        }
                     }
                     self.collect_shell_commands(&response.text);
                     return Ok(response.text);
@@ -664,6 +705,8 @@ impl Coder {
     fn tool_specs(&self) -> Vec<ToolSpec> {
         self.tools.specs(&ToolContext {
             offload: &self.offload,
+            lsp: self.lsp.as_deref(),
+            root: &self.root,
         })
     }
 
@@ -850,6 +893,8 @@ impl Coder {
                     calls_made += 1;
                     let context = ToolContext {
                         offload: &self.offload,
+                        lsp: self.lsp.as_deref(),
+                        root: &self.root,
                     };
                     if let Some(observer) = &self.observer {
                         observer.tool_call(call, &self.tools.display_name(&call.name));
@@ -894,7 +939,8 @@ impl Coder {
             .max(MIN_TOOL_RESULT_TOKENS)
     }
 
-    fn apply_response(&mut self, response: &str) -> Result<Vec<PathBuf>> {
+    /// Parses the edits of a reply into the new content of each file.
+    fn plan_changes(&self, response: &str) -> Result<HashMap<PathBuf, String>> {
         let mut changes: HashMap<PathBuf, String> = HashMap::new();
         match self.model.edit_format.as_str() {
             "whole" | "wholefile" => {
@@ -931,6 +977,11 @@ impl Coder {
                 }
             }
         }
+        Ok(changes)
+    }
+
+    /// Writes planned changes (unless dry run) and returns the changed paths.
+    fn write_changes(&mut self, changes: HashMap<PathBuf, String>) -> Result<Vec<PathBuf>> {
         // A reply without edits (an answer, a question or a request to add
         // files) is not a failed edit and must not trigger a reflection.
         if changes.is_empty() {
@@ -1037,6 +1088,14 @@ impl Coder {
             repo.commit_with_verify(&files, &message, false)?;
         }
         Ok(())
+    }
+
+    /// Messages for the user, including those of the language servers.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        if let Some(lsp) = &self.lsp {
+            self.notices.extend(lsp.take_notices());
+        }
+        std::mem::take(&mut self.notices)
     }
 
     /// Estimated tokens of the chat history.

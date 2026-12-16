@@ -5,9 +5,11 @@ use super::BuiltinTool;
 use crate::context::READ_TOOL;
 use crate::llm::ToolSpec;
 use crate::tools::ToolContext;
+use async_trait::async_trait;
 
 pub struct ReadOffloadedContext;
 
+#[async_trait]
 impl BuiltinTool for ReadOffloadedContext {
     fn name(&self) -> &'static str {
         READ_TOOL
@@ -38,7 +40,7 @@ impl BuiltinTool for ReadOffloadedContext {
         !context.offload.is_empty()
     }
 
-    fn call(&self, context: &ToolContext<'_>, args_json: &str) -> String {
+    async fn call(&self, context: &ToolContext<'_>, args_json: &str) -> String {
         let store = context.offload;
         let args: serde_json::Value = match serde_json::from_str(args_json) {
             Ok(args) => args,
@@ -68,29 +70,41 @@ mod tests {
     use super::*;
     use crate::context::OffloadStore;
 
-    #[test]
-    fn reads_offloaded_content_by_id_and_pattern() {
+    fn context(store: &OffloadStore) -> ToolContext<'_> {
+        ToolContext {
+            offload: store,
+            lsp: None,
+            root: std::path::Path::new("."),
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_offloaded_content_by_id_and_pattern() {
         let temp = tempfile::tempdir().unwrap();
         let mut store = OffloadStore::new(temp.path().join("offload"));
         let tool = ReadOffloadedContext;
-        assert!(!tool.available(&ToolContext { offload: &store }));
+        assert!(!tool.available(&context(&store)));
 
         let content: String = (1..=500).map(|line| format!("line {line}\n")).collect();
         store.save("tool", &content).unwrap();
-        let context = ToolContext { offload: &store };
+        let context = context(&store);
         assert!(tool.available(&context));
 
-        let found = tool.call(&context, r#"{"id": "tool-1", "pattern": "^line 42$"}"#);
+        let found = tool
+            .call(&context, r#"{"id": "tool-1", "pattern": "^line 42$"}"#)
+            .await;
         assert!(found.starts_with("42: line 42\n"));
         assert!(!found.contains("line 420"));
         assert!(
             tool.call(&context, r#"{"id": "../secret"}"#)
+                .await
                 .contains("unknown offload id")
         );
-        let missing = tool.call(&context, "{}");
+        let missing = tool.call(&context, "{}").await;
         assert!(missing.contains("missing `id`") && missing.contains("tool-1"));
         assert!(
             tool.call(&context, "not json")
+                .await
                 .starts_with("Error: invalid arguments")
         );
     }

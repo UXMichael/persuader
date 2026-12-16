@@ -20,7 +20,7 @@ MCP server, which it connects at startup.
 
 ```sh
 cargo build                      # debug build -> target/debug/persuader(.exe)
-cargo test                       # all unit tests (~110, live tests are #[ignore]d)
+cargo test                       # all unit tests (~140, live tests are #[ignore]d)
 cargo test editblock             # filter by name
 cargo test -p tableau            # tableau crate only
 cargo clippy                     # lint
@@ -30,6 +30,8 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 ```
 
 - `cargo test --lib` and `cargo test --test <x>` do not apply (no lib, no `tests/` dir).
+- `cargo live-test` also runs `live_lsp_*` (rust-analyzer, TypeScript, pyright; skipped when a server
+  is not installed).
 - `cargo live-test` needs the author's LAN servers (LM Studio `192.168.178.22:1234`, Lemonade
   `192.168.178.29:13305`, IntelliJ MCP `127.0.0.1:64522`). It cannot run in CI or a cloud container;
   don't expect it to pass there. Overrides: `PERSUADER_LIVE_*` env vars, see `src/live_tests.rs`.
@@ -54,7 +56,10 @@ src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, 
                       metadata download/cache + server context probing (model_info.rs)
 src/context/          OffloadStore: large tool output offloaded to files, history summarization
 src/tools/            Toolbox = built-in tools (no approval) + external ToolExecutor (MCP, approval)
-src/tools/builtin/    BuiltinTool trait; register new tools in builtin::all()
+src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(); lsp.rs = lsp_* tools
+src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull diagnostics, fake server
+                      for tests), config.rs (built-in server list, [lsp_servers]), LspManager (mod.rs):
+                      lazy start per language+root, baseline/new_errors around each edit
 src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsing, tool naming
                       `<server>__<tool>`, Tableau hookup; sse.rs
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs)

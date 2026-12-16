@@ -745,3 +745,84 @@ async fn without_mcp_the_transcript_is_kept_and_readable_with_the_built_in_tool(
     assert!(result.content.contains("needle: the port is 4711"));
     assert_ne!(result.content, TOOL_DECLINED);
 }
+
+fn lsp_coder(backend: Arc<MockBackend>, temp: &tempfile::TempDir) -> Coder {
+    fs::write(temp.path().join("main.rs"), "fn old() {}\nBROKEN before\n").unwrap();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", None, Some("diff")),
+        Box::new(backend),
+        None,
+    );
+    coder.auto_commits = false;
+    coder.stream = false;
+    coder.add_file("main.rs", false);
+    let manager = LspManager::with_available(
+        temp.path(),
+        crate::lsp::config::builtin_servers()
+            .into_iter()
+            .find(|spec| spec.name == "rust")
+            .unwrap(),
+    );
+    coder.lsp = Some(Arc::new(manager));
+    coder
+}
+
+#[tokio::test]
+async fn new_language_server_errors_are_sent_back_for_a_fix() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        text_reply(
+            "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() { BROKEN }\n>>>>>>> REPLACE",
+        ),
+        text_reply(
+            "### main.rs\n<<<<<<< SEARCH\nfn new() { BROKEN }\n=======\nfn new() {}\n>>>>>>> REPLACE",
+        ),
+    ]));
+    let mut coder = lsp_coder(backend.clone(), &temp);
+    let lsp = coder.lsp.clone().unwrap();
+    lsp.insert_client(
+        0,
+        temp.path(),
+        crate::lsp::client::fake::client(temp.path()).await,
+    );
+    coder.send("rename the function").await.unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn new() {}\nBROKEN before\n"
+    );
+    let feedback = backend.requests.lock().unwrap()[1].last().unwrap().clone();
+    assert_eq!(backend.requests.lock().unwrap().len(), 2);
+    assert_eq!(feedback.role, "user");
+    assert!(
+        feedback.content.contains(
+            "main.rs:1:12: error[E1]: unresolved name `BROKEN` (fake)\n    | fn new() { BROKEN }"
+        ),
+        "{}",
+        feedback.content
+    );
+    // The error that existed before the edit is not reported.
+    assert!(!feedback.content.contains("BROKEN before"));
+    let notices = coder.take_notices();
+    assert!(
+        notices
+            .iter()
+            .any(|notice| notice.contains("1 new error(s)"))
+    );
+    lsp.shutdown().await;
+}
+
+#[tokio::test]
+async fn dry_run_skips_language_server_checks() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([text_reply(
+        "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() { BROKEN }\n>>>>>>> REPLACE",
+    )]));
+    let mut coder = lsp_coder(backend.clone(), &temp);
+    coder.dry_run = true;
+    // No client is registered: a check would try to start `fake-ls` and fail.
+    coder.send("rename the function").await.unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert!(coder.take_notices().is_empty());
+}

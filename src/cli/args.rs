@@ -131,6 +131,13 @@ pub struct Args {
     /// startup; signs in through the browser on first use. Off by default.
     #[arg(long, env = "PERSUADER_TABLEAU", default_value_t = false, action = ArgAction::Set)]
     pub tableau: bool,
+    /// Check every edit with the installed language servers and offer the
+    /// `lsp_*` navigation tools. Servers start on first use of a language.
+    #[arg(long, env = "PERSUADER_LSP", default_value_t = true, action = ArgAction::Set)]
+    pub lsp: bool,
+    /// Seconds to wait for a language server to start or finish checking an edit.
+    #[arg(long, env = "PERSUADER_LSP_TIMEOUT", default_value_t = crate::lsp::DEFAULT_TIMEOUT_SECS)]
+    pub lsp_timeout: u64,
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 10)]
     pub max_tool_calls: usize,
     /// Fraction of the context window at which old tool context is offloaded
@@ -143,6 +150,9 @@ pub struct Args {
     pub tool_offload_tokens: usize,
     #[arg(skip)]
     pub mcp_servers: serde_json::Value,
+    /// The `[lsp_servers]` config table.
+    #[arg(skip)]
+    pub lsp_servers: serde_json::Value,
     /// liter-llm client configuration from the `[llm]` config table.
     #[arg(skip)]
     pub llm: liter_llm::LlmConfig,
@@ -171,6 +181,7 @@ impl Args {
         combined.extend(raw_args.into_iter().skip(1));
         let mut args = Self::try_parse_from(combined)?;
         args.mcp_servers = config.get("mcp_servers").cloned().unwrap_or_default();
+        args.lsp_servers = config.get("lsp_servers").cloned().unwrap_or_default();
         args.llm = crate::cli::config::llm_config(&config)?;
         if args.verbose {
             for key in unknown {

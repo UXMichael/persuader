@@ -56,7 +56,7 @@ impl Toolbox {
     /// unknown tools and declined calls are reported as text as well.
     pub async fn call(&self, context: &ToolContext<'_>, call: &ToolCallRequest) -> String {
         if let Some(tool) = builtin::find(&call.name).filter(|tool| tool.available(context)) {
-            return tool.call(context, &call.arguments);
+            return tool.call(context, &call.arguments).await;
         }
         let Some((mcp, display)) = self
             .mcp
