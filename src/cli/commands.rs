@@ -101,7 +101,7 @@ pub fn handle_command(
                 coder.add_file(path, read_only);
             }
             if !added_files.is_empty() {
-                let content = ADDED_FILES.replace("{fnames}", &added_files.join("\n"));
+                let content = ADDED_FILES.text().replace("{fnames}", &added_files.join("\n"));
                 coder.messages.push(ChatMessage::new("user", &content));
                 io.log_chat("user", &content)?;
             }

@@ -6,8 +6,8 @@ You chat with an LLM about the files you add to the session. The tool applies th
 returns to your files and, when run inside a git repository, commits each change automatically so
 you can review or undo it.
 
-> Status: this is a working core, not full parity with upstream persuader. It has no tree-sitter repo map
-> (it extracts tags with regexes), no images, voice, web scraping or browser UI.
+> Status: this is a working core, not full parity with upstream aider. It has no images, voice, web
+> scraping or browser UI.
 
 ## Installing release builds
 
@@ -275,6 +275,52 @@ to add their output to the conversation. Use `--suggest-shell-commands false` to
 The `/run` and `/test` commands also offer to add their output to the chat. `--auto-test true` runs
 the configured `--test-cmd` after code edits; the default is `cargo test`.
 
+## Custom prompts
+
+All prompts persuader sends to the model (system prompts, edit-format rules, few-shot examples,
+commit-message and summary prompts, ...) are plain text files. The defaults are built into the binary,
+and you can replace any of them without rebuilding.
+
+Write the built-in prompts to your user prompt directory as a starting point:
+
+```sh
+persuader --init-prompts
+```
+
+This creates `prompts/` next to the user config (for example `~/.config/persuader/prompts/` on Linux
+or `%APPDATA%\persuader\prompts\` on Windows) with one `.txt` file per prompt and the few-shot
+examples in `prompts/examples/`. Existing files are never overwritten. With `--prompts-dir DIR` the
+files are written to `DIR` instead.
+
+Prompt files are read from these directories; a file in a later directory wins, and prompts without a
+file keep the built-in text:
+
+1. the user prompt directory (`prompts/` next to the user config),
+2. `.persuader/prompts/` in the Git root of the project,
+3. `.persuader/prompts/` in the current directory,
+4. `--prompts-dir DIR` (`PERSUADER_PROMPTS_DIR`, or `prompts-dir` in a config file).
+
+Only keep the files you actually change: a file that is present replaces the built-in prompt, so it
+will not pick up improvements in later persuader versions. `--verbose true` lists the custom prompts
+in use; unknown file names (typos) and malformed example files are reported at startup and ignored.
+
+Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
+fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
+(`RUN_OUTPUT`) or `{fnames}` (`ADDED_FILES`). Keep them in your version where you want that part to
+appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
+`<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
+
+| File                                                   | Used for                                          |
+|--------------------------------------------------------|---------------------------------------------------|
+| `EDITBLOCK_*`, `WHOLEFILE_*`, `UDIFF_*`                | system prompt and rules of each edit format       |
+| `examples/*_EXAMPLES`                                  | few-shot examples of each edit format             |
+| `ASK_MAIN`, `ARCHITECT_MAIN`                           | system prompts of the `ask` and `architect` modes |
+| `SHELL_CMD_*`, `NO_SHELL_CMD_PROMPT`, `RENAME_WITH_SHELL`, `GO_AHEAD_TIP` | suggested shell commands       |
+| `FILES_*`, `READ_ONLY_*`, `REPO_CONTENT_*`, `ASK_FILES_*`, `ASK_REPO_CONTENT_PREFIX` | how chat files and the repo map are introduced |
+| `COMMIT_MESSAGE`                                       | commit messages written by the weak model         |
+| `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
+| `RUN_OUTPUT`, `ADDED_FILES`                            | command output and `/add` messages                |
+
 ## MCP tools
 
 The model can call tools from [Model Context Protocol](https://modelcontextprotocol.io) servers in
@@ -390,6 +436,8 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--api-base <URL>`                         | `PERSUADER_API_BASE`                        | –                              |
 | `--config <FILE>`                          | –                                           | auto-discovered project config |
 | `--init-config`                            | –                                           | create/print user config path  |
+| `--prompts-dir <DIR>`                      | `PERSUADER_PROMPTS_DIR`                     | – (see Custom prompts)         |
+| `--init-prompts`                           | –                                           | write built-in prompts to edit |
 | `--edit-format <FMT>`                      | `PERSUADER_EDIT_FORMAT`                     | per model                      |
 | `--chat-mode <MODE>`                       | `PERSUADER_CHAT_MODE`                       | `code`                         |
 | `--auto-commits <BOOL>`                    | `PERSUADER_AUTO_COMMITS`                    | `true`                         |
@@ -434,6 +482,7 @@ tool calls (120 seconds when unset). `--encoding` and
 - `.persuader.chat.history.md`: a Markdown log of the conversation, in the current directory.
 - `~/.persuader.input.history`: the history of your prompts, used for arrow-key recall.
 - The per-user `.persuader.toml` described above, created on the first run.
+- The prompt files, only when you run `persuader --init-prompts`.
 
 You may want to add `.persuader*` to your `.gitignore`.
 
@@ -462,6 +511,7 @@ src/
   repo/            git integration
     map.rs         tree-sitter / regex tag extraction and PageRank repo map
   coders/          Coder loop and the diff / whole / udiff edit formats
-  prompts.rs       system prompts
+  prompts.rs       prompt loading: built-in defaults and user prompt files
+  prompts/         built-in prompt texts (*.txt), examples in prompts/examples/
   utils.rs         helpers
 ```

@@ -17,6 +17,7 @@ pub fn add_output_to_chat(
 ) -> Result<()> {
     if io.confirm_ask("Add command output to the chat?")? {
         let content = RUN_OUTPUT
+            .text()
             .replace("{command}", command)
             .replace("{output}", output);
         coder.messages.push(ChatMessage::new("user", &content));

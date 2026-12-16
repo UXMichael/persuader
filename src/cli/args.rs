@@ -45,6 +45,12 @@ pub struct Args {
     pub config: Option<String>,
     #[arg(long, action = ArgAction::SetTrue)]
     pub init_config: bool,
+    /// Directory with custom prompt files; overrides the user and project prompt directories
+    #[arg(long, env = "PERSUADER_PROMPTS_DIR", value_name = "DIR")]
+    pub prompts_dir: Option<String>,
+    /// Write the built-in prompts to the prompt directory (`--prompts-dir` or the user one) for editing
+    #[arg(long, action = ArgAction::SetTrue)]
+    pub init_prompts: bool,
     /// JSON file with model metadata (context window, ...) in the LiteLLM format
     #[arg(long, env = "PERSUADER_MODEL_METADATA_FILE", value_name = "FILE")]
     pub model_metadata_file: Option<String>,

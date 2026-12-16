@@ -45,7 +45,7 @@ pub async fn summarize(
         let mut parts = Vec::new();
         let mut used = estimate_tokens(&summary);
         if !summary.is_empty() {
-            parts.push(format!("assistant: {SUMMARY_PREFIX}{summary}"));
+            parts.push(format!("assistant: {}{summary}", SUMMARY_PREFIX.text()));
         }
         while index < messages.len() {
             let tokens = message_tokens(&messages[index]);
@@ -66,7 +66,7 @@ pub async fn summarize(
             .send(
                 weak_model,
                 &[
-                    ChatMessage::new("system", SUMMARIZE),
+                    ChatMessage::new("system", SUMMARIZE.text()),
                     ChatMessage::new("user", parts.join("\n\n")),
                 ],
                 &[],
@@ -80,7 +80,7 @@ pub async fn summarize(
 }
 
 fn summary_message(summary: &str) -> ChatMessage {
-    ChatMessage::new("assistant", format!("{SUMMARY_PREFIX}{summary}"))
+    ChatMessage::new("assistant", format!("{}{summary}", SUMMARY_PREFIX.text()))
 }
 
 impl ChatSummary {
@@ -158,7 +158,7 @@ mod tests {
             summary.messages,
             vec![ChatMessage::new(
                 "assistant",
-                format!("{SUMMARY_PREFIX}final summary")
+                format!("{}final summary", SUMMARY_PREFIX.text())
             )]
         );
         let requests = backend.requests.lock().unwrap();

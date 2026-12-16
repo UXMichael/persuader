@@ -204,7 +204,7 @@ impl Coder {
             chat_language: "English".to_string(),
             show_diffs: false,
             last_diff: String::new(),
-            commit_prompt: COMMIT_MESSAGE.to_string(),
+            commit_prompt: COMMIT_MESSAGE.text().to_string(),
             attribute_commit_message_author: false,
             git_commit_verify: true,
             auto_test: false,
@@ -363,7 +363,7 @@ impl Coder {
             ));
             messages.push(ChatMessage::new(
                 "assistant",
-                prompts::REPO_CONTENT_ASSISTANT_REPLY,
+                prompts::REPO_CONTENT_ASSISTANT_REPLY.text(),
             ));
         }
 
@@ -375,7 +375,7 @@ impl Coder {
             ));
             messages.push(ChatMessage::new(
                 "assistant",
-                prompts::READ_ONLY_ASSISTANT_REPLY,
+                prompts::READ_ONLY_ASSISTANT_REPLY.text(),
             ));
         }
 
@@ -580,7 +580,7 @@ impl Coder {
         }
         let chunk_tokens = self
             .estimated(self.model.context_window / 2)
-            .saturating_sub(estimate_tokens(prompts::SUMMARIZE));
+            .saturating_sub(estimate_tokens(prompts::SUMMARIZE.text()));
         let mut summary = ChatSummary::compact(
             &self.messages[..turn_start],
             chunk_tokens,
@@ -1044,7 +1044,7 @@ impl Coder {
         .await?
         .messages;
         if let (Some(note), Some(first)) = (note, messages.first_mut()) {
-            if first.role == "assistant" && first.content.starts_with(SUMMARY_PREFIX) {
+            if first.role == "assistant" && first.content.starts_with(SUMMARY_PREFIX.text()) {
                 first.content.push_str(&note);
             }
         }

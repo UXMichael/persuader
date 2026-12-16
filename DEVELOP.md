@@ -67,6 +67,8 @@ Useful flags for development (all also settable via `PERSUADER_*` env vars):
 - `-y, --yes-always` — auto-approve tool calls.
 - `--brave` — brave mode: tool calls need no confirmation (toggle with `/brave`).
 - `--init-config` — create the default config file and print its path.
+- `--init-prompts` — write the built-in prompts to the user prompt directory for editing.
+- `--prompts-dir <DIR>` — load custom prompt files from `DIR` (see "Editing Prompts").
 - `--model <name>` / `--weak-model <name>` — pick models (default: `sonnet`).
 
 ## Unit Tests
@@ -133,15 +135,36 @@ cargo test live_intellij -- --ignored --nocapture --test-threads=1
 
 ### Automatic run before `git push`
 
-`.githooks/pre-push` runs `cargo live-test` and aborts the push when a test
-fails. Enable it once per clone:
+The repository does not ship a hook. To run the live tests before every push, create
+`.git/hooks/pre-push` (make it executable on Linux/macOS):
 
 ```sh
-git config core.hooksPath .githooks
+#!/bin/sh
+[ -n "$PERSUADER_SKIP_LIVE_TESTS" ] && exit 0
+exec cargo live-test
 ```
 
 Skip it for a single push with `git push --no-verify` or by setting
 `PERSUADER_SKIP_LIVE_TESTS=1`.
+
+## Editing Prompts
+
+The prompts live in `src/prompts/*.txt` (few-shot examples in `src/prompts/examples/`). They are
+compiled in with `include_str!` by the `prompts!` list in `src/prompts.rs`, so a change to a `.txt`
+file only needs a rebuild. Users can override any of them at runtime (see "Custom prompts" in
+`README.md`).
+
+- **Change a prompt:** edit the `.txt` file. Keep its placeholders (`{fence[0]}`,
+  `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, ...): `src/prompts.rs` replaces them.
+- **Add a prompt:** add the `.txt` file, add a line to the `prompts!` list in `src/prompts.rs` and
+  use it with `NAME.text()`. Never keep a copy of a prompt text in Rust code, or user overrides
+  will not apply to it.
+- **Example files:** messages are separated by a line `<<< message >>>`, each starts with `[user]`
+  or `[assistant]`. `builtin_examples_parse_into_alternating_messages` checks the built-in ones.
+- `.gitattributes` keeps the prompt files on LF line endings, and the loader also converts CRLF, so
+  a Windows checkout produces the same prompts.
+- Try a change without rebuilding: put the file in a scratch directory and run with
+  `--prompts-dir <dir> --verbose true`; the startup output lists every custom prompt in use.
 
 ## Linting and Formatting
 
@@ -162,7 +185,8 @@ cargo clippy -- -D warnings
 ### Environment variables the tool reads
 
 - **Config location:** `PERSUADER_RUST_CONFIG_DIR` overrides the default config
-  directory (default file: `.persuader.toml`, a copy of `config/persuader.toml`). Point it at a temp directory to
+  directory (default file: `.persuader.toml`, a copy of `config/persuader.toml`; user prompt files
+  go to `prompts/` in the same directory). Point it at a temp directory to
   test with an isolated config:
 
   ```sh
@@ -176,7 +200,7 @@ cargo clippy -- -D warnings
 - **CLI overrides:** nearly every flag has a `PERSUADER_*` environment variable (clap `env` feature), e.g.
   `PERSUADER_MODEL`, `PERSUADER_API_KEY`,
   `PERSUADER_API_BASE`, `PERSUADER_EDIT_FORMAT`, `PERSUADER_CHAT_MODE`,
-  `PERSUADER_TIMEOUT`, `PERSUADER_MAX_TOOL_CALLS`, `PERSUADER_MCP`.
+  `PERSUADER_TIMEOUT`, `PERSUADER_MAX_TOOL_CALLS`, `PERSUADER_MCP`, `PERSUADER_PROMPTS_DIR`.
 
 ### Attaching a debugger
 
