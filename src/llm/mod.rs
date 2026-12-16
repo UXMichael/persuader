@@ -1,3 +1,4 @@
+pub mod connection;
 pub mod model_info;
 pub mod models;
 

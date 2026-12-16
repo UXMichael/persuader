@@ -254,7 +254,7 @@ fn provider_model_name(model: &str) -> &str {
     }
 }
 
-fn model_matches(id: &str, model: &str) -> bool {
+pub(crate) fn model_matches(id: &str, model: &str) -> bool {
     let id = id.trim().to_ascii_lowercase();
     let model = provider_model_name(model).to_ascii_lowercase();
     let strip_tag = |name: &str| name.strip_suffix(":latest").unwrap_or(name).to_string();

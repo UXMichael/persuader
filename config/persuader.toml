@@ -86,12 +86,14 @@ model = "sonnet"
 
 # API key. Leave unset to read the provider's environment variable
 # (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...) so credentials are not stored in a
-# config file.
-# api_key = ""
+# config file. Local servers such as Ollama accept any key.
+# api_key = "secret-api-key"
 
 # Override base URL, e.g. a local OpenAI-compatible server. When set, all
-# requests go here and provider auto-detection is skipped.
-# base_url = "http://localhost:1234/v1"
+# requests go here and provider auto-detection is skipped. The example is a
+# local Ollama server (use it with a model such as "ollama/qwen3"); LM Studio
+# listens on http://localhost:1234/v1.
+# base_url = "http://localhost:11434/v1"
 
 # Provider or model hint used for the initial provider selection
 # (defaults to the model).
