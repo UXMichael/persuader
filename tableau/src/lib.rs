@@ -174,6 +174,9 @@ async fn browser_login(
             ),
             _ => String::new(),
         };
+        // rmcp's `Display` omits the underlying cause (DNS, TLS, proxy, ...),
+        // which is the only useful part when discovery fails, so add it.
+        let error = error_chain(&error);
         return Err(anyhow!("{error}{hint}")).context("could not start the Tableau OAuth sign-in");
     }
     let authorization_url = state
@@ -280,6 +283,22 @@ async fn read_request_target(socket: &mut tokio::net::TcpStream) -> Result<Optio
     })
 }
 
+/// Formats `error` with all of its sources, separated by `: `.
+fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let cause_text = cause.to_string();
+        // Some errors already include their source in their own message.
+        if !text.ends_with(&cause_text) {
+            text.push_str(": ");
+            text.push_str(&cause_text);
+        }
+        source = cause.source();
+    }
+    text
+}
+
 fn env_value(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.trim().is_empty())
 }
@@ -357,6 +376,19 @@ impl CredentialStore for FileCredentialStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_chain_includes_the_sources() {
+        let io = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connection refused");
+        let error = AuthError::DiscoveryRequestFailed {
+            url: Url::parse("https://mcp.tableau.com").unwrap(),
+            source: Box::new(io),
+        };
+        assert_eq!(
+            error_chain(&error),
+            "OAuth metadata discovery failed for https://mcp.tableau.com/: connection refused"
+        );
+    }
 
     #[test]
     fn client_metadata_document_matches_the_defaults() {
