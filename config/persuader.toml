@@ -28,6 +28,9 @@ map-tokens = 1024
 yes-always = false
 # Brave mode: run every MCP tool call without asking (toggle at runtime with /brave).
 brave = false
+# Run as an Agent Client Protocol agent for editors (usually passed as `-acp` by the
+# editor's agent config instead of set here).
+acp = false
 # Stream responses while they are generated.
 stream = true
 # Colored, formatted terminal output.

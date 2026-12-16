@@ -1,0 +1,716 @@
+//! Agent Client Protocol (ACP) mode: `persuader --acp` (or `-acp`).
+//!
+//! Editors such as Zed, JetBrains IDEs (`~/.jetbrains/acp.json`) or VS Code
+//! extensions start persuader as a subprocess and talk JSON-RPC to it on
+//! stdin/stdout (<https://agentclientprotocol.com>, protocol version 1). Each
+//! `session/new` creates its own [`Coder`] for the session's working
+//! directory, so the edit formats, git auto-commits, repo map and MCP tools
+//! work as in the terminal. What differs:
+//!
+//! - stdout belongs to the protocol. Streamed replies, tool calls and file
+//!   edits reach the editor as `session/update` notifications through a
+//!   [`CoderObserver`]; warnings go to stderr, which editors keep in their
+//!   agent logs.
+//! - External (MCP) tool calls are approved in the editor through
+//!   `session/request_permission`, unless `--yes-always` or `--brave` is on.
+//! - MCP servers the editor passes in `session/new` are connected in
+//!   addition to `[mcp_servers]` from the config (config entries win on a
+//!   name clash).
+//! - The chat modes `code`, `ask` and `architect` are offered as session
+//!   modes. In architect mode the editor is asked whether the editor model
+//!   should implement the plan.
+//! - There is no terminal, so suggested shell commands are not run and
+//!   `--auto-test` does not apply.
+
+mod rpc;
+
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use crate::cli::args::Args;
+use crate::cli::errors::describe_send_error;
+use crate::coders::{Coder, CoderObserver};
+use crate::llm::models::ModelSettings;
+use crate::llm::{LiterBackend, ToolCallRequest};
+use crate::repo::GitRepo;
+use crate::tools::{TOOL_DECLINED, ToolApprover};
+use crate::utils::model_path;
+use rpc::{Connection, METHOD_NOT_FOUND, RpcError};
+
+/// The ACP protocol version this agent speaks.
+pub const PROTOCOL_VERSION: u64 = 1;
+
+/// Longest tool output shown in the editor; the model gets the full text.
+const MAX_TOOL_OUTPUT_CHARS: usize = 8_000;
+
+/// Chat modes offered as ACP session modes: `(id, name, description)`.
+const MODES: [(&str, &str, &str); 3] = [
+    (
+        "code",
+        "Code",
+        "Edit files in the chat and commit the changes",
+    ),
+    ("ask", "Ask", "Answer questions without editing files"),
+    (
+        "architect",
+        "Architect",
+        "Plan changes, then let the editor model implement them",
+    ),
+];
+
+/// Everything from startup that a new session needs.
+pub struct AgentSetup {
+    pub args: Args,
+    pub settings: ModelSettings,
+    pub llm_config: liter_llm::LlmConfig,
+    pub api_key_configured: bool,
+}
+
+/// Creates the coder for a new session.
+#[async_trait(?Send)]
+pub trait SessionFactory {
+    /// A coder working in `cwd`. `editor_mcp_servers` are the MCP servers the
+    /// editor passed, in the `[mcp_servers]` config format.
+    async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder>;
+    /// Whether external tool calls run without asking (`--yes-always`, `--brave`).
+    fn auto_approve(&self) -> bool;
+    fn api_key_configured(&self) -> bool;
+}
+
+#[async_trait(?Send)]
+impl SessionFactory for AgentSetup {
+    async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
+        let args = &self.args;
+        let repo = if args.no_git {
+            None
+        } else {
+            GitRepo::discover(cwd)
+        };
+        let mut coder = Coder::new(
+            cwd.to_path_buf(),
+            self.settings.clone(),
+            Box::new(LiterBackend::new(self.llm_config.clone())),
+            repo,
+        );
+        crate::configure_coder(&mut coder, args);
+        let mut servers = args.mcp_servers.as_object().cloned().unwrap_or_default();
+        for (name, server) in editor_mcp_servers {
+            servers.entry(name).or_insert(server);
+        }
+        crate::connect_mcp(
+            args.mcp,
+            args.tableau,
+            &Value::Object(servers),
+            Duration::from_secs(args.timeout.unwrap_or(crate::MCP_TIMEOUT_SECS)),
+            &mut coder,
+            &|warning| eprintln!("Warning: {warning}"),
+            &|message| eprintln!("{message}"),
+        )
+        .await;
+        for file in &args.files {
+            coder.add_file(file, false);
+        }
+        for file in &args.read {
+            coder.add_file(file, true);
+        }
+        Ok(coder)
+    }
+
+    fn auto_approve(&self) -> bool {
+        self.args.yes_always || self.args.brave
+    }
+
+    fn api_key_configured(&self) -> bool {
+        self.api_key_configured
+    }
+}
+
+/// Runs the ACP agent on stdin/stdout until the editor closes the connection.
+pub async fn serve_stdio(setup: AgentSetup) -> Result<()> {
+    serve(tokio::io::stdin(), tokio::io::stdout(), &setup).await
+}
+
+struct Session {
+    coder: Coder,
+    updates: Arc<SessionUpdates>,
+}
+
+/// Runs the ACP agent on a byte stream until the client closes it.
+pub async fn serve<R, W>(reader: R, writer: W, factory: &dyn SessionFactory) -> Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let rpc::Transport {
+        connection,
+        mut requests,
+        writer,
+    } = rpc::start(reader, writer);
+    let mut sessions: BTreeMap<String, Session> = BTreeMap::new();
+    let mut next_session = 0u64;
+    while let Some(mut request) = requests.recv().await {
+        let params = &request.params;
+        let result = match request.method.as_str() {
+            "initialize" => Ok(initialize_result()),
+            "authenticate" => Ok(json!({})),
+            "session/new" => {
+                next_session += 1;
+                new_session(params, next_session, factory, &connection)
+                    .await
+                    .map(|(id, session)| {
+                        let result = json!({
+                            "sessionId": id,
+                            "modes": modes_state(&session.coder.chat_mode),
+                        });
+                        sessions.insert(id, session);
+                        result
+                    })
+            }
+            "session/set_mode" => session_for(&mut sessions, params).and_then(|session| {
+                let mode = params.get("modeId").and_then(Value::as_str).unwrap_or("");
+                if MODES.iter().any(|(id, _, _)| *id == mode) {
+                    session.coder.chat_mode = mode.to_string();
+                    Ok(json!({}))
+                } else {
+                    Err(RpcError::invalid_params(format!("unknown mode `{mode}`")))
+                }
+            }),
+            "session/prompt" => match session_for(&mut sessions, params) {
+                Ok(session) => {
+                    let cancelled = request.cancelled.take();
+                    prompt(session, params, cancelled, factory.api_key_configured()).await
+                }
+                Err(error) => Err(error),
+            },
+            method => Err(RpcError::new(
+                METHOD_NOT_FOUND,
+                format!("method `{method}` is not supported"),
+            )),
+        };
+        connection.respond(request.id, result);
+    }
+    for session in sessions.values_mut() {
+        session.coder.tools.shutdown().await;
+    }
+    drop(sessions);
+    connection.close();
+    writer.await.context("the ACP writer task failed")?;
+    Ok(())
+}
+
+fn initialize_result() -> Value {
+    json!({
+        "protocolVersion": PROTOCOL_VERSION,
+        "agentCapabilities": {
+            "loadSession": false,
+            "promptCapabilities": {"image": false, "audio": false, "embeddedContext": true},
+            "mcpCapabilities": {"http": true, "sse": true},
+        },
+        "authMethods": [],
+        "agentInfo": {
+            "name": "persuader",
+            "title": "Persuader",
+            "version": env!("CARGO_PKG_VERSION"),
+        },
+    })
+}
+
+fn modes_state(current: &str) -> Value {
+    json!({
+        "currentModeId": current,
+        "availableModes": MODES
+            .iter()
+            .map(|(id, name, description)| json!({"id": id, "name": name, "description": description}))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn session_for<'a>(
+    sessions: &'a mut BTreeMap<String, Session>,
+    params: &Value,
+) -> Result<&'a mut Session, RpcError> {
+    let id = params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid_params("`sessionId` is missing"))?;
+    sessions
+        .get_mut(id)
+        .ok_or_else(|| RpcError::invalid_params(format!("unknown session `{id}`")))
+}
+
+async fn new_session(
+    params: &Value,
+    number: u64,
+    factory: &dyn SessionFactory,
+    connection: &Arc<Connection>,
+) -> Result<(String, Session), RpcError> {
+    let cwd = params
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| RpcError::invalid_params("`cwd` is missing"))?;
+    if !cwd.is_dir() {
+        return Err(RpcError::invalid_params(format!(
+            "`cwd` is not a directory: {}",
+            cwd.display()
+        )));
+    }
+    let servers = editor_mcp_servers(params.get("mcpServers").unwrap_or(&Value::Null));
+    let mut coder = factory
+        .create(&cwd, servers)
+        .await
+        .map_err(|error| RpcError::internal(format!("{error:#}")))?;
+    let id = format!("persuader-{}-{number}", std::process::id());
+    let updates = Arc::new(SessionUpdates {
+        connection: Arc::clone(connection),
+        session_id: id.clone(),
+        root: cwd,
+        next_tool_call: AtomicU64::new(0),
+        current_tool_call: Mutex::new(None),
+        auto_approve: factory.auto_approve(),
+        always_allowed: Mutex::new(HashSet::new()),
+    });
+    coder.observer = Some(updates.clone());
+    coder.tools.approver = Box::new(EditorApprover(Arc::clone(&updates)));
+    Ok((id, Session { coder, updates }))
+}
+
+/// Converts the ACP `mcpServers` list into the `[mcp_servers]` config format.
+/// Entries without a name are skipped.
+fn editor_mcp_servers(servers: &Value) -> Map<String, Value> {
+    let pairs = |value: Option<&Value>| -> Map<String, Value> {
+        value
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|pair| {
+                Some((
+                    pair.get("name")?.as_str()?.to_string(),
+                    pair.get("value")?.clone(),
+                ))
+            })
+            .collect()
+    };
+    let mut result = Map::new();
+    for server in servers.as_array().into_iter().flatten() {
+        let Some(name) = server.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let config = if let Some(command) = server.get("command") {
+            json!({
+                "command": command,
+                "args": server.get("args").cloned().unwrap_or_else(|| json!([])),
+                "env": pairs(server.get("env")),
+            })
+        } else if let Some(url) = server.get("url") {
+            json!({
+                "type": server.get("type").cloned().unwrap_or_else(|| json!("http")),
+                "url": url,
+                "headers": pairs(server.get("headers")),
+            })
+        } else {
+            continue;
+        };
+        result.insert(name.to_string(), config);
+    }
+    result
+}
+
+/// A user prompt turned into chat text plus the files to add to the chat.
+#[derive(Debug, Default, PartialEq)]
+struct PromptInput {
+    text: String,
+    files: Vec<PathBuf>,
+}
+
+/// Collects the prompt's content blocks: text is joined, files the editor
+/// links or embeds are added to the chat, other embedded text is quoted.
+fn prompt_input(blocks: &[Value]) -> PromptInput {
+    let mut input = PromptInput::default();
+    let mut parts = Vec::new();
+    for block in blocks {
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(text) = block.get("text").and_then(Value::as_str) {
+                    parts.push(text.to_string());
+                }
+            }
+            Some("resource_link") => {
+                let uri = block.get("uri").and_then(Value::as_str).unwrap_or("");
+                match file_uri_to_path(uri).filter(|path| path.is_file()) {
+                    Some(path) => input.files.push(path),
+                    None if !uri.is_empty() => parts.push(uri.to_string()),
+                    None => {}
+                }
+            }
+            Some("resource") => {
+                let Some(resource) = block.get("resource") else {
+                    continue;
+                };
+                let uri = resource.get("uri").and_then(Value::as_str).unwrap_or("");
+                let path = file_uri_to_path(uri).filter(|path| path.is_file());
+                let text = resource.get("text").and_then(Value::as_str);
+                match (path, text) {
+                    (Some(path), _) if !uri.contains('#') => input.files.push(path),
+                    (_, Some(text)) => {
+                        let fence = crate::utils::fence_for(text);
+                        parts.push(format!("{uri}\n{fence}\n{text}\n{fence}"));
+                    }
+                    (Some(path), None) => input.files.push(path),
+                    (None, None) => {}
+                }
+            }
+            // Images and audio are not offered in the prompt capabilities.
+            _ => {}
+        }
+    }
+    input.text = parts.join("\n\n");
+    input
+}
+
+/// The local path of a `file://` URI, without query and fragment.
+fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let rest = rest.split(['#', '?']).next().unwrap_or(rest);
+    let decoded = percent_decode(rest);
+    // `file:///C:/dir` names the Windows path `C:/dir`.
+    let bytes = decoded.as_bytes();
+    let path = if bytes.len() >= 3 && bytes[0] == b'/' && bytes[2] == b':' {
+        &decoded[1..]
+    } else {
+        &decoded
+    };
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && let Some(byte) = text
+                .get(index + 1..index + 3)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+        {
+            decoded.push(byte);
+            index += 3;
+            continue;
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// Handles `session/prompt`: runs the turn until it ends or the client sends
+/// `session/cancel`.
+async fn prompt(
+    session: &mut Session,
+    params: &Value,
+    cancelled: Option<tokio::sync::oneshot::Receiver<()>>,
+    api_key_configured: bool,
+) -> Result<Value, RpcError> {
+    let blocks = params
+        .get("prompt")
+        .and_then(Value::as_array)
+        .ok_or_else(|| RpcError::invalid_params("`prompt` must be a list of content blocks"))?;
+    let input = prompt_input(blocks);
+    let cancelled = async {
+        let fired = match cancelled {
+            Some(signal) => signal.await.is_ok(),
+            None => false,
+        };
+        if !fired {
+            // No signal, or it was replaced: this turn cannot be cancelled.
+            std::future::pending::<()>().await;
+        }
+    };
+    let outcome = tokio::select! {
+        result = run_turn(session, input, api_key_configured) => Some(result),
+        () = cancelled => None,
+    };
+    match outcome {
+        Some(Ok(())) => Ok(json!({"stopReason": "end_turn"})),
+        Some(Err(message)) => Err(RpcError::internal(message)),
+        None => {
+            // The turn was dropped mid-way; forget the unanswered request.
+            let coder = &mut session.coder;
+            if coder
+                .messages
+                .last()
+                .is_some_and(|message| message.role == "user")
+            {
+                coder.messages.pop();
+            }
+            coder.notices.clear();
+            *session.updates.current() = None;
+            Ok(json!({"stopReason": "cancelled"}))
+        }
+    }
+}
+
+async fn run_turn(
+    session: &mut Session,
+    input: PromptInput,
+    api_key_configured: bool,
+) -> Result<(), String> {
+    let Session { coder, updates } = session;
+    for file in &input.files {
+        coder.add_file(file, false);
+    }
+    if input.text.trim().is_empty() {
+        if !input.files.is_empty() {
+            updates.text(&format!("Added {} file(s) to the chat.", input.files.len()));
+        }
+        return Ok(());
+    }
+    if let Err(error) = coder.summarize_history().await {
+        coder.notices.push(format!(
+            "Could not summarize the chat history: {}",
+            describe_send_error(error, coder, api_key_configured)
+        ));
+    }
+    let mode = coder.chat_mode.clone();
+    let result = coder.send(&input.text).await;
+    let result = match result {
+        Ok(response) => {
+            if !coder.stream {
+                updates.text(&response);
+            }
+            if mode == "architect" && updates.confirm_implementation().await {
+                updates.text("\n\n");
+                match coder.implement_architect_plan(&response).await {
+                    Ok(implementation) => {
+                        if !coder.stream {
+                            updates.text(&implementation);
+                        }
+                        Ok(())
+                    }
+                    Err(error) => Err(describe_send_error(error, coder, api_key_configured)),
+                }
+            } else {
+                Ok(())
+            }
+        }
+        Err(error) => Err(describe_send_error(error, coder, api_key_configured)),
+    };
+    for notice in coder.notices.drain(..) {
+        updates.text(&format!("\n\n> {notice}\n"));
+    }
+    result
+}
+
+/// Sends a session's updates to the editor and asks it for permissions.
+struct SessionUpdates {
+    connection: Arc<Connection>,
+    session_id: String,
+    root: PathBuf,
+    next_tool_call: AtomicU64,
+    /// The ACP id of the tool call that is running, for its approval.
+    current_tool_call: Mutex<Option<String>>,
+    auto_approve: bool,
+    /// Tools the user allowed for the rest of the session.
+    always_allowed: Mutex<HashSet<String>>,
+}
+
+impl SessionUpdates {
+    fn update(&self, update: Value) {
+        self.connection.notify(
+            "session/update",
+            json!({"sessionId": self.session_id, "update": update}),
+        );
+    }
+
+    fn new_id(&self, kind: &str) -> String {
+        let number = self.next_tool_call.fetch_add(1, Ordering::Relaxed);
+        format!("{kind}-{number}")
+    }
+
+    fn current(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.current_tool_call
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks the user whether the editor model should implement the plan.
+    async fn confirm_implementation(&self) -> bool {
+        let id = self.new_id("architect");
+        self.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": id,
+            "title": "Implement this plan with the editor model",
+            "kind": "edit",
+            "status": "pending",
+        }));
+        let allowed = self
+            .ask(
+                &id,
+                "Implement this plan with the editor model",
+                Value::Null,
+                false,
+            )
+            .await
+            .is_some();
+        self.update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": id,
+            "status": if allowed { "completed" } else { "failed" },
+        }));
+        allowed
+    }
+
+    /// Sends `session/request_permission`. Returns the chosen option id when
+    /// the user allowed it, `None` when they rejected or cancelled.
+    async fn ask(
+        &self,
+        tool_call_id: &str,
+        title: &str,
+        raw_input: Value,
+        offer_always: bool,
+    ) -> Option<String> {
+        let mut options =
+            vec![json!({"optionId": "allow_once", "name": "Allow", "kind": "allow_once"})];
+        if offer_always {
+            options.push(
+                json!({"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"}),
+            );
+        }
+        options.push(json!({"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}));
+        let mut tool_call = json!({"toolCallId": tool_call_id, "title": title});
+        if !raw_input.is_null() {
+            tool_call["rawInput"] = raw_input;
+        }
+        let answer = self
+            .connection
+            .request(
+                "session/request_permission",
+                json!({"sessionId": self.session_id, "toolCall": tool_call, "options": options}),
+            )
+            .await;
+        let outcome = answer.ok()?;
+        let outcome = outcome.get("outcome")?;
+        if outcome.get("outcome").and_then(Value::as_str) != Some("selected") {
+            return None;
+        }
+        let option = outcome.get("optionId").and_then(Value::as_str)?;
+        option.starts_with("allow").then(|| option.to_string())
+    }
+}
+
+fn raw_input(arguments: &str) -> Value {
+    serde_json::from_str(arguments).unwrap_or_else(|_| Value::String(arguments.to_string()))
+}
+
+fn preview(text: &str) -> String {
+    match text.char_indices().nth(MAX_TOOL_OUTPUT_CHARS) {
+        Some((end, _)) => format!("{}\n[... output shortened]", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
+impl CoderObserver for SessionUpdates {
+    fn text(&self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.update(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": chunk},
+        }));
+    }
+
+    fn tool_call(&self, call: &ToolCallRequest, title: &str) {
+        let id = self.new_id("tool");
+        self.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": id,
+            "title": title,
+            "kind": "other",
+            "status": "pending",
+            "rawInput": raw_input(&call.arguments),
+        }));
+        *self.current() = Some(id);
+    }
+
+    fn tool_result(&self, _call: &ToolCallRequest, output: &str) {
+        let Some(id) = self.current().take() else {
+            return;
+        };
+        let failed = output == TOOL_DECLINED || output.starts_with("Error:");
+        self.update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": id,
+            "status": if failed { "failed" } else { "completed" },
+            "content": [{"type": "content", "content": {"type": "text", "text": preview(output)}}],
+        }));
+    }
+
+    fn file_edit(&self, path: &Path, old: Option<&str>, new: &str) {
+        let relative = model_path(path.strip_prefix(&self.root).unwrap_or(path));
+        let path = path.to_string_lossy();
+        self.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": self.new_id("edit"),
+            "title": format!("Edit {relative}"),
+            "kind": "edit",
+            "status": "completed",
+            "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}],
+            "locations": [{"path": path}],
+        }));
+    }
+}
+
+/// Approves external tool calls through the editor.
+struct EditorApprover(Arc<SessionUpdates>);
+
+#[async_trait]
+impl ToolApprover for EditorApprover {
+    async fn approve(&self, server_tool: &str, args: &str) -> bool {
+        let updates = &self.0;
+        if updates.auto_approve
+            || updates
+                .always_allowed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(server_tool)
+        {
+            return true;
+        }
+        let id = updates
+            .current()
+            .clone()
+            .unwrap_or_else(|| updates.new_id("tool"));
+        match updates
+            .ask(
+                &id,
+                &format!("Tool call: {server_tool}"),
+                raw_input(args),
+                true,
+            )
+            .await
+            .as_deref()
+        {
+            Some("allow_always") => {
+                updates
+                    .always_allowed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(server_tool.to_string());
+                true
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

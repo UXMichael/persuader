@@ -131,6 +131,22 @@ fn shrink_tool_results(
     changed
 }
 
+/// Receives what the coder produces while it works. Without an observer,
+/// streamed text goes to stdout (the terminal REPL). The ACP server sets one
+/// so that stdout stays reserved for the protocol and the editor gets
+/// structured updates instead.
+pub trait CoderObserver: Send + Sync {
+    /// A piece of the model's reply (streamed chunks, or the line breaks
+    /// between a reply and its tool calls).
+    fn text(&self, chunk: &str);
+    /// A tool call is about to run; `title` is the name shown to the user.
+    fn tool_call(&self, _call: &ToolCallRequest, _title: &str) {}
+    /// The result of the tool call last announced with [`Self::tool_call`].
+    fn tool_result(&self, _call: &ToolCallRequest, _output: &str) {}
+    /// An edit is about to be written to `path` (`old` is `None` for a new file).
+    fn file_edit(&self, _path: &Path, _old: Option<&str>, _new: &str) {}
+}
+
 pub struct Coder {
     pub root: PathBuf,
     pub model: ModelSettings,
@@ -174,6 +190,8 @@ pub struct Coder {
     pub token_ratio: f64,
     /// Parsed files and the last rendered repository map.
     pub repo_map_cache: std::sync::Mutex<RepoMapCache>,
+    /// Receives streamed text, tool calls and edits; `None` prints to stdout.
+    pub observer: Option<std::sync::Arc<dyn CoderObserver>>,
 }
 
 impl Coder {
@@ -219,6 +237,7 @@ impl Coder {
             tool_offload_tokens: DEFAULT_OFFLOAD_TOKENS,
             token_ratio: 1.0,
             repo_map_cache: std::sync::Mutex::new(RepoMapCache::default()),
+            observer: None,
         }
     }
 
@@ -738,11 +757,13 @@ impl Coder {
             {
                 messages = flatten_tool_history(&messages, TOOL_LIMIT_INSTRUCTION);
             }
-            let callback = self.stream.then(|| {
-                Box::new(|chunk: String| {
+            let callback = self.stream.then(|| match self.observer.clone() {
+                Some(observer) => Box::new(move |chunk: String| observer.text(&chunk))
+                    as Box<dyn FnMut(String) + Send>,
+                None => Box::new(|chunk: String| {
                     print!("{chunk}");
                     let _ = std::io::Write::flush(&mut std::io::stdout());
-                }) as Box<dyn FnMut(String) + Send>
+                }) as Box<dyn FnMut(String) + Send>,
             });
             let mut response = match self
                 .backend
@@ -815,7 +836,10 @@ impl Coder {
                 }
             }
             if self.stream && !response.text.is_empty() {
-                println!();
+                match &self.observer {
+                    Some(observer) => observer.text("\n\n"),
+                    None => println!(),
+                }
             }
             messages.push(ChatMessage::assistant_tool_calls(
                 response.text.clone(),
@@ -827,7 +851,13 @@ impl Coder {
                     let context = ToolContext {
                         offload: &self.offload,
                     };
+                    if let Some(observer) = &self.observer {
+                        observer.tool_call(call, &self.tools.display_name(&call.name));
+                    }
                     let output = self.tools.call(&context, call).await;
+                    if let Some(observer) = &self.observer {
+                        observer.tool_result(call, &output);
+                    }
                     let output = self.offload_tool_output(call, output);
                     let tokens = self.real_tokens(estimate_tokens(&output));
                     let mut budget = self.tool_result_budget(&messages, spec_tokens);
@@ -919,6 +949,12 @@ impl Coder {
                 diffs.push(diff);
             }
             self.last_diff = diffs.join("\n");
+        }
+        if let Some(observer) = &self.observer {
+            for (path, updated) in &changes {
+                let original = fs::read_to_string(path).ok();
+                observer.file_edit(path, original.as_deref(), updated);
+            }
         }
         if !self.dry_run {
             for (path, content) in changes {

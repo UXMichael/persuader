@@ -4,6 +4,8 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use async_trait::async_trait;
+
 use crate::tools::ToolApprover;
 
 pub struct ConsoleToolApprover {
@@ -13,8 +15,9 @@ pub struct ConsoleToolApprover {
     pub pretty: bool,
 }
 
+#[async_trait]
 impl ToolApprover for ConsoleToolApprover {
-    fn approve(&self, server_tool: &str, args: &str) -> bool {
+    async fn approve(&self, server_tool: &str, args: &str) -> bool {
         let text = format!("Tool call: {server_tool} {args}");
         if self.pretty {
             println!("\x1b[33m{text}\x1b[0m");
