@@ -205,9 +205,8 @@ async fn run() -> Result<()> {
     )
     .await;
     model_info::init(metadata);
-    let selected_model = args.selected_model().to_string();
     let mut settings = ModelSettings::from_name_with_options(
-        &selected_model,
+        &args.model,
         args.weak_model.as_deref(),
         args.edit_format.as_deref(),
         args.editor_model.as_deref(),

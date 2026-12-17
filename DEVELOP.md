@@ -185,7 +185,7 @@ cargo clippy -- -D warnings
 ### Environment variables the tool reads
 
 - **Config location:** `PERSUADER_RUST_CONFIG_DIR` overrides the default config
-  directory (default file: `.persuader.conf.toml`, a copy of `config/persuader.conf.toml`; user prompt files
+  directory (default file: `.persuader.conf.json`, a copy of `config/persuader.conf.json`; user prompt files
   go to `prompts/` in the same directory). Point it at a temp directory to
   test with an isolated config:
 
@@ -236,6 +236,6 @@ cargo test <name> -- --nocapture   # single test with output
 4. **Stale build artifacts:** `cargo clean` (or `cargo clean -p Persuader`) to force
    a full rebuild.
 5. **Isolated config testing:** set `PERSUADER_RUST_CONFIG_DIR` to a scratch
-   directory so you never touch your real `.persuader.conf.toml`.
+   directory so you never touch your real `.persuader.conf.json`.
 6. **One-shot smoke tests** without a terminal session:
    `cargo run -- -m "say hi" --dry-run --no-git`.

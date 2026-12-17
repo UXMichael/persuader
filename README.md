@@ -66,47 +66,53 @@ cargo test
 
 ## Configuration files
 
-Configuration files use [TOML](https://toml.io), like the [`liter-llm`](https://docs.rs/liter-llm/3.0.4)
-library. On first run, `persuader` creates a commented default config (a copy of
-[`config/persuader.conf.toml`](config/persuader.conf.toml)) in a user-writable directory:
+Configuration files are JSON with comments (JSONC, as in VS Code): `//` and `/* */` comments and
+trailing commas are allowed. The JSON Schema (draft 2020-12)
+[`config/persuader.conf.schema.json`](config/persuader.conf.schema.json) describes every key; the
+default config points to it with `"$schema"`, so VS Code and JetBrains IDEs show the descriptions,
+complete keys and flag typos. On first run, `persuader` creates a default config (a copy of
+[`config/persuader.conf.json`](config/persuader.conf.json)) in a user-writable directory:
 
 | Platform | Default path                                                                                                                     |
 |----------|----------------------------------------------------------------------------------------------------------------------------------|
-| Linux    | `$XDG_CONFIG_HOME/persuader/.persuader.conf.toml`, or `~/.config/persuader/.persuader.conf.toml` when `XDG_CONFIG_HOME` is unset |
-| macOS    | `~/Library/Application Support/persuader/.persuader.conf.toml`                                                                   |
-| Windows  | `%APPDATA%\persuader\.persuader.conf.toml`                                                                                       |
+| Linux    | `$XDG_CONFIG_HOME/persuader/.persuader.conf.json`, or `~/.config/persuader/.persuader.conf.json` when `XDG_CONFIG_HOME` is unset |
+| macOS    | `~/Library/Application Support/persuader/.persuader.conf.json`                                                                   |
+| Windows  | `%APPDATA%\persuader\.persuader.conf.json`                                                                                       |
 
 The installed default can be edited without `sudo` or administrator access. `PERSUADER_RUST_CONFIG_DIR`
 can override the config directory on any platform. To create the file before the first normal run,
 use `persuader --init-config`; it prints the path and never overwrites an existing file.
 
-Each project can provide `.persuader.conf.toml` at its Git root or in the current directory. If both are
+Each project can provide `.persuader.conf.json` at its Git root or in the current directory. If both are
 present, the current-directory file wins. `--config PATH` loads that project config instead of the
-automatically discovered project files; the user default is still loaded underneath it. Tables are
+automatically discovered project files; the user default is still loaded underneath it. Objects are
 merged key by key. The precedence is command-line options, environment variables, project config, then
 user default config. Unsupported keys are ignored and are listed when verbose output is enabled.
-Files with the name used before 0.5.2, `.persuader.toml`, are still read wherever no
-`.persuader.conf.toml` exists; rename them at your convenience.
+TOML configs from earlier versions (`.persuader.conf.toml` in 0.5.3, `.persuader.toml` before) are
+still read wherever no `.persuader.conf.json` exists, and `--config` accepts a `*.toml` file; convert
+them at your convenience.
 
-Top-level keys are named like the command-line options (`map-tokens` sets `--map-tokens`). The `[llm]`
-table is liter-llm's own client configuration
+Top-level keys are named like the command-line options (`map-tokens` sets `--map-tokens`). The `llm`
+object is liter-llm's own client configuration
 ([`LlmConfig`](https://docs.rs/liter-llm/3.0.4/liter_llm/struct.LlmConfig.html)), with the same keys,
 units and defaults: `model`, `api_key`, `base_url`, `model_hint`, `timeout_secs` (60),
 `connect_timeout_secs` (10), `max_retries` (3), `load_env` (true), `max_response_bytes`,
-`blocked_networks`, `temperature`, `max_tokens`, `[llm.headers]`, `[[llm.providers]]` and
-`[llm.bedrock]`. A top-level `model` or `--model` takes precedence over `[llm] model`; `--api-key`,
+`blocked_networks`, `temperature`, `max_tokens`, `headers`, `providers` and
+`bedrock`. A top-level `model` or `--model` takes precedence over `llm.model`; `--api-key`,
 `--api-base` and `--timeout` take precedence over `api_key`, `base_url` and `timeout_secs`.
 
 For example, a project can choose a local model and add files to the chat:
 
-```toml
-file = ["src/main.rs"]
-read = ["README.md"]
-
-[llm]
-model = "openai/qwen3-coder-30b"
-base_url = "http://localhost:1234/v1"
-timeout_secs = 600
+```jsonc
+{
+    "file": ["src/main.rs"],
+    "read": ["README.md"],
+    "llm": {
+        "model": "openai/qwen3-coder-30b",
+        "base_url": "http://localhost:1234/v1",
+        "timeout_secs": 600,
+    },
+}
 ```
 
 ## Configuring an API key
@@ -201,9 +207,6 @@ The built-in settings table supplies common models' edit format, weak/editor mod
 and prompt reminders. It is not the full upstream settings catalogue. For unrecognized names, the
 edit format defaults to `whole` and the weak model defaults to the selected model. The **weak model**
 (`--weak-model`) writes commit messages and summarizes long chat histories.
-
-Shortcut flags are also available: `--opus`, `--sonnet`, `--haiku`, `--4o`, `--mini`, `--deepseek`,
-and `--o1-mini`. Use either one shortcut or `--model <name>`.
 
 ### Model metadata and context window
 
@@ -341,18 +344,23 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 ## MCP tools
 
 The model can call tools from [Model Context Protocol](https://modelcontextprotocol.io) servers in
-`code`, `ask` and `architect` modes. Configure servers under `[mcp_servers]` in the user config or a
-project `.persuader.conf.toml` (project entries override user entries with the same name):
+`code`, `ask` and `architect` modes. Configure servers under `mcp_servers` in the user config or a
+project `.persuader.conf.json` (project entries override user entries with the same name):
 
-```toml
-[mcp_servers.fs] # stdio server, started as a child process
-command = "npx"
-args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
-env = { FOO = "bar" }
-
-[mcp_servers.docs] # streamable-HTTP server
-url = "https://example.com/mcp"
-headers = { Authorization = "Bearer ..." }
+```jsonc
+{
+    "mcp_servers": {
+        "fs": {                         // stdio server, started as a child process
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+            "env": { "FOO": "bar" },
+        },
+        "docs": {                       // streamable-HTTP server
+            "url": "https://example.com/mcp",
+            "headers": { "Authorization": "Bearer ..." },
+        },
+    },
+}
 ```
 
 - Servers start concurrently at launch; each must initialize within `--timeout` seconds (default 120). A server
@@ -371,7 +379,7 @@ headers = { Authorization = "Bearer ..." }
   Tableau server below.
 - Two MCP servers are built in: [Tableau](#tableau-hosted-tableau-mcp) and
   [SAP ADT](#sap-adt-abap-systems). Both are off by default and have their own section in the
-  config file (`[tableau]`, `[sap_adt]`); an `[mcp_servers]` entry with the same name replaces them.
+  config file (`tableau`, `sap_adt`); an `mcp_servers` entry with the same name replaces them.
 
 ### Tableau (hosted Tableau MCP)
 
@@ -380,12 +388,13 @@ The [hosted Tableau MCP server](https://tableau.github.io/tableau-mcp/docs/hoste
 `--tableau true` / `PERSUADER_TABLEAU=true`); it is then connected at startup and its tools are
 available as `tableau__<tool>`:
 
-```toml
-[tableau]
-enabled = true
+```jsonc
+{
+    "tableau": { "enabled": true },
+}
 ```
 
-The older top-level spelling `tableau = true` still works.
+The older top-level spelling `"tableau": true` still works.
 
 - Sign-in uses OAuth 2.1 through rmcp (discovery, dynamic client registration, PKCE, token refresh).
   On the first start persuader opens the browser for the Tableau Cloud sign-in and waits up to five
@@ -400,7 +409,7 @@ The older top-level spelling `tableau = true` still works.
 - The browser redirect goes to `http://127.0.0.1:33418/callback`; set `TABLEAU_MCP_REDIRECT_PORT`
   (and the `redirect_uris` in the document) if that port is taken.
 - To switch to another Tableau Cloud site, delete `tableau-oauth.json` and start persuader again.
-- `--mcp false` disables it together with all other servers. An `[mcp_servers.tableau]` entry replaces the built-in server.
+- `--mcp false` disables it together with all other servers. An `mcp_servers.tableau` entry replaces the built-in server.
 - Optional environment variables: `TABLEAU_MCP_URL` (other endpoint), `TABLEAU_MCP_CLIENT_ID` and
   `TABLEAU_MCP_CLIENT_SECRET` (pre-registered OAuth client instead of dynamic registration),
   `TABLEAU_MCP_SCOPE` (space-separated scopes).
@@ -413,19 +422,22 @@ installed on your machine. The tools are a Rust port of the ADT tools of the VS 
 [ABAP remote filesystem](https://marcellourbani.github.io/vscode_abap_remote_fs/) (without the parts
 that need VS Code, such as the debugger, webviews and test recording). It is off by default:
 
-```toml
-[sap_adt]
-enabled = true
-url = "https://sap.example.com:44300"  # HTTP(S) port of the system, no path
-user = "DEVELOPER"
-client = "100"                         # sap-client; leave out for the system default
-language = "EN"
-insecure_tls = false                   # true accepts self-signed certificates (test systems)
-edit = true                            # false hides the editing tool (read-only access)
+```jsonc
+{
+    "sap_adt": {
+        "enabled": true,
+        "url": "https://sap.example.com:44300", // HTTP(S) port of the system, no path
+        "user": "DEVELOPER",
+        "client": "100",                        // sap-client; leave out for the system default
+        "language": "EN",
+        "insecure_tls": false,                  // true accepts self-signed certificates (test systems)
+        "edit": true,                           // false hides the editing tool (read-only access)
+    },
+}
 ```
 
 The password is only read from the environment variable `PERSUADER_SAP_ADT_PASSWORD` (or
-`--sap-adt-password`), never from a config file, so a project `.persuader.conf.toml` with the SAP
+`--sap-adt-password`), never from a config file, so a project `.persuader.conf.json` with the SAP
 settings can be committed safely. persuader logs on at startup and prints a warning if the system is
 unreachable or the logon fails.
 
@@ -512,32 +524,36 @@ once per language when no server is installed. `/lsp` shows which servers are in
 
 Settings:
 
-- `lsp = false` (or `--lsp false`) turns the language servers off.
-- `lsp-timeout = 30` is how long persuader waits for a server to start and finish checking an edit.
+- `"lsp": false` (or `--lsp false`) turns the language servers off.
+- `"lsp-timeout": 30` is how long persuader waits for a server to start and finish checking an edit.
   If it takes longer (for example the first `cargo check` of a large project), the edit is not
   checked and you get a notice; raise the value for large projects.
-- `[lsp_servers.<name>]` changes a built-in server or adds one. An entry named like a built-in
-  server only changes the keys it sets; `enabled = false` turns a server off:
+- `lsp_servers.<name>` changes a built-in server or adds one. An entry named like a built-in
+  server only changes the keys it sets; `"enabled": false` turns a server off:
 
-```toml
-[lsp_servers.rust]
-settings = { rust-analyzer = { check = { command = "clippy" } } }  # answers workspace/configuration
-
-[lsp_servers.abap]                # when the abaplint server is somewhere else
-command = "node"
-args = ["C:/tools/vscode-abaplint/out-native/server.js", "--stdio"]
-
-[lsp_servers.python]
-enabled = false
-
-[lsp_servers.mylang]              # a new server
-command = "mylang-ls"
-args = ["--stdio"]
-extensions = ["my"]
-root_markers = ["mylang.json"]
-language_id = "mylang"            # default: derived from the extension
-initialization_options = { }
-env = { }
+```jsonc
+{
+    "lsp_servers": {
+        "rust": {
+            // answers workspace/configuration
+            "settings": { "rust-analyzer": { "check": { "command": "clippy" } } },
+        },
+        "abap": {                       // when the abaplint server is somewhere else
+            "command": "node",
+            "args": ["C:/tools/vscode-abaplint/out-native/server.js", "--stdio"],
+        },
+        "python": { "enabled": false },
+        "mylang": {                     // a new server
+            "command": "mylang-ls",
+            "args": ["--stdio"],
+            "extensions": ["my"],
+            "root_markers": ["mylang.json"],
+            "language_id": "mylang",    // default: derived from the extension
+            "initialization_options": {},
+            "env": {},
+        },
+    },
+}
 ```
 
 In ACP mode the editor has its own language servers, but the model cannot see them; persuader starts
@@ -614,7 +630,7 @@ Zed, or VS Code through an ACP client extension.
 How it behaves:
 
 - All options work as usual. Pass them in `args` or `env` (`PERSUADER_*`), or keep them in the
-  config files: persuader reads the user config and the `.persuader.conf.toml` of the directory the
+  config files: persuader reads the user config and the `.persuader.conf.json` of the directory the
   editor starts it in (normally the project).
 - Every chat in the editor is a session with its own working directory, git repository and chat
   history. Files you attach or mention in the prompt are added to the chat.
@@ -622,7 +638,7 @@ How it behaves:
   terminal.
 - MCP tool calls ask for approval in the editor (*Allow*, *Always allow* for the rest of the
   session, *Reject*) unless `--yes-always` or `--brave` is on. MCP servers the editor passes along
-  (for example the IDE's own MCP server) are connected in addition to `[mcp_servers]`; a config
+  (for example the IDE's own MCP server) are connected in addition to `mcp_servers`; a config
   entry with the same name wins.
 - The chat modes `code`, `ask` and `architect` are offered as session modes. In architect mode the
   editor asks whether the editor model should implement the plan.
@@ -647,8 +663,7 @@ you set with `--map-tokens` (default 1024). Use `--map-tokens 0` to turn the map
 
 ## Options reference
 
-Boolean behavior options take an explicit value, for example `--stream false`; model shortcut flags
-such as `--sonnet` are standalone. Options with an environment variable can also be set that way.
+Boolean behavior options take an explicit value, for example `--stream false`. Options with an environment variable can also be set that way.
 
 | Option                                     | Env var                                     | Default                        |
 |--------------------------------------------|---------------------------------------------|--------------------------------|
@@ -691,12 +706,12 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--lazy <BOOL>`                            | –                                           | per model                      |
 | `--overeager <BOOL>`                       | –                                           | per model                      |
 | `--git-commit-verify <BOOL>`               | `PERSUADER_GIT_COMMIT_VERIFY`               | `true`                         |
-| `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `[llm] timeout_secs`; MCP 120  |
+| `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `llm.timeout_secs`; MCP 120    |
 | `--mcp <BOOL>`                             | `PERSUADER_MCP`                             | `true`                         |
-| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `false` (`[tableau] enabled`)  |
-| `--sap-adt <BOOL>`                         | `PERSUADER_SAP_ADT`                         | `false` (`[sap_adt] enabled`)  |
-| `--sap-adt-url <URL>`                      | `PERSUADER_SAP_ADT_URL`                     | – (`[sap_adt] url`)            |
-| `--sap-adt-user <USER>`                    | `PERSUADER_SAP_ADT_USER`                    | – (`[sap_adt] user`)           |
+| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `false` (`tableau.enabled`)    |
+| `--sap-adt <BOOL>`                         | `PERSUADER_SAP_ADT`                         | `false` (`sap_adt.enabled`)    |
+| `--sap-adt-url <URL>`                      | `PERSUADER_SAP_ADT_URL`                     | – (`sap_adt.url`)              |
+| `--sap-adt-user <USER>`                    | `PERSUADER_SAP_ADT_USER`                    | – (`sap_adt.user`)             |
 | `--sap-adt-password <PASSWORD>`            | `PERSUADER_SAP_ADT_PASSWORD`                | – (environment only)           |
 | `--sap-adt-client <CLIENT>`                | `PERSUADER_SAP_ADT_CLIENT`                  | system default                 |
 | `--sap-adt-language <LANG>`                | `PERSUADER_SAP_ADT_LANGUAGE`                | `EN`                           |
@@ -707,7 +722,7 @@ such as `--sonnet` are standalone. Options with an environment variable can also
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
 
-`--timeout` overrides `[llm] timeout_secs` for LLM requests and also limits MCP server startup and
+`--timeout` overrides `llm.timeout_secs` for LLM requests and also limits MCP server startup and
 tool calls (120 seconds when unset). `--encoding` and
 `--verbose` are accepted but do not currently alter behavior. Run
 `persuader --help` for the full list.
@@ -716,7 +731,7 @@ tool calls (120 seconds when unset). `--encoding` and
 
 - `.persuader.chat.history.md`: a Markdown log of the conversation, in the current directory.
 - `~/.persuader.input.history`: the history of your prompts, used for arrow-key recall.
-- The per-user `.persuader.conf.toml` described above, created on the first run.
+- The per-user `.persuader.conf.json` described above, created on the first run.
 - The prompt files, only when you run `persuader --init-prompts`.
 
 You may want to add `.persuader*` to your `.gitignore`.
@@ -730,7 +745,7 @@ src/
     rpc.rs         newline-delimited JSON-RPC transport on stdin/stdout
   cli/             terminal front end
     args.rs        command-line options (clap)
-    config.rs      TOML configuration loading, liter-llm `[llm]` table, CLI precedence
+    config.rs      config loading (JSONC, legacy TOML), liter-llm `llm` table, CLI precedence
     io.rs          terminal input/output, completion, history
     commands.rs    slash-command parsing, glob expansion and handlers
     shell.rs       running /run, /test and suggested shell commands

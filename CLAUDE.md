@@ -47,7 +47,7 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
                       their own Coder, editor approval, `CoderObserver` updates; tests in tests.rs
-src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (TOML
+src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs + jsonc.rs (JSONC
                       loading/merging), commands.rs (/slash commands), io.rs (rustyline, output),
                       shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs
 src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats editblock.rs (diff,
@@ -72,9 +72,13 @@ src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags +
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/live_tests.rs     #[ignore]d integration tests against real servers
-config/persuader.conf.toml
-                      default user config (copied on first run, keep comments accurate)
-.persuader.conf.toml  this repo's own project config (Lemonade + IntelliJ MCP, author's machine)
+config/persuader.conf.json
+                      default user config (copied on first run); key descriptions live only
+                      in the schema, comments here are section headers and examples
+config/persuader.conf.schema.json
+                      JSON Schema 2020-12 of the config (descriptions for editors); kept in sync
+                      with the options by src/cli/config_schema_tests.rs
+.persuader.conf.json  this repo's own project config (Lemonade + IntelliJ MCP, author's machine)
 docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Pages from /docs
 ```
 
@@ -93,13 +97,14 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 ## Things to keep in sync
 
 - **New CLI option:** add it in `src/cli/args.rs` (with `env = "PERSUADER_..."`), make sure the
-  matching top-level TOML key works through `config_to_args` in `src/cli/config.rs`, document it in
-  `config/persuader.conf.toml` and the options table in `README.md`.
+  matching top-level config key works through `config_to_args` in `src/cli/config.rs`, document it in
+  `config/persuader.conf.json`, `config/persuader.conf.schema.json` (property with `description`)
+  and the options table in `README.md`. The schema tests fail when an option has no schema entry.
 - **Integrated MCP servers** (`tableau`, `sap_adt`) have their own config sections; keys map to
   `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
   `sap_adt.password` come only from the environment.
-- **Config precedence:** CLI > env vars > project `.persuader.conf.toml` (cwd beats git root, or
-  `--config`) > user default config. The `[llm]` table is liter-llm's `LlmConfig` 1:1; don't
+- **Config precedence:** CLI > env vars > project `.persuader.conf.json` (cwd beats git root, or
+  `--config`) > user default config. The `llm` object is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.
 - **New model alias/settings:** `src/llm/models.rs` and the model table in `README.md`.
 - **New slash command:** `src/cli/commands.rs`, `/help` output and the README command table.
@@ -124,7 +129,7 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 - Never commit secrets. API keys come from env vars (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or
   `--api-key`. Tableau OAuth tokens live in `~/.persuader/tableau-oauth.json`
   (`PERSUADER_STATE_DIR`), never in the repo.
-- `.persuader.conf.toml` contains the author's local LAN addresses and Windows paths on purpose; don't
+- `.persuader.conf.json` contains the author's local LAN addresses and Windows paths on purpose; don't
   "fix" them unless asked.
 - Changing `docs/oauth/client-metadata.json` changes the live Tableau OAuth client (GitHub Pages).
   Only touch it on request.

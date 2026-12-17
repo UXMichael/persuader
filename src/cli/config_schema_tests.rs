@@ -1,0 +1,264 @@
+//! Keeps `config/persuader.conf.schema.json` in sync with the command line
+//! options and the shipped config files.
+//!
+//! The schema is only read by editors, so nothing at runtime notices when it
+//! falls behind. These tests check that every option has a schema entry and
+//! the other way round, and validate the default and project configs with a
+//! small validator for the subset of JSON Schema 2020-12 the schema uses
+//! (`$ref`, `type`, `enum`, `properties`, `additionalProperties`, `items`,
+//! `required`, `anyOf`).
+
+use super::{DEFAULT_CONFIG, jsonc};
+use crate::cli::args::Args;
+use clap::CommandFactory;
+use serde_json::{Map, Value, json};
+
+const CONFIG_SCHEMA: &str = include_str!("../../config/persuader.conf.schema.json");
+const PROJECT_CONFIG: &str = include_str!("../../.persuader.conf.json");
+
+/// Options that only make sense on the command line.
+const CLI_ONLY: [&str; 5] = ["config", "init-config", "init-prompts", "help", "version"];
+/// Top-level schema keys that are not options of their own.
+const STRUCTURAL_KEYS: [&str; 7] = [
+    "$schema",
+    "file",
+    "git",
+    "llm",
+    "mcp_servers",
+    "lsp_servers",
+    "sap_adt",
+];
+
+fn schema() -> Value {
+    serde_json::from_str(CONFIG_SCHEMA).expect("the schema is plain JSON")
+}
+
+fn top_level_properties(schema: &Value) -> &Map<String, Value> {
+    schema["properties"].as_object().unwrap()
+}
+
+/// Resolves a local `$ref` such as `#/$defs/llm`.
+fn resolve<'a>(root: &'a Value, schema: &'a Value) -> &'a Value {
+    match schema.get("$ref").and_then(Value::as_str) {
+        Some(reference) => {
+            let pointer = reference.strip_prefix('#').expect("only local references");
+            resolve(
+                root,
+                root.pointer(pointer).expect("reference target exists"),
+            )
+        }
+        None => schema,
+    }
+}
+
+/// Collects the violations of `value` against `schema` into `errors`.
+fn validate(root: &Value, schema: &Value, value: &Value, path: &str, errors: &mut Vec<String>) {
+    if schema.get("$ref").is_some() {
+        validate(root, resolve(root, schema), value, path, errors);
+    }
+    if let Some(expected) = schema.get("type") {
+        let types: Vec<&str> = match expected {
+            Value::String(name) => vec![name.as_str()],
+            Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
+            _ => vec![],
+        };
+        let matches = |name: &str| match name {
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "string" => value.is_string(),
+            "boolean" => value.is_boolean(),
+            "number" => value.is_number(),
+            "integer" => value.is_i64() || value.is_u64(),
+            "null" => value.is_null(),
+            _ => false,
+        };
+        if !types.iter().any(|name| matches(name)) {
+            errors.push(format!("{path}: expected {expected}, got {value}"));
+            return;
+        }
+    }
+    if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
+        && !allowed.contains(value)
+    {
+        errors.push(format!("{path}: {value} is not one of {allowed:?}"));
+    }
+    if let Some(alternatives) = schema.get("anyOf").and_then(Value::as_array) {
+        let any = alternatives.iter().any(|alternative| {
+            let mut sub = Vec::new();
+            validate(root, alternative, value, path, &mut sub);
+            sub.is_empty()
+        });
+        if !any {
+            errors.push(format!("{path}: matches none of the anyOf alternatives"));
+        }
+    }
+    if let Some(object) = value.as_object() {
+        if let Some(required) = schema.get("required").and_then(Value::as_array) {
+            for key in required.iter().filter_map(Value::as_str) {
+                if !object.contains_key(key) {
+                    errors.push(format!("{path}: missing required key {key}"));
+                }
+            }
+        }
+        let properties = schema.get("properties").and_then(Value::as_object);
+        for (key, item) in object {
+            let item_path = format!("{path}.{key}");
+            match (
+                properties.and_then(|p| p.get(key)),
+                schema.get("additionalProperties"),
+            ) {
+                (Some(property), _) => validate(root, property, item, &item_path, errors),
+                (None, Some(Value::Bool(false))) => {
+                    errors.push(format!("{item_path}: unknown key"));
+                }
+                (None, Some(additional)) if additional.is_object() => {
+                    validate(root, additional, item, &item_path, errors);
+                }
+                _ => {}
+            }
+        }
+    }
+    if let (Some(items), Some(array)) = (schema.get("items"), value.as_array()) {
+        for (index, item) in array.iter().enumerate() {
+            validate(root, items, item, &format!("{path}[{index}]"), errors);
+        }
+    }
+}
+
+fn violations(config: &Value) -> Vec<String> {
+    let schema = schema();
+    let mut errors = Vec::new();
+    validate(&schema, &schema, config, "config", &mut errors);
+    errors
+}
+
+#[test]
+fn schema_uses_draft_2020_12_and_describes_every_key() {
+    let schema = schema();
+    assert_eq!(
+        schema["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    let mut undescribed = Vec::new();
+    let mut check = |path: String, property: &Value| {
+        if resolve(&schema, property).get("description").is_none()
+            && property.get("description").is_none()
+        {
+            undescribed.push(path);
+        }
+    };
+    for (key, property) in top_level_properties(&schema) {
+        check(key.clone(), property);
+    }
+    for section in ["llm", "sap_adt", "mcp_server", "lsp_server"] {
+        for (key, property) in schema["$defs"][section]["properties"].as_object().unwrap() {
+            check(format!("{section}.{key}"), property);
+        }
+    }
+    // liter-llm's own sub-objects document their fields in the parent's description.
+    undescribed.retain(|path| !path.starts_with("llm.bedrock"));
+    assert!(
+        undescribed.is_empty(),
+        "keys without a description: {undescribed:?}"
+    );
+}
+
+#[test]
+fn every_command_line_option_is_in_the_schema() {
+    let schema = schema();
+    let properties = top_level_properties(&schema);
+    let sap_adt = schema["$defs"]["sap_adt"]["properties"]
+        .as_object()
+        .unwrap();
+    let mut missing = Vec::new();
+    for argument in Args::command().get_arguments() {
+        let Some(long) = argument.get_long() else {
+            assert!(
+                properties.contains_key("file"),
+                "positional files need `file`"
+            );
+            continue;
+        };
+        if CLI_ONLY.contains(&long) {
+            continue;
+        }
+        if long == "sap-adt-password" {
+            assert!(
+                !sap_adt.contains_key("password"),
+                "the SAP password must only come from the environment"
+            );
+            continue;
+        }
+        let found = match long.strip_prefix("sap-adt") {
+            Some("") => sap_adt.contains_key("enabled"),
+            Some(rest) => sap_adt.contains_key(&rest.trim_start_matches('-').replace('-', "_")),
+            None => properties.contains_key(long),
+        };
+        if !found {
+            missing.push(long.to_string());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "options missing in the schema: {missing:?}"
+    );
+}
+
+#[test]
+fn every_schema_key_is_an_option() {
+    let schema = schema();
+    let command = Args::command();
+    let stale: Vec<&String> = top_level_properties(&schema)
+        .keys()
+        .filter(|key| !STRUCTURAL_KEYS.contains(&key.as_str()))
+        .filter(|key| {
+            !command
+                .get_arguments()
+                .any(|argument| argument.get_long() == Some(key.as_str()))
+        })
+        .collect();
+    assert!(stale.is_empty(), "schema keys without an option: {stale:?}");
+}
+
+#[test]
+fn shipped_configs_match_the_schema() {
+    for (name, text) in [("default", DEFAULT_CONFIG), ("project", PROJECT_CONFIG)] {
+        let config = jsonc::parse(text).unwrap();
+        assert_eq!(violations(&config), Vec::<String>::new(), "{name} config");
+    }
+}
+
+#[test]
+fn the_validator_reports_unknown_keys_and_wrong_types() {
+    let errors = violations(&json!({
+        "map_tokens": 100,
+        "stream": "yes",
+        "chat-mode": "chat",
+        "llm": { "timeout_secs": "soon" },
+        "sap_adt": { "password": "secret" },
+        "mcp_servers": { "fs": { "args": ["x"] } },
+    }));
+    for expected in [
+        "config.map_tokens: unknown key",
+        "config.stream: expected",
+        "config.chat-mode: \"chat\" is not one of",
+        "config.llm.timeout_secs: expected",
+        "config.sap_adt.password: unknown key",
+        "config.mcp_servers.fs: matches none",
+    ] {
+        assert!(
+            errors.iter().any(|error| error.starts_with(expected)),
+            "{expected} not in {errors:#?}"
+        );
+    }
+    assert!(violations(&json!({ "tableau": true, "file": "src/main.rs" })).is_empty());
+}
+
+#[test]
+fn the_schema_key_is_not_reported_as_unknown() {
+    let config = json!({ "$schema": "./config/persuader.conf.schema.json", "map-tokens": 5 });
+    let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
+    let (tokens, unknown) = super::config_to_args(&config, &matches);
+    assert!(unknown.is_empty(), "{unknown:?}");
+    assert_eq!(tokens, ["--map-tokens", "5"]);
+}

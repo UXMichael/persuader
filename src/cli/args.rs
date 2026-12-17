@@ -1,5 +1,5 @@
 use anyhow::Result;
-use clap::{ArgAction, ArgGroup, CommandFactory, FromArgMatches, Parser};
+use clap::{ArgAction, CommandFactory, FromArgMatches, Parser};
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -7,8 +7,7 @@ use std::path::Path;
 #[command(
     name = "persuader",
     version,
-    about = "AI pair programming in your terminal",
-    group(ArgGroup::new("model_shortcut").args(["opus", "sonnet", "haiku", "four_o", "mini", "deepseek", "o1_mini"]).multiple(false))
+    about = "AI pair programming in your terminal"
 )]
 pub struct Args {
     #[arg(long, env = "PERSUADER_MODEL", default_value = "sonnet")]
@@ -17,20 +16,6 @@ pub struct Args {
     pub weak_model: Option<String>,
     #[arg(long, env = "PERSUADER_EDITOR_MODEL")]
     pub editor_model: Option<String>,
-    #[arg(long = "opus", group = "model_shortcut")]
-    pub opus: bool,
-    #[arg(long = "sonnet", group = "model_shortcut")]
-    pub sonnet: bool,
-    #[arg(long = "haiku", group = "model_shortcut")]
-    pub haiku: bool,
-    #[arg(long = "4o", group = "model_shortcut")]
-    pub four_o: bool,
-    #[arg(long = "mini", group = "model_shortcut")]
-    pub mini: bool,
-    #[arg(long = "deepseek", group = "model_shortcut")]
-    pub deepseek: bool,
-    #[arg(long = "o1-mini", group = "model_shortcut")]
-    pub o1_mini: bool,
     #[arg(long, env = "PERSUADER_API_KEY")]
     pub api_key: Option<String>,
     #[arg(long, env = "PERSUADER_API_BASE")]
@@ -120,7 +105,7 @@ pub struct Args {
     #[arg(long, env = "PERSUADER_ENCODING")]
     pub encoding: Option<String>,
     /// Timeout in seconds for LLM requests and MCP servers; overrides
-    /// `[llm] timeout_secs` (MCP servers default to 120 s).
+    /// `llm.timeout_secs` (MCP servers default to 120 s).
     #[arg(long, env = "PERSUADER_TIMEOUT")]
     pub timeout: Option<u64>,
     #[arg(long, env = "PERSUADER_GIT_COMMIT_VERIFY", default_value_t = true, action = ArgAction::Set)]
@@ -129,12 +114,13 @@ pub struct Args {
     pub mcp: bool,
     /// Connect the hosted Tableau MCP server (https://mcp.tableau.com) at
     /// startup; signs in through the browser on first use. Off by default.
-    /// TOML: `[tableau] enabled` (a top-level `tableau = true` still works).
+    /// Config: `"tableau": { "enabled": true }` (a top-level `"tableau": true`
+    /// still works).
     #[arg(long, env = "PERSUADER_TABLEAU", default_value_t = false, action = ArgAction::Set)]
     pub tableau: bool,
     /// Start the integrated SAP ADT MCP server (ABAP objects, SQL, ATC, unit
-    /// tests, transports on an SAP system). Off by default. TOML: `[sap_adt]
-    /// enabled`.
+    /// tests, transports on an SAP system). Off by default. Config:
+    /// `"sap_adt": { "enabled": true }`.
     #[arg(long, env = "PERSUADER_SAP_ADT", default_value_t = false, action = ArgAction::Set)]
     pub sap_adt: bool,
     /// URL of the SAP system for ADT, e.g. https://sap.example.com:44300.
@@ -268,26 +254,6 @@ impl Args {
         }
         config
     }
-
-    pub fn selected_model(&self) -> &str {
-        if self.opus {
-            "opus"
-        } else if self.sonnet {
-            "sonnet"
-        } else if self.haiku {
-            "haiku"
-        } else if self.four_o {
-            "4o"
-        } else if self.mini {
-            "mini"
-        } else if self.deepseek {
-            "deepseek"
-        } else if self.o1_mini {
-            "o1-mini"
-        } else {
-            &self.model
-        }
-    }
 }
 
 /// Accepts the single-dash spelling `-acp` that editor agent configs often
@@ -349,14 +315,6 @@ mod tests {
         assert!(args.sap_adt);
         assert_eq!(args.sap_adt_url.as_deref(), Some("https://sap:44300"));
         assert_eq!(args.sap_adt_client.as_deref(), Some("100"));
-    }
-
-    #[test]
-    fn model_shortcut_flags_select_the_expected_alias() {
-        let args = Args::try_parse_from(["persuader", "--4o"]).unwrap();
-        assert_eq!(args.selected_model(), "4o");
-        let args = Args::try_parse_from(["persuader", "--o1-mini"]).unwrap();
-        assert_eq!(args.selected_model(), "o1-mini");
     }
 
     #[test]

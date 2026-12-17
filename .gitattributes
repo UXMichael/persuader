@@ -1,4 +1,4 @@
 # Check out text files with LF on every platform. Several sources are compiled in with
-# include_str! (prompts, config/persuader.conf.toml) and tests match their exact text, so a
+# include_str! (prompts, config/persuader.conf.json) and tests match their exact text, so a
 # CRLF checkout (core.autocrlf=true on Windows) would break them.
 * text=auto eol=lf

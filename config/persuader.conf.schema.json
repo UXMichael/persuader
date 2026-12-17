@@ -1,0 +1,575 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/UXMichael/persuader/main/config/persuader.conf.schema.json",
+  "title": "persuader configuration",
+  "description": "User config (.persuader.conf.json in the user config directory) or project config (.persuader.conf.json at the Git root or in the current directory). JSON with comments: // and /* */ comments and trailing commas are allowed. Project values override user values; command line options and PERSUADER_* environment variables override both. Top-level keys are named like the command line options (\"map-tokens\" is --map-tokens).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "JSON Schema of this file, for editor completion and checks. Ignored by persuader.",
+      "type": "string"
+    },
+
+    "model": {
+      "description": "Main model: a persuader alias (sonnet, opus, haiku, 4o, ...) or a liter-llm id with provider prefix such as \"openai/gpt-4o\". Takes precedence over llm.model. --model / PERSUADER_MODEL.",
+      "type": "string",
+      "default": "sonnet",
+      "examples": ["sonnet", "opus", "openai/gpt-4o", "ollama/qwen3"]
+    },
+    "weak-model": {
+      "description": "Cheaper model for commit messages and chat history summaries. Default: chosen per model. --weak-model / PERSUADER_WEAK_MODEL.",
+      "type": "string"
+    },
+    "editor-model": {
+      "description": "Model that applies the plan of architect mode. Default: chosen per model. --editor-model / PERSUADER_EDITOR_MODEL.",
+      "type": "string"
+    },
+
+    "api-key": {
+      "description": "API key for the LLM provider; overrides llm.api_key. Better leave it unset and use the provider's environment variable (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...) so the key is not stored in a file. --api-key / PERSUADER_API_KEY.",
+      "type": "string"
+    },
+    "api-base": {
+      "description": "Base URL of an OpenAI-compatible server; overrides llm.base_url. --api-base / PERSUADER_API_BASE.",
+      "type": "string",
+      "examples": ["http://localhost:1234/v1"]
+    },
+    "openai-api-key": {
+      "description": "API key used for OpenAI models only. --openai-api-key / PERSUADER_OPENAI_API_KEY.",
+      "type": "string"
+    },
+    "openai-api-base": {
+      "description": "Base URL used for OpenAI models only. --openai-api-base / PERSUADER_OPENAI_API_BASE.",
+      "type": "string"
+    },
+    "anthropic-api-key": {
+      "description": "API key used for Anthropic models only. --anthropic-api-key / PERSUADER_ANTHROPIC_API_KEY.",
+      "type": "string"
+    },
+
+    "prompts-dir": {
+      "description": "Directory with custom prompt files (highest priority). Without it, prompts are read from prompts/ next to the user config and .persuader/prompts/ in the project; persuader --init-prompts writes the built-in prompts for editing. --prompts-dir / PERSUADER_PROMPTS_DIR.",
+      "type": "string"
+    },
+    "model-metadata-file": {
+      "description": "JSON file with model metadata (context window, ...) in the LiteLLM format. --model-metadata-file / PERSUADER_MODEL_METADATA_FILE.",
+      "type": "string"
+    },
+    "edit-format": {
+      "description": "How the model describes its changes: diff (SEARCH/REPLACE blocks), whole (complete files) or udiff (unified diffs). Default: chosen per model. --edit-format / PERSUADER_EDIT_FORMAT.",
+      "enum": ["diff", "whole", "wholefile", "udiff"]
+    },
+    "editor-edit-format": {
+      "description": "Edit format of the editor model in architect mode. Default: chosen per model. --editor-edit-format / PERSUADER_EDITOR_EDIT_FORMAT.",
+      "enum": ["diff", "whole", "wholefile", "udiff"]
+    },
+    "lazy": {
+      "description": "Remind the model to make complete edits instead of leaving placeholders. Default: chosen per model. --lazy.",
+      "type": "boolean"
+    },
+    "overeager": {
+      "description": "Remind the model to change only what was asked. Default: chosen per model. --overeager.",
+      "type": "boolean"
+    },
+    "chat-mode": {
+      "description": "Start mode: code (the model edits files), ask (answers questions without editing) or architect (plans, then an editor model applies the plan). --chat-mode / PERSUADER_CHAT_MODE.",
+      "enum": ["code", "ask", "architect"],
+      "default": "code"
+    },
+
+    "auto-commits": {
+      "description": "Commit every change made by the LLM automatically. --auto-commits / PERSUADER_AUTO_COMMITS.",
+      "type": "boolean",
+      "default": true
+    },
+    "dirty-commits": {
+      "description": "Allow commits when the repository has uncommitted changes. --dirty-commits / PERSUADER_DIRTY_COMMITS.",
+      "type": "boolean",
+      "default": false
+    },
+    "dry-run": {
+      "description": "Show what would be changed without writing files or committing. --dry-run / PERSUADER_DRY_RUN.",
+      "type": "boolean",
+      "default": false
+    },
+    "git": {
+      "description": "Use git (false runs without a repository). The inverse of --no-git / PERSUADER_NO_GIT.",
+      "type": "boolean",
+      "default": true
+    },
+    "no-git": {
+      "description": "Run without a git repository. Same as \"git\": false. --no-git / PERSUADER_NO_GIT.",
+      "type": "boolean",
+      "default": false
+    },
+    "git-commit-verify": {
+      "description": "Run git hooks when committing. --git-commit-verify / PERSUADER_GIT_COMMIT_VERIFY.",
+      "type": "boolean",
+      "default": true
+    },
+    "attribute-commit-message-author": {
+      "description": "Credit the LLM as author in commit messages. --attribute-commit-message-author / PERSUADER_ATTRIBUTE_COMMIT_MESSAGE_AUTHOR.",
+      "type": "boolean",
+      "default": false
+    },
+    "commit-prompt": {
+      "description": "Prompt for commit messages instead of the built-in one. --commit-prompt / PERSUADER_COMMIT_PROMPT.",
+      "type": "string"
+    },
+    "map-tokens": {
+      "description": "Token budget for the repository map (0 disables the map). --map-tokens / PERSUADER_MAP_TOKENS.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 1024
+    },
+    "yes-always": {
+      "description": "Answer every confirmation prompt with yes, including MCP tool calls. Suggested shell commands still ask. --yes-always / PERSUADER_YES_ALWAYS.",
+      "type": "boolean",
+      "default": false
+    },
+    "brave": {
+      "description": "Brave mode: run every MCP tool call without asking; other prompts still ask. Toggle at runtime with /brave. --brave / PERSUADER_BRAVE.",
+      "type": "boolean",
+      "default": false
+    },
+    "acp": {
+      "description": "Run as an Agent Client Protocol agent for editors. Usually passed as -acp by the editor's agent config instead of set here. --acp / PERSUADER_ACP.",
+      "type": "boolean",
+      "default": false
+    },
+    "message": {
+      "description": "Send this message, apply the reply and exit (one-shot mode). Rarely useful in a config file. --message / PERSUADER_MESSAGE.",
+      "type": "string"
+    },
+    "file": {
+      "description": "Files added to the chat at startup (the positional FILE arguments). Ignored when files are given on the command line.",
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ],
+      "examples": [["src/main.rs"]]
+    },
+    "read": {
+      "description": "Files added to the chat as read-only context. --read.",
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ],
+      "examples": [["README.md"]]
+    },
+    "input-history-file": {
+      "description": "History of your prompts for arrow-key recall. Default: ~/.persuader.input.history. --input-history-file / PERSUADER_INPUT_HISTORY_FILE.",
+      "type": "string"
+    },
+    "chat-history-file": {
+      "description": "Markdown log of the conversation. Default: .persuader.chat.history.md in the current directory. --chat-history-file / PERSUADER_CHAT_HISTORY_FILE.",
+      "type": "string"
+    },
+    "stream": {
+      "description": "Stream responses while they are generated. --stream / PERSUADER_STREAM.",
+      "type": "boolean",
+      "default": true
+    },
+    "pretty": {
+      "description": "Colored, formatted terminal output. --pretty / PERSUADER_PRETTY.",
+      "type": "boolean",
+      "default": true
+    },
+    "verbose": {
+      "description": "Verbose output, e.g. config keys persuader does not know. --verbose / PERSUADER_VERBOSE.",
+      "type": "boolean",
+      "default": false
+    },
+    "max-reflections": {
+      "description": "How often the LLM may retry after failed edits, lint or test errors. --max-reflections / PERSUADER_MAX_REFLECTIONS.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 3
+    },
+    "suggest-shell-commands": {
+      "description": "Let the LLM suggest shell commands (each one asks before it runs). --suggest-shell-commands / PERSUADER_SUGGEST_SHELL_COMMANDS.",
+      "type": "boolean",
+      "default": true
+    },
+    "test-cmd": {
+      "description": "Command for /test and auto-test. Default: cargo test. --test-cmd / PERSUADER_TEST_CMD.",
+      "type": "string",
+      "examples": ["cargo test", "npm test"]
+    },
+    "auto-test": {
+      "description": "Run the test command after every change. --auto-test / PERSUADER_AUTO_TEST.",
+      "type": "boolean",
+      "default": false
+    },
+    "chat-language": {
+      "description": "Language the LLM answers in. --chat-language / PERSUADER_CHAT_LANGUAGE.",
+      "type": "string",
+      "default": "English",
+      "examples": ["English", "German"]
+    },
+    "max-chat-history-tokens": {
+      "description": "Summarize the chat history above this many tokens (0 = derive from the model). --max-chat-history-tokens / PERSUADER_MAX_CHAT_HISTORY_TOKENS.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "context-compaction-threshold": {
+      "description": "Fraction of the context window at which old tool output is offloaded and the chat history is summarized. --context-compaction-threshold / PERSUADER_CONTEXT_COMPACTION_THRESHOLD.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1,
+      "default": 0.85
+    },
+    "tool-offload-tokens": {
+      "description": "Tool results larger than this many tokens are offloaded to files and replaced by a preview (0 disables). --tool-offload-tokens / PERSUADER_TOOL_OFFLOAD_TOKENS.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 20000
+    },
+    "show-diffs": {
+      "description": "Print a diff of every change. --show-diffs / PERSUADER_SHOW_DIFFS.",
+      "type": "boolean",
+      "default": false
+    },
+    "encoding": {
+      "description": "Accepted for aider compatibility; currently has no effect. --encoding / PERSUADER_ENCODING.",
+      "type": "string"
+    },
+    "timeout": {
+      "description": "Timeout in seconds for LLM requests and MCP servers; overrides llm.timeout_secs (MCP servers default to 120 s). --timeout / PERSUADER_TIMEOUT.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "mcp": {
+      "description": "Connect the MCP servers (mcp_servers and the integrated tableau and sap_adt servers). --mcp / PERSUADER_MCP.",
+      "type": "boolean",
+      "default": true
+    },
+    "max-tool-calls": {
+      "description": "Maximum number of tool calls per message; after that the model must answer without tools. --max-tool-calls / PERSUADER_MAX_TOOL_CALLS.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 10
+    },
+    "lsp": {
+      "description": "Check every edit with the installed language servers (rust-analyzer, typescript-language-server, abaplint, pyright, gopls, clangd, ...) and send new errors back to the model; also enables the lsp_* navigation tools. --lsp / PERSUADER_LSP.",
+      "type": "boolean",
+      "default": true
+    },
+    "lsp-timeout": {
+      "description": "Seconds to wait for a language server to start or finish checking an edit. --lsp-timeout / PERSUADER_LSP_TIMEOUT.",
+      "type": "integer",
+      "minimum": 1,
+      "default": 30
+    },
+
+    "llm": { "$ref": "#/$defs/llm" },
+    "tableau": {
+      "description": "Hosted Tableau MCP server (https://mcp.tableau.com), connected at startup. Its tools appear as tableau__<tool>; every call asks for approval. An mcp_servers.tableau entry replaces it. The older form \"tableau\": true still works.",
+      "anyOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Connect the server at startup. The first start opens the browser for the Tableau Cloud sign-in. --tableau / PERSUADER_TABLEAU.",
+              "type": "boolean",
+              "default": false
+            }
+          }
+        }
+      ]
+    },
+    "sap_adt": { "$ref": "#/$defs/sap_adt" },
+    "mcp_servers": {
+      "description": "MCP servers by name. Their tools appear as <name>__<tool>; every call asks for approval unless yes-always or brave mode is on. Project entries override user entries with the same name.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/mcp_server" }
+    },
+    "lsp_servers": {
+      "description": "Language servers by name. An entry named like a built-in server (rust, typescript, abap, python, go, c, java, ...) changes only the keys it sets; other names add a server. Project entries override user entries.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/lsp_server" }
+    }
+  },
+
+  "$defs": {
+    "string_list": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "string_map": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+
+    "llm": {
+      "description": "LLM client: liter-llm's LlmConfig one to one (https://docs.rs/liter-llm/latest/liter_llm/struct.LlmConfig.html).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "description": "Model identifier with provider prefix, e.g. \"openai/gpt-4o\", \"anthropic/claude-sonnet-4-5\" or \"ollama/qwen3\". persuader also accepts its aliases (sonnet, opus, 4o, ...). A top-level model key or --model takes precedence.",
+          "type": "string",
+          "examples": ["sonnet", "openai/gpt-4o", "ollama/qwen3"]
+        },
+        "api_key": {
+          "description": "API key. Leave unset to read the provider's environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...) so credentials are not stored in a file. Local servers such as Ollama accept any key. --api-key takes precedence.",
+          "type": "string"
+        },
+        "base_url": {
+          "description": "Base URL of an OpenAI-compatible server. When set, all requests go here and provider auto-detection is skipped. Ollama listens on http://localhost:11434/v1, LM Studio on http://localhost:1234/v1. --api-base takes precedence.",
+          "type": "string",
+          "examples": ["http://localhost:11434/v1", "http://localhost:1234/v1"]
+        },
+        "model_hint": {
+          "description": "Provider or model hint used for the initial provider selection (defaults to the model).",
+          "type": "string",
+          "examples": ["openai"]
+        },
+        "timeout_secs": {
+          "description": "Request timeout in seconds. --timeout takes precedence.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 60
+        },
+        "connect_timeout_secs": {
+          "description": "Connect timeout in seconds. Must not be zero.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 10
+        },
+        "max_retries": {
+          "description": "Maximum number of retries on 429 / 5xx responses.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 3
+        },
+        "load_env": {
+          "description": "Load the API key from the provider's environment variable when no explicit key is given.",
+          "type": "boolean",
+          "default": true
+        },
+        "max_response_bytes": {
+          "description": "Maximum number of response bytes kept in memory (default: unlimited).",
+          "type": "integer",
+          "minimum": 1
+        },
+        "blocked_networks": {
+          "description": "CIDR networks the client never connects to.",
+          "$ref": "#/$defs/string_list",
+          "examples": [["169.254.0.0/16"]]
+        },
+        "temperature": {
+          "description": "Sampling temperature sent with every request (default: provider default).",
+          "type": "number",
+          "minimum": 0
+        },
+        "max_tokens": {
+          "description": "Maximum number of tokens to generate per request (default: provider default).",
+          "type": "integer",
+          "minimum": 1
+        },
+        "headers": {
+          "description": "Extra HTTP headers sent on every request.",
+          "$ref": "#/$defs/string_map"
+        },
+        "extra_headers": {
+          "description": "Alias of headers.",
+          "$ref": "#/$defs/string_map"
+        },
+        "providers": {
+          "description": "Custom OpenAI-compatible providers in addition to the built-in ones.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "base_url"],
+            "properties": {
+              "name": { "description": "Provider name.", "type": "string" },
+              "base_url": { "description": "Base URL of the provider's API.", "type": "string" },
+              "auth_header": {
+                "description": "Header carrying the API key.",
+                "type": "string",
+                "default": "Authorization"
+              },
+              "model_prefixes": {
+                "description": "Models starting with one of these prefixes are routed to this provider; liter-llm strips the prefix.",
+                "$ref": "#/$defs/string_list",
+                "examples": [["my-provider/"]]
+              }
+            }
+          }
+        },
+        "bedrock": {
+          "description": "AWS Bedrock. Unset values fall back to AWS_DEFAULT_REGION / AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and BEDROCK_CROSS_REGION.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "region": { "type": "string", "examples": ["us-east-1"] },
+            "cross_region_prefix": { "type": "string", "examples": ["us"] },
+            "access_key_id": { "type": "string" },
+            "secret_access_key": { "type": "string" },
+            "session_token": { "type": "string" }
+          }
+        },
+        "cost_tracking": {
+          "description": "Per-request cost tracking. Only takes effect when liter-llm is built with its tower feature, which persuader does not enable.",
+          "type": "boolean",
+          "default": false
+        },
+        "tracing": {
+          "description": "OpenTelemetry-compatible tracing spans. Needs liter-llm's tower feature (not enabled in persuader).",
+          "type": "boolean",
+          "default": false
+        },
+        "cooldown_secs": {
+          "description": "Cooldown after transient errors, in seconds (default: off). Needs liter-llm's tower feature (not enabled in persuader).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "health_check_secs": {
+          "description": "Interval of background health checks, in seconds (default: off). Needs liter-llm's tower feature (not enabled in persuader).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache": {
+          "description": "Response cache. Needs liter-llm's tower feature (not enabled in persuader).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_entries": { "type": "integer", "minimum": 0, "default": 256 },
+            "ttl_seconds": { "type": "integer", "minimum": 0, "default": 300 },
+            "backend": { "type": "string", "default": "memory" },
+            "backend_config": { "$ref": "#/$defs/string_map" }
+          }
+        },
+        "budget": {
+          "description": "Spending limits. Needs liter-llm's tower feature (not enabled in persuader).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "global_limit": { "description": "USD (default: unlimited).", "type": "number", "minimum": 0 },
+            "model_limits": {
+              "description": "USD per model.",
+              "type": "object",
+              "additionalProperties": { "type": "number", "minimum": 0 }
+            },
+            "enforcement": {
+              "description": "hard rejects requests over the budget, soft only logs.",
+              "enum": ["hard", "soft"],
+              "default": "hard"
+            }
+          }
+        },
+        "rate_limit": {
+          "description": "Client-side rate limits. Needs liter-llm's tower feature (not enabled in persuader).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rpm": { "description": "Requests per minute (default: unlimited).", "type": "integer", "minimum": 1 },
+            "tpm": { "description": "Tokens per minute (default: unlimited).", "type": "integer", "minimum": 1 },
+            "window_seconds": { "type": "integer", "minimum": 1, "default": 60 }
+          }
+        },
+        "in_flight_limit": {
+          "description": "Concurrent request limit. Needs liter-llm's tower feature (not enabled in persuader).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_in_flight": { "description": "Concurrent requests (default: unlimited).", "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+
+    "sap_adt": {
+      "description": "Integrated SAP ADT MCP server: search and read ABAP objects, where-used lists, ABAP SQL queries, syntax check, ABAP Unit, ATC, transports, version history, runtime errors (ST22) and source editing through the ABAP Development Tools REST API. The system needs the ADT services active (SICF node /sap/bc/adt). Tools appear as sap_adt__<tool>; every call asks for approval. The password is never read from a config file: set PERSUADER_SAP_ADT_PASSWORD.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Start the server and log on at startup. --sap-adt / PERSUADER_SAP_ADT.",
+          "type": "boolean",
+          "default": false
+        },
+        "url": {
+          "description": "URL of the SAP system's HTTP(S) port (ICM), without a path. --sap-adt-url / PERSUADER_SAP_ADT_URL.",
+          "type": "string",
+          "examples": ["https://sap.example.com:44300"]
+        },
+        "user": {
+          "description": "SAP user. --sap-adt-user / PERSUADER_SAP_ADT_USER.",
+          "type": "string",
+          "examples": ["DEVELOPER"]
+        },
+        "client": {
+          "description": "Logon client (sap-client); leave out for the system default. --sap-adt-client / PERSUADER_SAP_ADT_CLIENT.",
+          "type": "string",
+          "examples": ["100"]
+        },
+        "language": {
+          "description": "Logon language (sap-language). --sap-adt-language / PERSUADER_SAP_ADT_LANGUAGE.",
+          "type": "string",
+          "default": "EN"
+        },
+        "insecure_tls": {
+          "description": "Accept self-signed or otherwise invalid TLS certificates (test systems only). --sap-adt-insecure-tls / PERSUADER_SAP_ADT_INSECURE_TLS.",
+          "type": "boolean",
+          "default": false
+        },
+        "edit": {
+          "description": "Offer the tool that changes ABAP source on the system (replace_string_in_abap_object); false gives read-only access. --sap-adt-edit / PERSUADER_SAP_ADT_EDIT.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+
+    "mcp_server": {
+      "description": "An MCP server: either a stdio server started as a child process (command) or a remote server (url).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": { "description": "Executable of a stdio server.", "type": "string", "examples": ["npx"] },
+        "args": { "description": "Arguments of the stdio server.", "$ref": "#/$defs/string_list" },
+        "env": { "description": "Environment variables for the stdio server.", "$ref": "#/$defs/string_map" },
+        "url": { "description": "URL of a remote server.", "type": "string", "examples": ["https://example.com/mcp"] },
+        "headers": { "description": "HTTP headers for the remote server, e.g. Authorization.", "$ref": "#/$defs/string_map" },
+        "type": {
+          "description": "Transport of a remote server: streamable HTTP (default) or the older SSE transport.",
+          "enum": ["http", "streamable-http", "streamable_http", "streamablehttp", "sse"],
+          "default": "http"
+        },
+        "transport": {
+          "description": "Alias of type.",
+          "enum": ["http", "streamable-http", "streamable_http", "streamablehttp", "sse"]
+        }
+      },
+      "anyOf": [
+        { "required": ["command"] },
+        { "required": ["url"] }
+      ]
+    },
+
+    "lsp_server": {
+      "description": "A language server. For a new server, command and extensions (or file_names) are required.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "description": "false turns the server off.", "type": "boolean", "default": true },
+        "command": { "description": "Executable of the server.", "type": "string" },
+        "args": { "description": "Arguments of the server, e.g. [\"--stdio\"].", "$ref": "#/$defs/string_list" },
+        "extensions": { "description": "File extensions the server handles, without the dot.", "$ref": "#/$defs/string_list" },
+        "file_names": { "description": "File names the server handles (e.g. Dockerfile).", "$ref": "#/$defs/string_list" },
+        "root_markers": { "description": "Files that mark the project root (e.g. Cargo.toml).", "$ref": "#/$defs/string_list" },
+        "language_id": { "description": "LSP language id (default: derived from the extension).", "type": "string" },
+        "env": { "description": "Environment variables for the server.", "$ref": "#/$defs/string_map" },
+        "initialization_options": { "description": "initializationOptions sent with the initialize request." },
+        "settings": { "description": "Settings returned for workspace/configuration requests.", "examples": [{ "rust-analyzer": { "check": { "command": "clippy" } } }] }
+      }
+    }
+  }
+}

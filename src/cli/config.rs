@@ -1,3 +1,4 @@
+use super::jsonc;
 use anyhow::{Context, Result, anyhow};
 use clap::{ArgAction, ArgMatches, CommandFactory, parser::ValueSource};
 use liter_llm::LlmConfig;
@@ -6,12 +7,18 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const DEFAULT_CONFIG: &str = include_str!("../../config/persuader.conf.toml");
-/// Name of the user config and of project configs.
-const CONFIG_FILE: &str = ".persuader.conf.toml";
-/// Name used before 0.5.2. Still read when no file with the new name exists, so
-/// existing user and project configs keep working.
-const LEGACY_CONFIG_FILE: &str = ".persuader.toml";
+const DEFAULT_CONFIG: &str = include_str!("../../config/persuader.conf.json");
+/// Name of the user config and of project configs (JSON with comments, see
+/// [`jsonc`]).
+const CONFIG_FILE: &str = ".persuader.conf.json";
+/// Earlier TOML config names, newest first: `.persuader.conf.toml` (0.5.3) and
+/// `.persuader.toml` (before 0.5.3). Still read when no file with the current
+/// name exists, so existing user and project configs keep working.
+const LEGACY_CONFIG_FILES: [&str; 2] = [".persuader.conf.toml", ".persuader.toml"];
+/// Points editors to `config/persuader.conf.schema.json` (JSON Schema 2020-12,
+/// a description for every key); persuader itself ignores it. The schema is
+/// kept in sync with the options by the tests in `config_schema_tests.rs`.
+const SCHEMA_KEY: &str = "$schema";
 /// Table holding the liter-llm client configuration ([`LlmConfig`]).
 const LLM_TABLE: &str = "llm";
 
@@ -44,16 +51,18 @@ pub fn default_config_path() -> Result<PathBuf> {
     Ok(config_file_in(&directory))
 }
 
-/// The config file in `directory`: [`CONFIG_FILE`], or [`LEGACY_CONFIG_FILE`]
-/// when only the old name exists there.
+/// The config file in `directory`: [`CONFIG_FILE`], or the newest of
+/// [`LEGACY_CONFIG_FILES`] when only an old name exists there.
 fn config_file_in(directory: &Path) -> PathBuf {
     let path = directory.join(CONFIG_FILE);
-    let legacy = directory.join(LEGACY_CONFIG_FILE);
-    if !path.exists() && legacy.exists() {
-        legacy
-    } else {
-        path
+    if path.exists() {
+        return path;
     }
+    LEGACY_CONFIG_FILES
+        .iter()
+        .map(|name| directory.join(name))
+        .find(|legacy| legacy.exists())
+        .unwrap_or(path)
 }
 
 pub fn ensure_default_config() -> Result<PathBuf> {
@@ -120,11 +129,24 @@ fn merge_config_files(paths: &[(PathBuf, bool)]) -> Result<Value> {
                     .with_context(|| format!("could not read config {}", path.display()));
             }
         };
-        let value: Value = toml::from_str(&contents)
-            .with_context(|| format!("invalid TOML in config {}", path.display()))?;
+        let value = parse_config(path, &contents)?;
         merge_tables(&mut result, value);
     }
     Ok(result)
+}
+
+/// Parses a config file: TOML for `*.toml` files (the format up to 0.5.3,
+/// still accepted), JSON with comments for everything else.
+fn parse_config(path: &Path, contents: &str) -> Result<Value> {
+    let is_toml = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"));
+    if is_toml {
+        toml::from_str(contents)
+            .with_context(|| format!("invalid TOML in config {}", path.display()))
+    } else {
+        jsonc::parse(contents).with_context(|| format!("invalid JSON in config {}", path.display()))
+    }
 }
 
 /// Reads the `[llm]` table as liter-llm's own [`LlmConfig`]; a missing table
@@ -156,12 +178,7 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
     let mut args = Vec::new();
     let mut unknown = Vec::new();
     let command = crate::cli::args::Args::command();
-    let model_choice_is_explicit = has_explicit_value(matches, "model")
-        || [
-            "opus", "sonnet", "haiku", "four_o", "mini", "deepseek", "o1_mini",
-        ]
-        .iter()
-        .any(|id| has_explicit_value(matches, id));
+    let model_choice_is_explicit = has_explicit_value(matches, "model");
     let Some(entries) = config.as_object() else {
         return (args, unknown);
     };
@@ -182,16 +199,15 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
 
     for (display, lookup, value) in flatten_integrated_tools(entries, &mut unknown) {
         let key = lookup.as_str();
-        if key == "config" || key == "mcp_servers" || key == "lsp_servers" || key == LLM_TABLE {
+        if key == SCHEMA_KEY
+            || key == "config"
+            || key == "mcp_servers"
+            || key == "lsp_servers"
+            || key == LLM_TABLE
+        {
             continue;
         }
-        if (key == "model"
-            || [
-                "opus", "sonnet", "haiku", "four_o", "mini", "deepseek", "o1_mini",
-            ]
-            .contains(&key))
-            && model_choice_is_explicit
-        {
+        if key == "model" && model_choice_is_explicit {
             continue;
         }
 
@@ -234,8 +250,8 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
 
 /// Config sections of the integrated MCP servers. Their keys map to the
 /// options `--<section>` (`enabled`) and `--<section>-<key>`, so
-/// `[sap_adt] url = "..."` is `--sap-adt-url ...`. A plain boolean (the
-/// older `tableau = true`) maps to `--<section>`.
+/// `"sap_adt": { "url": "..." }` is `--sap-adt-url ...`. A plain boolean (the
+/// older `"tableau": true`) maps to `--<section>`.
 const INTEGRATED_TOOL_SECTIONS: [&str; 2] = ["tableau", "sap_adt"];
 
 /// Keys that must not come from a config file (a project config could be
@@ -365,6 +381,10 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
 }
+
+#[cfg(test)]
+#[path = "config_schema_tests.rs"]
+mod schema_tests;
 
 #[cfg(test)]
 mod tests {
@@ -511,8 +531,8 @@ unknown_key = 1
     }
 
     #[test]
-    fn cli_model_and_shortcut_override_model_config() {
-        let config: Value = toml::from_str("model = \"sonnet\"\nopus = true\n").unwrap();
+    fn cli_model_overrides_model_config() {
+        let config: Value = toml::from_str("model = \"sonnet\"\n").unwrap();
         let raw = [
             OsString::from("persuader"),
             OsString::from("--model"),
@@ -527,20 +547,17 @@ unknown_key = 1
         argv.extend(raw[1..].iter().cloned());
         let args = Args::try_parse_from(argv).unwrap();
 
-        assert_eq!(args.selected_model(), "custom");
+        assert_eq!(args.model, "custom");
+    }
 
-        let raw = [OsString::from("persuader"), OsString::from("--4o")];
-        let matches = Args::command()
-            .try_get_matches_from(raw.iter().cloned())
-            .unwrap();
-        let config: Value = toml::from_str("model = \"sonnet\"\n").unwrap();
-        let (tokens, _) = config_to_args(&config, &matches);
-        let mut argv = vec![raw[0].clone()];
-        argv.extend(tokens.into_iter().map(OsString::from));
-        argv.extend(raw[1..].iter().cloned());
-        let args = Args::try_parse_from(argv).unwrap();
-
-        assert_eq!(args.selected_model(), "4o");
+    #[test]
+    fn removed_model_shortcuts_are_unknown() {
+        assert!(Args::try_parse_from(["persuader", "--opus"]).is_err());
+        let config: Value = toml::from_str("opus = true\n").unwrap();
+        let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert!(tokens.is_empty());
+        assert_eq!(unknown, ["opus"]);
     }
 
     #[test]
@@ -587,7 +604,7 @@ unknown_key = 1
         let path = temp.path().join("persuader").join(CONFIG_FILE);
         ensure_default_config_at(path.clone()).unwrap();
         let default_contents = fs::read_to_string(&path).unwrap();
-        assert!(default_contents.contains("model = \"sonnet\""));
+        assert!(default_contents.contains("\"model\": \"sonnet\""));
 
         fs::write(&path, "model = \"custom\"\n").unwrap();
         ensure_default_config_at(path.clone()).unwrap();
@@ -599,27 +616,56 @@ unknown_key = 1
         let temp = tempfile::tempdir().unwrap();
         assert_eq!(config_file_in(temp.path()), temp.path().join(CONFIG_FILE));
 
-        let legacy = temp.path().join(LEGACY_CONFIG_FILE);
-        fs::write(&legacy, "model = \"opus\"\n").unwrap();
-        assert_eq!(config_file_in(temp.path()), legacy);
+        let oldest = temp.path().join(LEGACY_CONFIG_FILES[1]);
+        fs::write(&oldest, "model = \"opus\"\n[llm]\ntimeout_secs = 5\n").unwrap();
+        assert_eq!(config_file_in(temp.path()), oldest);
+        let config = merge_config_files(&[(oldest, true)]).unwrap();
+        assert_eq!(config["model"].as_str(), Some("opus"));
+        assert_eq!(config["llm"]["timeout_secs"].as_u64(), Some(5));
+
+        let newer = temp.path().join(LEGACY_CONFIG_FILES[0]);
+        fs::write(&newer, "model = \"haiku\"\n").unwrap();
+        assert_eq!(config_file_in(temp.path()), newer);
 
         let current = temp.path().join(CONFIG_FILE);
-        fs::write(&current, "model = \"sonnet\"\n").unwrap();
+        fs::write(&current, "{ \"model\": \"sonnet\" }\n").unwrap();
         assert_eq!(config_file_in(temp.path()), current);
     }
 
     #[test]
-    fn malformed_toml_reports_the_config_path() {
+    fn json_configs_with_comments_are_merged_with_toml_configs() {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("broken.toml");
-        fs::write(&path, "model = [broken\n").unwrap();
-        let error = merge_config_files(&[(path.clone(), true)]).unwrap_err();
-        assert!(format!("{error:#}").contains(&path.display().to_string()));
+        let user = temp.path().join("user.toml");
+        let project = temp.path().join(CONFIG_FILE);
+        fs::write(&user, "model = \"sonnet\"\nmap-tokens = 100\n").unwrap();
+        fs::write(
+            &project,
+            "{\n  // a local model\n  \"map-tokens\": 200,\n  \"llm\": { \"timeout_secs\": 600, },\n}\n",
+        )
+        .unwrap();
+        let config = merge_config_files(&[(user, true), (project, true)]).unwrap();
+        assert_eq!(config["model"].as_str(), Some("sonnet"));
+        assert_eq!(config["map-tokens"].as_u64(), Some(200));
+        assert_eq!(config["llm"]["timeout_secs"].as_u64(), Some(600));
+    }
+
+    #[test]
+    fn malformed_configs_report_the_config_path() {
+        let temp = tempfile::tempdir().unwrap();
+        for (name, contents) in [
+            ("broken.toml", "model = [broken\n"),
+            ("broken.json", "{ \"model\": }"),
+        ] {
+            let path = temp.path().join(name);
+            fs::write(&path, contents).unwrap();
+            let error = merge_config_files(&[(path.clone(), true)]).unwrap_err();
+            assert!(format!("{error:#}").contains(&path.display().to_string()));
+        }
     }
 
     #[test]
     fn default_config_is_valid_and_uses_liter_llm_defaults() {
-        let config: Value = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let config = jsonc::parse(DEFAULT_CONFIG).unwrap();
         let llm = llm_config(&config).unwrap();
         let defaults = liter_llm::ClientConfigBuilder::new("").build();
         assert_eq!(llm.model, "sonnet");
@@ -632,8 +678,10 @@ unknown_key = 1
         assert_eq!(llm.load_env, Some(defaults.load_env));
         assert!(llm.api_key.is_none() && llm.base_url.is_none());
         // Commented-out examples for a local Ollama server.
-        assert!(DEFAULT_CONFIG.contains("\n# base_url = \"http://localhost:11434/v1\"\n"));
-        assert!(DEFAULT_CONFIG.contains("\n# api_key = \"secret-api-key\"\n"));
+        assert!(
+            DEFAULT_CONFIG.contains("\n        // \"base_url\": \"http://localhost:11434/v1\",\n")
+        );
+        assert!(DEFAULT_CONFIG.contains("\n        // \"api_key\": \"secret-api-key\",\n"));
 
         let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
         let (tokens, unknown) = config_to_args(&config, &matches);
@@ -641,7 +689,7 @@ unknown_key = 1
         let mut argv = vec![OsString::from("persuader")];
         argv.extend(tokens.into_iter().map(OsString::from));
         let args = Args::try_parse_from(argv).unwrap();
-        assert_eq!(args.selected_model(), "sonnet");
+        assert_eq!(args.model, "sonnet");
         assert_eq!(args.map_tokens, 1024);
     }
 
@@ -686,15 +734,11 @@ unknown_key = 1
             let mut argv = vec![raw[0].clone()];
             argv.extend(tokens.into_iter().map(OsString::from));
             argv.extend(raw[1..].iter().cloned());
-            Args::try_parse_from(argv)
-                .unwrap()
-                .selected_model()
-                .to_string()
+            Args::try_parse_from(argv).unwrap().model
         };
         let llm = "[llm]\nmodel = \"openai/qwen3\"\n";
         assert_eq!(parse(llm, &[]), "openai/qwen3");
         assert_eq!(parse(&format!("model = \"opus\"\n{llm}"), &[]), "opus");
         assert_eq!(parse(llm, &["--model", "custom"]), "custom");
-        assert_eq!(parse(llm, &["--4o"]), "4o");
     }
 }
