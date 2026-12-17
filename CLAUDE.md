@@ -10,8 +10,9 @@ programmer. The user adds files to a chat, the LLM answers with edits, persuader
 MCP server, which it connects at startup.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
-- Workspace: root crate (binary only, **no lib target**) plus `tableau/` (Tableau MCP OAuth client).
-- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.13.0` in **both** crates.
+- Workspace: root crate (binary only, **no lib target**) plus the `tableau` crate in
+  `src/mcp/tableau/` (Tableau MCP OAuth client; its own Cargo package, not a module of the root crate).
+- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.15.0` in **both** crates.
   Bump them together.
 - The author develops on Windows (RustRover) and runs local models (LM Studio, Lemonade). Keep paths
   and shell handling cross-platform.
@@ -35,7 +36,7 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 - `cargo live-test` needs the author's LAN servers (LM Studio `192.168.178.22:1234`, Lemonade
   `192.168.178.29:13305`, IntelliJ MCP `127.0.0.1:64522`). It cannot run in CI or a cloud container;
   don't expect it to pass there. Overrides: `PERSUADER_LIVE_*` env vars, see `src/live_tests.rs`.
-- `tableau/src/lib.rs` is not `cargo fmt`-clean and clippy reports some warnings today. Don't add
+- `src/mcp/tableau` is not `cargo fmt`-clean and clippy reports some warnings today. Don't add
   new warnings, and keep formatting-only churn out of feature commits (separate `style:` commit if
   needed). Format only the files you touched (`rustfmt --edition 2024 <files>`).
 - Before committing: `cargo build && cargo test`, plus `cargo clippy` on the files you touched.
@@ -65,13 +66,15 @@ src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsin
 src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over a duplex pipe):
                       client.rs (ADT HTTP: basic auth, CSRF, cookies, stateful locks), tools.rs
                       (tool schemas + implementations, ported from vscode_abap_remote_fs), xml.rs
+src/mcp/tableau/      workspace crate `tableau` (own Cargo.toml): hosted Tableau MCP, OAuth 2.1 via
+                      rmcp, FileCredentialStore, loopback login; used by src/mcp/mod.rs
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs)
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/live_tests.rs     #[ignore]d integration tests against real servers
-tableau/              hosted Tableau MCP: OAuth 2.1 via rmcp, FileCredentialStore, loopback login
-config/persuader.toml default user config (copied on first run, keep comments accurate)
-.persuader.toml       this repo's own project config (Lemonade + IntelliJ MCP, author's machine)
+config/persuader.conf.toml
+                      default user config (copied on first run, keep comments accurate)
+.persuader.conf.toml  this repo's own project config (Lemonade + IntelliJ MCP, author's machine)
 docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Pages from /docs
 ```
 
@@ -91,11 +94,11 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 
 - **New CLI option:** add it in `src/cli/args.rs` (with `env = "PERSUADER_..."`), make sure the
   matching top-level TOML key works through `config_to_args` in `src/cli/config.rs`, document it in
-  `config/persuader.toml` and the options table in `README.md`.
+  `config/persuader.conf.toml` and the options table in `README.md`.
 - **Integrated MCP servers** (`tableau`, `sap_adt`) have their own config sections; keys map to
   `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
   `sap_adt.password` come only from the environment.
-- **Config precedence:** CLI > env vars > project `.persuader.toml` (cwd beats git root, or
+- **Config precedence:** CLI > env vars > project `.persuader.conf.toml` (cwd beats git root, or
   `--config`) > user default config. The `[llm]` table is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.
 - **New model alias/settings:** `src/llm/models.rs` and the model table in `README.md`.
@@ -121,7 +124,7 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 - Never commit secrets. API keys come from env vars (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or
   `--api-key`. Tableau OAuth tokens live in `~/.persuader/tableau-oauth.json`
   (`PERSUADER_STATE_DIR`), never in the repo.
-- `.persuader.toml` contains the author's local LAN addresses and Windows paths on purpose; don't
+- `.persuader.conf.toml` contains the author's local LAN addresses and Windows paths on purpose; don't
   "fix" them unless asked.
 - Changing `docs/oauth/client-metadata.json` changes the live Tableau OAuth client (GitHub Pages).
   Only touch it on request.

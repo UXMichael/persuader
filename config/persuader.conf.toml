@@ -2,7 +2,7 @@
 #
 # This file is created in your user config directory on first run and can be
 # edited without administrator privileges. A project can provide its own
-# `.persuader.toml` at its Git root or in the current directory; values from
+# `.persuader.conf.toml` at its Git root or in the current directory; values from
 # project files override the values in this file, and command line options or
 # PERSUADER_* environment variables override both.
 #

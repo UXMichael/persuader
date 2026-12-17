@@ -9,7 +9,7 @@
 version: 2
 updates:
   - package-ecosystem: "cargo"
-    # The root Cargo.toml is a workspace, so this covers tableau/ as well.
+    # The root Cargo.toml is a workspace, so this covers src/mcp/tableau/ as well.
     directory: "/"
     schedule:
       interval: "weekly"

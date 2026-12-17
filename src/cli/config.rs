@@ -6,14 +6,18 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const DEFAULT_CONFIG: &str = include_str!("../../config/persuader.toml");
-const CONFIG_FILE: &str = ".persuader.toml";
+const DEFAULT_CONFIG: &str = include_str!("../../config/persuader.conf.toml");
+/// Name of the user config and of project configs.
+const CONFIG_FILE: &str = ".persuader.conf.toml";
+/// Name used before 0.5.2. Still read when no file with the new name exists, so
+/// existing user and project configs keep working.
+const LEGACY_CONFIG_FILE: &str = ".persuader.toml";
 /// Table holding the liter-llm client configuration ([`LlmConfig`]).
 const LLM_TABLE: &str = "llm";
 
 pub fn default_config_path() -> Result<PathBuf> {
     if let Some(directory) = std::env::var_os("PERSUADER_RUST_CONFIG_DIR") {
-        return Ok(PathBuf::from(directory).join(CONFIG_FILE));
+        return Ok(config_file_in(&PathBuf::from(directory)));
     }
 
     #[cfg(windows)]
@@ -37,7 +41,19 @@ pub fn default_config_path() -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("could not determine the user config directory"))?
         .join("persuader");
 
-    Ok(directory.join(CONFIG_FILE))
+    Ok(config_file_in(&directory))
+}
+
+/// The config file in `directory`: [`CONFIG_FILE`], or [`LEGACY_CONFIG_FILE`]
+/// when only the old name exists there.
+fn config_file_in(directory: &Path) -> PathBuf {
+    let path = directory.join(CONFIG_FILE);
+    let legacy = directory.join(LEGACY_CONFIG_FILE);
+    if !path.exists() && legacy.exists() {
+        legacy
+    } else {
+        path
+    }
 }
 
 pub fn ensure_default_config() -> Result<PathBuf> {
@@ -82,9 +98,9 @@ pub fn load_config(
         paths.push((explicit, true));
     } else {
         if let Some(root) = git_root {
-            paths.push((root.join(CONFIG_FILE), false));
+            paths.push((config_file_in(root), false));
         }
-        let cwd_config = cwd.join(CONFIG_FILE);
+        let cwd_config = config_file_in(cwd);
         if git_root != Some(cwd) {
             paths.push((cwd_config, false));
         }
@@ -576,6 +592,20 @@ unknown_key = 1
         fs::write(&path, "model = \"custom\"\n").unwrap();
         ensure_default_config_at(path.clone()).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), "model = \"custom\"\n");
+    }
+
+    #[test]
+    fn config_files_with_the_old_name_are_still_found() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(config_file_in(temp.path()), temp.path().join(CONFIG_FILE));
+
+        let legacy = temp.path().join(LEGACY_CONFIG_FILE);
+        fs::write(&legacy, "model = \"opus\"\n").unwrap();
+        assert_eq!(config_file_in(temp.path()), legacy);
+
+        let current = temp.path().join(CONFIG_FILE);
+        fs::write(&current, "model = \"sonnet\"\n").unwrap();
+        assert_eq!(config_file_in(temp.path()), current);
     }
 
     #[test]

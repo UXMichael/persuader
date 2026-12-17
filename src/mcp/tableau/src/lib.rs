@@ -30,12 +30,12 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
+use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::auth::{
     AuthClient, AuthError, AuthorizationManager, AuthorizationRequest, CredentialStore, OAuthState,
     StoredCredentials,
 };
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
-use rmcp::transport::StreamableHttpClientTransport;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -150,8 +150,8 @@ async fn browser_login(
     let port = listener.local_addr()?.port();
     let redirect_uri = format!("http://{REDIRECT_HOST}:{port}{CALLBACK_PATH}");
 
-    let metadata_url =
-        env_value("TABLEAU_MCP_CLIENT_METADATA_URL").unwrap_or_else(|| DEFAULT_CLIENT_METADATA_URL.to_string());
+    let metadata_url = env_value("TABLEAU_MCP_CLIENT_METADATA_URL")
+        .unwrap_or_else(|| DEFAULT_CLIENT_METADATA_URL.to_string());
     let mut request = AuthorizationRequest::new(&redirect_uri)
         .with_client_name(CLIENT_NAME)
         .with_client_metadata_url(&metadata_url);
@@ -230,7 +230,9 @@ async fn await_callback(listener: &TcpListener) -> Result<Url> {
             .context("the OAuth callback is not a valid URL")?;
         if callback.path() != CALLBACK_PATH {
             let _ = socket
-                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
                 .await;
             continue;
         }
@@ -239,8 +241,14 @@ async fn await_callback(listener: &TcpListener) -> Result<Url> {
             .find(|(key, _)| key == "error")
             .map(|(_, value)| value.into_owned());
         let (title, text) = match &error {
-            None => ("Tableau sign-in complete.", "You can close this window and return to Persuader."),
-            Some(_) => ("Tableau sign-in failed.", "Return to Persuader for details."),
+            None => (
+                "Tableau sign-in complete.",
+                "You can close this window and return to Persuader.",
+            ),
+            Some(_) => (
+                "Tableau sign-in failed.",
+                "Return to Persuader for details.",
+            ),
         };
         let page = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
@@ -300,7 +308,9 @@ fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
 }
 
 fn env_value(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.trim().is_empty())
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
 }
 
 fn credentials_path() -> Result<PathBuf> {
@@ -310,7 +320,9 @@ fn credentials_path() -> Result<PathBuf> {
     let home = env_value("HOME")
         .or_else(|| env_value("USERPROFILE"))
         .context("cannot determine the home directory for the Tableau credential cache")?;
-    Ok(PathBuf::from(home).join(".persuader").join(CREDENTIALS_FILE))
+    Ok(PathBuf::from(home)
+        .join(".persuader")
+        .join(CREDENTIALS_FILE))
 }
 
 /// Persists rmcp's OAuth credentials (client id and tokens) as JSON.
@@ -393,7 +405,8 @@ mod tests {
     #[test]
     fn client_metadata_document_matches_the_defaults() {
         let document: serde_json::Value =
-            serde_json::from_str(include_str!("../../docs/oauth/client-metadata.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../docs/oauth/client-metadata.json"))
+                .unwrap();
         assert_eq!(document["client_id"], DEFAULT_CLIENT_METADATA_URL);
         let redirect = format!("http://{REDIRECT_HOST}:{DEFAULT_REDIRECT_PORT}{CALLBACK_PATH}");
         assert!(
@@ -412,8 +425,9 @@ mod tests {
         let store = FileCredentialStore::new(dir.path().join("nested").join(CREDENTIALS_FILE));
         assert!(store.load().await.unwrap().is_none());
 
-        let credentials = StoredCredentials::new("client-1".into(), None, vec!["read".into()], Some(42))
-            .with_issuer(Some("https://issuer".into()));
+        let credentials =
+            StoredCredentials::new("client-1".into(), None, vec!["read".into()], Some(42))
+                .with_issuer(Some("https://issuer".into()));
         store.save(credentials).await.unwrap();
         let loaded = store.load().await.unwrap().unwrap();
         assert_eq!(loaded.client_id, "client-1");
@@ -431,7 +445,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(CREDENTIALS_FILE);
         std::fs::write(&path, "{not json").unwrap();
-        assert!(FileCredentialStore::new(path).load().await.unwrap().is_none());
+        assert!(
+            FileCredentialStore::new(path)
+                .load()
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -440,7 +460,9 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let browser = tokio::spawn(async move {
             for target in ["/favicon.ico", "/callback?code=abc&state=xyz"] {
-                let mut socket = tokio::net::TcpStream::connect((REDIRECT_HOST, port)).await.unwrap();
+                let mut socket = tokio::net::TcpStream::connect((REDIRECT_HOST, port))
+                    .await
+                    .unwrap();
                 socket
                     .write_all(format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
                     .await
@@ -463,9 +485,13 @@ mod tests {
         let listener = TcpListener::bind((REDIRECT_HOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
-            let mut socket = tokio::net::TcpStream::connect((REDIRECT_HOST, port)).await.unwrap();
+            let mut socket = tokio::net::TcpStream::connect((REDIRECT_HOST, port))
+                .await
+                .unwrap();
             socket
-                .write_all(b"GET /callback?error=access_denied&error_description=nope HTTP/1.1\r\n\r\n")
+                .write_all(
+                    b"GET /callback?error=access_denied&error_description=nope HTTP/1.1\r\n\r\n",
+                )
                 .await
                 .unwrap();
             let mut response = Vec::new();

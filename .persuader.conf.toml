@@ -2,8 +2,9 @@
 #
 # Values here override the user configuration; command line options and
 # PERSUADER_* environment variables override both. The `[llm]` table is
-# liter-llm's `LlmConfig`, see config/persuader.toml for all keys.
-
+# liter-llm's `LlmConfig`, see config/persuader.conf.toml for all keys.
+mcp = true
+tableau = true
 [llm]
 # "lemonade/" routes the request to the provider defined below; liter-llm
 # strips the prefix, so the server receives the bare Lemonade model id.

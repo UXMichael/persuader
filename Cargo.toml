@@ -1,6 +1,6 @@
 [package]
 name = "Persuader"
-version = "0.5.1"
+version = "0.5.3"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -12,11 +12,11 @@ name = "persuader"
 path = "src/main.rs"
 
 [workspace]
-members = ["tableau"]
+members = ["src/mcp/tableau"]
 
 [dependencies]
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23.1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
@@ -25,12 +25,12 @@ http = "1"
 liter-llm = "3"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "rustls", "stream"] }
-rmcp = { version = "=3.13.0", default-features = false, features = ["client", "reqwest", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "which-command"] }
+rmcp = { version = "=3.15.0", default-features = false, features = ["client", "reqwest", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "which-command"] }
 roxmltree = "0.21"
 rustyline = "19"
 serde_json = "1"
 similar = "3"
-tableau = { path = "tableau" }
+tableau = { path = "src/mcp/tableau" }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 toml = "1"
 tree-sitter = "0.27"

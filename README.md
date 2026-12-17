@@ -68,23 +68,25 @@ cargo test
 
 Configuration files use [TOML](https://toml.io), like the [`liter-llm`](https://docs.rs/liter-llm/3.0.4)
 library. On first run, `persuader` creates a commented default config (a copy of
-[`config/persuader.toml`](config/persuader.toml)) in a user-writable directory:
+[`config/persuader.conf.toml`](config/persuader.conf.toml)) in a user-writable directory:
 
-| Platform | Default path                                                                                                   |
-|----------|----------------------------------------------------------------------------------------------------------------|
-| Linux    | `$XDG_CONFIG_HOME/persuader/.persuader.toml`, or `~/.config/persuader/.persuader.toml` when `XDG_CONFIG_HOME` is unset |
-| macOS    | `~/Library/Application Support/persuader/.persuader.toml`                                                      |
-| Windows  | `%APPDATA%\persuader\.persuader.toml`                                                                          |
+| Platform | Default path                                                                                                                     |
+|----------|----------------------------------------------------------------------------------------------------------------------------------|
+| Linux    | `$XDG_CONFIG_HOME/persuader/.persuader.conf.toml`, or `~/.config/persuader/.persuader.conf.toml` when `XDG_CONFIG_HOME` is unset |
+| macOS    | `~/Library/Application Support/persuader/.persuader.conf.toml`                                                                   |
+| Windows  | `%APPDATA%\persuader\.persuader.conf.toml`                                                                                       |
 
 The installed default can be edited without `sudo` or administrator access. `PERSUADER_RUST_CONFIG_DIR`
 can override the config directory on any platform. To create the file before the first normal run,
 use `persuader --init-config`; it prints the path and never overwrites an existing file.
 
-Each project can provide `.persuader.toml` at its Git root or in the current directory. If both are
+Each project can provide `.persuader.conf.toml` at its Git root or in the current directory. If both are
 present, the current-directory file wins. `--config PATH` loads that project config instead of the
 automatically discovered project files; the user default is still loaded underneath it. Tables are
 merged key by key. The precedence is command-line options, environment variables, project config, then
 user default config. Unsupported keys are ignored and are listed when verbose output is enabled.
+Files with the name used before 0.5.2, `.persuader.toml`, are still read wherever no
+`.persuader.conf.toml` exists; rename them at your convenience.
 
 Top-level keys are named like the command-line options (`map-tokens` sets `--map-tokens`). The `[llm]`
 table is liter-llm's own client configuration
@@ -340,7 +342,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 
 The model can call tools from [Model Context Protocol](https://modelcontextprotocol.io) servers in
 `code`, `ask` and `architect` modes. Configure servers under `[mcp_servers]` in the user config or a
-project `.persuader.toml` (project entries override user entries with the same name):
+project `.persuader.conf.toml` (project entries override user entries with the same name):
 
 ```toml
 [mcp_servers.fs] # stdio server, started as a child process
@@ -423,7 +425,7 @@ edit = true                            # false hides the editing tool (read-only
 ```
 
 The password is only read from the environment variable `PERSUADER_SAP_ADT_PASSWORD` (or
-`--sap-adt-password`), never from a config file, so a project `.persuader.toml` with the SAP
+`--sap-adt-password`), never from a config file, so a project `.persuader.conf.toml` with the SAP
 settings can be committed safely. persuader logs on at startup and prints a warning if the system is
 unreachable or the logon fails.
 
@@ -612,7 +614,7 @@ Zed, or VS Code through an ACP client extension.
 How it behaves:
 
 - All options work as usual. Pass them in `args` or `env` (`PERSUADER_*`), or keep them in the
-  config files: persuader reads the user config and the `.persuader.toml` of the directory the
+  config files: persuader reads the user config and the `.persuader.conf.toml` of the directory the
   editor starts it in (normally the project).
 - Every chat in the editor is a session with its own working directory, git repository and chat
   history. Files you attach or mention in the prompt are added to the chat.
@@ -714,7 +716,7 @@ tool calls (120 seconds when unset). `--encoding` and
 
 - `.persuader.chat.history.md`: a Markdown log of the conversation, in the current directory.
 - `~/.persuader.input.history`: the history of your prompts, used for arrow-key recall.
-- The per-user `.persuader.toml` described above, created on the first run.
+- The per-user `.persuader.conf.toml` described above, created on the first run.
 - The prompt files, only when you run `persuader --init-prompts`.
 
 You may want to add `.persuader*` to your `.gitignore`.
