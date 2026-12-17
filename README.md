@@ -652,6 +652,11 @@ classes, traits, and so on). It ranks files with PageRank over cross-file symbol
 references and sends the highest-ranked part of the map to the model within a token budget, which
 you set with `--map-tokens` (default 1024). Use `--map-tokens 0` to turn the map off.
 
+Definitions are found with tree-sitter for C, C++, Go, Java, JavaScript, Python, Rust and
+TypeScript. ABAP files (`*.abap`, as abapGit stores them) are read by a statement scanner that lists
+classes, interfaces, `METHODS` with their signature, `TYPES`, `CONSTANTS`, `FORM`s, function modules
+and reports; ABAP names match case-insensitively. Other files fall back to a simple regex.
+
 ## Git integration
 
 - The tool finds the repository that contains the current directory. Use `--no-git true` to work
@@ -764,6 +769,7 @@ src/
     history.rs     chat history summarization
   repo/            git integration
     map.rs         tree-sitter / regex tag extraction and PageRank repo map
+    map/abap.rs    ABAP definitions for the repo map (statement scanner)
   coders/          Coder loop and the diff / whole / udiff edit formats
   prompts.rs       prompt loading: built-in defaults and user prompt files
   prompts/         built-in prompt texts (*.txt), examples in prompts/examples/

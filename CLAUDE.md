@@ -68,7 +68,8 @@ src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over
                       (tool schemas + implementations, ported from vscode_abap_remote_fs), xml.rs
 src/mcp/tableau/      workspace crate `tableau` (own Cargo.toml): hosted Tableau MCP, OAuth 2.1 via
                       rmcp, FileCredentialStore, loopback login; used by src/mcp/mod.rs
-src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs)
+src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs),
+                      ABAP via a statement scanner (map/abap.rs)
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/live_tests.rs     #[ignore]d integration tests against real servers

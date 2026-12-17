@@ -1,9 +1,11 @@
 //! Repository map: a ranked, token-budgeted outline of the definitions in the repository.
 //!
 //! Definitions and references are extracted with tree-sitter tags queries for the compiled-in
-//! grammars (see the `lang-*` cargo features); other files fall back to a regex. Files are ranked
-//! with a personalized PageRank over "file A references a name defined in file B" edges, similar
-//! to aider's repo map.
+//! grammars (see the `lang-*` cargo features); ABAP files use a statement scanner (`abap.rs`),
+//! other files fall back to a regex. Files are ranked with a personalized PageRank over "file A
+//! references a name defined in file B" edges, similar to aider's repo map.
+
+mod abap;
 
 use anyhow::Result;
 use regex::Regex;
@@ -622,12 +624,18 @@ impl RepoMapCache {
     }
 }
 
-/// Identifiers and file names in a user message, used to personalize the ranking.
+/// Identifiers and file names in a user message, used to personalize the ranking. Identifiers
+/// with capitals are added in lowercase as well, because ABAP names are stored lowercased
+/// (`ZCL_FOO` in a message matches the class `zcl_foo`).
 pub fn mentioned_words(text: &str) -> HashSet<String> {
     let mut words: HashSet<String> = text
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .filter(|word| word.len() >= 3)
-        .map(str::to_string)
+        .flat_map(|word| {
+            let lower = word.to_ascii_lowercase();
+            let lower = (lower != word).then_some(lower);
+            std::iter::once(word.to_string()).chain(lower)
+        })
         .collect();
     words.extend(
         text.split_whitespace()
@@ -658,6 +666,9 @@ fn extract(path: &Path, file: &Path) -> FileTags {
     let Ok(source) = fs::read(path) else {
         return FileTags::default();
     };
+    if abap::is_abap(file) {
+        return abap::extract(&String::from_utf8_lossy(&source));
+    }
     Lang::from_path(file)
         .and_then(tags_config)
         .and_then(|config| extract_with_tree_sitter(&config, &source))
@@ -824,6 +835,41 @@ mod tests {
         let map = RepoMap::build(temp.path(), &["a.rs".into(), "b.rs".into()]).unwrap();
         assert!(map.tags.iter().any(|tag| tag.name == "Widget"));
         assert!(!map.render(100).is_empty());
+    }
+
+    #[test]
+    fn abap_map_nests_methods_under_classes_and_matches_names_case_insensitively() {
+        let temp = tempfile::tempdir().unwrap();
+        let files = vec![
+            write(
+                temp.path(),
+                "src/zcl_flight_store.clas.abap",
+                "CLASS zcl_flight_store DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS load_flights IMPORTING iv_carrier TYPE s_carr_id.\nENDCLASS.\nCLASS zcl_flight_store IMPLEMENTATION.\n  METHOD load_flights.\n  ENDMETHOD.\nENDCLASS.\n",
+            ),
+            write(
+                temp.path(),
+                "src/zflight_report.prog.abap",
+                "REPORT zflight_report.\nDATA(lo_store) = NEW ZCL_FLIGHT_STORE( ).\nlo_store->LOAD_FLIGHTS( 'LH' ).\n",
+            ),
+            write(
+                temp.path(),
+                "src/zcl_unused.clas.abap",
+                "CLASS zcl_unused DEFINITION.\nENDCLASS.\n",
+            ),
+        ];
+        let map = RepoMap::build(temp.path(), &files).unwrap();
+        let store = PathBuf::from("src/zcl_flight_store.clas.abap");
+        let unused = PathBuf::from("src/zcl_unused.clas.abap");
+        assert!(map.ranks[&store] > map.ranks[&unused]);
+
+        let rendered = map.render(1000);
+        assert!(
+            rendered.starts_with(
+                "src/zcl_flight_store.clas.abap:\n  CLASS zcl_flight_store DEFINITION PUBLIC\n    METHODS load_flights IMPORTING iv_carrier TYPE s_carr_id\n"
+            ),
+            "{rendered}"
+        );
+        assert!(mentioned_words("Fix ZCL_FLIGHT_STORE please").contains("zcl_flight_store"));
     }
 
     #[test]
