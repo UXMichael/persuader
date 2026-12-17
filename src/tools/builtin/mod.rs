@@ -3,6 +3,7 @@
 //! To add one, implement [`BuiltinTool`] and list it in [`all`].
 
 pub mod lsp;
+pub mod memory;
 pub mod offload;
 
 use super::ToolContext;
@@ -23,6 +24,7 @@ pub trait BuiltinTool: Send + Sync {
 pub fn all() -> &'static [&'static dyn BuiltinTool] {
     &[
         &offload::ReadOffloadedContext,
+        &memory::ReadMemory,
         &lsp::Diagnostics,
         &lsp::Definition,
         &lsp::References,

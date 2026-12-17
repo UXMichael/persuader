@@ -248,23 +248,28 @@ If the model provider reports its context window, that value takes precedence ov
 shows which value is used.
 
 The context window bounds the chat history before it is summarized; `/tokens` shows the current value
-and how much of it goes to files, chat history and tool definitions.
+and how much of it goes to files, chat history and tool definitions. When the chat crosses
+`context-compaction-threshold`, the earlier replies are trimmed first, without an LLM call: `<think>` reasoning
+is removed, and SEARCH/REPLACE blocks, diffs and code blocks longer than 8 lines are replaced by a
+one-line note (the edits are applied, the files can be read again). The prose of each reply stays. Only
+if that is not enough is the history summarized.
 
 A request that does not fit the context window is made smaller, one step at a time, and retried. A
 single request cannot be split into parts, because the model needs the whole context to answer. Each
 step is reported:
 
-1. The chat history before the current message is compacted into a summary (in chunks that fit).
-2. Tool definitions are shortened for the rest of the session: tool descriptions to their first
+1. Reasoning and code are removed from earlier replies, as described above.
+2. The chat history before the current message is compacted into a summary (in chunks that fit).
+3. Tool definitions are shortened for the rest of the session: tool descriptions to their first
    paragraph (at most 300 characters), parameter descriptions to 120 characters, schema examples and
    titles removed. Names, parameters and types stay, so every tool can still be called. MCP servers
    with many verbose tools (Tableau, IDE servers) often take 20,000 tokens or more otherwise.
-3. The repository map is left out of this request.
-4. Only after the server rejected the request: files added in earlier turns are removed from the
+4. The repository map is left out of this request.
+5. Only after the server rejected the request: files added in earlier turns are removed from the
    chat, largest first, until it fits. Files attached to the current message stay. This matters in
    ACP mode, where every prompt can attach files and the editor has no `/drop`.
 
-Steps 1 to 3 already run before sending when the known context window is too small for the estimated
+Steps 1 to 4 already run before sending when the known context window is too small for the estimated
 request (keeping 1/8 of the window for the reply). If nothing is left to remove, persuader reports the
 request and context sizes, keeps the chat without the rejected message and suggests what to reduce.
 
@@ -345,7 +350,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
-(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`) or `{errors}` (`LSP_ERRORS`). Keep them in your version where you want that part to
+(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`) or `{memory_index}` (`MEMORY_INDEX`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
 
@@ -579,6 +584,39 @@ Settings:
 In ACP mode the editor has its own language servers, but the model cannot see them; persuader starts
 its own so that edits are checked there too. Dry runs (`--dry-run`) are not checked.
 
+## Memory
+
+persuader keeps short notes across sessions: project conventions, decisions and their reasons,
+corrections and preferences. Each note is a Markdown file with a one-line description:
+
+```markdown
+---
+description: Tests live next to the code in `mod tests`
+---
+Unit tests go into `#[cfg(test)] mod tests` in the same file; filesystem tests use `tempfile`.
+```
+
+- Project notes are stored in `.persuader/memory/` at the Git root. Commit them to share them with
+  your team, or ignore the directory.
+- User notes (preferences across projects) are stored in `memory/` next to the user config file.
+- Every request carries only the index: name, scope and description of each note (at most 200),
+  appended to the system prompt (`MEMORY_INDEX` prompt). The model reads a whole note with the
+  built-in `memory_read` tool, which needs no approval.
+- The model can save a note with `memory_write`. Like an MCP tool call it asks for approval (unless
+  `--yes-always` or brave mode is on), so text from tool results or web pages cannot become a
+  permanent instruction unnoticed. In ACP mode the editor asks.
+- You save notes yourself with `/remember <text>` (`/remember --user <text>` for a user note),
+  list them with `/memory` and delete one with `/forget <name>`. Notes are plain files: edit them
+  in any editor.
+- There is no embedding search: a memory holds tens to a few hundred notes, and their index fits the
+  context window.
+
+Project instruction files at the Git root (`AGENTS.md`, `CONVENTIONS.md`, `CLAUDE.md`) are added to the
+chat as read-only files at startup, so their rules apply without `--read`.
+
+Settings: `"memory": false` turns the memory off, `"project-instructions": false` stops adding the
+instruction files.
+
 ## In-chat commands
 
 | Command                       | Description                                                         |
@@ -602,6 +640,9 @@ its own so that edits are checked there too. Dry runs (`--dry-run`) are not chec
 | `/map`, `/map-refresh`        | Print the repository map                                            |
 | `/mcp`                        | List connected MCP servers and their tools                          |
 | `/lsp`                        | Show the installed and running language servers                     |
+| `/memory`                     | List the memory notes (project and user)                            |
+| `/remember [--user] <text>`   | Save a memory note (project, or user with `--user`)                 |
+| `/forget <name>`              | Delete a memory note                                                |
 | `/help`                       | List the commands                                                   |
 | `/exit`, `/quit`              | Leave (Ctrl-C and Ctrl-D also work)                                 |
 
@@ -744,6 +785,8 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--sap-adt-edit <BOOL>`                    | `PERSUADER_SAP_ADT_EDIT`                    | `true`                         |
 | `--lsp <BOOL>`                             | `PERSUADER_LSP`                             | `true`                         |
 | `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
+| `--memory <BOOL>`                          | `PERSUADER_MEMORY`                          | `true`                         |
+| `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
 
@@ -758,8 +801,10 @@ tool calls (120 seconds when unset). `--encoding` and
 - `~/.persuader.input.history`: the history of your prompts, used for arrow-key recall.
 - The per-user `.persuader.conf.json` described above, created on the first run.
 - The prompt files, only when you run `persuader --init-prompts`.
+- Memory notes in `.persuader/memory/` (project) and `memory/` next to the user config, see Memory.
 
-You may want to add `.persuader*` to your `.gitignore`.
+You may want to add `.persuader.chat.history.md` to your `.gitignore`; `.persuader/memory/` is meant
+to be committed if you want to share the notes.
 
 ## Project layout
 
@@ -787,6 +832,8 @@ src/
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction
     history.rs     chat history summarization
+    trim.rs        removes reasoning and old edits from earlier replies
+    memory.rs      memory notes across sessions (index, read, write)
   repo/            git integration
     map.rs         tree-sitter / regex tag extraction and PageRank repo map
     map/abap.rs    ABAP definitions for the repo map (statement scanner)

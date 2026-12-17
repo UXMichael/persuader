@@ -112,6 +112,7 @@ impl SessionFactory for AgentSetup {
         )
         .await;
         crate::setup_lsp(args, &mut coder, &|warning| eprintln!("Warning: {warning}"));
+        crate::setup_memory(args, &mut coder);
         for file in &args.files {
             coder.add_file(file, false);
         }

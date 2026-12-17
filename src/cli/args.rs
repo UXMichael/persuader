@@ -147,6 +147,15 @@ pub struct Args {
     /// `lsp_*` navigation tools. Servers start on first use of a language.
     #[arg(long, env = "PERSUADER_LSP", default_value_t = true, action = ArgAction::Set)]
     pub lsp: bool,
+    /// Keep notes across sessions (`.persuader/memory/`, user `memory/`):
+    /// the index goes with every request, `memory_read` reads a note,
+    /// `memory_write` saves one after approval.
+    #[arg(long, env = "PERSUADER_MEMORY", default_value_t = true, action = ArgAction::Set)]
+    pub memory: bool,
+    /// Add AGENTS.md, CONVENTIONS.md and CLAUDE.md from the Git root to the
+    /// chat as read-only files.
+    #[arg(long, env = "PERSUADER_PROJECT_INSTRUCTIONS", default_value_t = true, action = ArgAction::Set)]
+    pub project_instructions: bool,
     /// Seconds to wait for a language server to start or finish checking an edit.
     #[arg(long, env = "PERSUADER_LSP_TIMEOUT", default_value_t = crate::lsp::DEFAULT_TIMEOUT_SECS)]
     pub lsp_timeout: u64,

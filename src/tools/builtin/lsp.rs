@@ -364,6 +364,7 @@ mod tests {
             offload: &store,
             lsp: Some(&manager),
             root,
+            memory: None,
         };
         assert!(Definition.available(&context));
         let found = Definition
@@ -424,6 +425,7 @@ mod tests {
             offload: &store,
             lsp: None,
             root,
+            memory: None,
         };
         assert!(!Definition.available(&disabled));
         manager.shutdown().await;

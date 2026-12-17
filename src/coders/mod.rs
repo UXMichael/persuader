@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::spinner::{Spinner, ThinkFilter};
 use crate::context::history::ChatSummary;
+use crate::context::memory::MemoryStore;
 use crate::context::{
     self, DEFAULT_COMPACTION_THRESHOLD, DEFAULT_OFFLOAD_TOKENS, OffloadStore, PREVIEW_TOKENS,
     READ_TOOL, evict_stale_tool_context, offload_reference,
@@ -210,6 +211,8 @@ pub struct Coder {
     /// The repository map is left out of the current turn to fit the context
     /// window.
     skip_repo_map: bool,
+    /// Notes kept across sessions; `None` when memory is disabled.
+    pub memory: Option<MemoryStore>,
 }
 
 impl Coder {
@@ -262,6 +265,7 @@ impl Coder {
             new_files: HashSet::new(),
             turn_files: HashSet::new(),
             skip_repo_map: false,
+            memory: None,
         }
     }
 
@@ -383,6 +387,21 @@ impl Coder {
             system.push_str("\n\n");
             system.push_str(&reminder);
         }
+        let memory_index = self
+            .memory
+            .as_ref()
+            .map(MemoryStore::index)
+            .unwrap_or_default();
+        if !memory_index.is_empty() {
+            system.push_str("\n\n");
+            system.push_str(
+                prompts::MEMORY_INDEX
+                    .text()
+                    .trim_end()
+                    .replace("{memory_index}", &memory_index)
+                    .as_str(),
+            );
+        }
         let mut messages = vec![ChatMessage::new("system", system)];
         let examples = prompts::examples(&self.model.edit_format, &self.chat_mode, "```");
         if self.model.examples_as_sys_msg && !examples.is_empty() {
@@ -484,6 +503,16 @@ impl Coder {
         self.messages.push(ChatMessage::new("user", user_text));
         let mut last_error = None;
         let mut compacted = false;
+        if turn_start > 0 && self.exceeds_compaction_limit() {
+            let saved = self.trim_history(turn_start);
+            if saved > 0 {
+                self.notices.push(format!(
+                    "The chat reached {:.0}% of the context window ({} tokens); reasoning and code of earlier replies were removed from the history (about {saved} tokens).",
+                    self.compaction_threshold * 100.0,
+                    self.model.context_window
+                ));
+            }
+        }
         if turn_start > 0 && self.exceeds_compaction_limit() {
             match self.compact_history(turn_start).await {
                 Ok(kept) => {
@@ -665,10 +694,11 @@ impl Coder {
 
     /// Makes the next request smaller, one step per call, cheapest loss
     /// first:
-    /// 1. compact the chat history before the current turn into a summary,
-    /// 2. shorten the tool definitions (kept for the session),
-    /// 3. leave the repository map out of this turn,
-    /// 4. with `drop_files`: remove files of earlier turns from the chat,
+    /// 1. remove reasoning and code from earlier replies (no LLM call),
+    /// 2. compact the chat history before the current turn into a summary,
+    /// 3. shorten the tool definitions (kept for the session),
+    /// 4. leave the repository map out of this turn,
+    /// 5. with `drop_files`: remove files of earlier turns from the chat,
     ///    largest first, until the estimate fits.
     ///
     /// A single request cannot be split: the model needs the whole context to
@@ -680,6 +710,15 @@ impl Coder {
         drop_files: bool,
     ) -> bool {
         let window = self.model.context_window;
+        if !*compacted && *turn_start > 0 {
+            let saved = self.trim_history(*turn_start);
+            if saved > 0 {
+                self.notices.push(format!(
+                    "The request did not fit the context window ({window} tokens); reasoning and code of earlier replies were removed from the history (about {saved} tokens)."
+                ));
+                return true;
+            }
+        }
         if !*compacted && *turn_start > 0 {
             *compacted = true;
             match self.compact_history(*turn_start).await {
@@ -758,6 +797,14 @@ impl Coder {
         true
     }
 
+    /// Removes reasoning and code from the replies before `turn_start`
+    /// ([`context::trim`]); returns the estimated provider tokens saved.
+    fn trim_history(&mut self, turn_start: usize) -> usize {
+        let end = turn_start.min(self.messages.len());
+        let saved = context::trim::trim_history(&mut self.messages[..end]);
+        self.real_tokens(saved)
+    }
+
     /// Replaces the messages before `turn_start` by a summary and returns the
     /// new start index of the current turn.
     pub async fn compact_history(&mut self, turn_start: usize) -> Result<usize> {
@@ -834,6 +881,7 @@ impl Coder {
             offload: &self.offload,
             lsp: self.lsp.as_deref(),
             root: &self.root,
+            memory: self.memory.as_ref(),
         });
         if self.compact_tool_specs {
             specs.iter().map(ToolSpec::compacted).collect()
@@ -1049,6 +1097,7 @@ impl Coder {
                         offload: &self.offload,
                         lsp: self.lsp.as_deref(),
                         root: &self.root,
+                        memory: self.memory.as_ref(),
                     };
                     if let Some(observer) = &self.observer {
                         observer.tool_call(call, &self.tools.display_name(&call.name));

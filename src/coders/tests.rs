@@ -339,6 +339,39 @@ async fn send_compacts_proactively_when_the_new_turn_crosses_the_threshold() {
 }
 
 #[tokio::test]
+async fn reasoning_and_old_edits_are_trimmed_before_the_history_is_summarized() {
+    let backend = Arc::new(MockBackend::new(["Answer."]));
+    let mut coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.messages.push(ChatMessage::new("user", "earlier"));
+    let edit = format!(
+        "<think>{}</think>\nI changed it.\n\nsrc/a.rs\n```\n<<<<<<< SEARCH\n{}=======\nnew\n>>>>>>> REPLACE\n```",
+        "reasoning ".repeat(400),
+        "old line\n".repeat(100)
+    );
+    coder.messages.push(ChatMessage::new("assistant", &edit));
+    let trimmed = messages_tokens(&coder.format_messages()) - estimate_tokens(&edit)
+        + estimate_tokens(&crate::context::trim::trim_reply(&edit));
+    coder.compaction_threshold = 0.85;
+    coder.model.context_window = ((trimmed + 100) as f64 / 0.85) as usize;
+
+    assert_eq!(coder.send("next").await.unwrap(), "Answer.");
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1, "no summary request was needed");
+    let earlier = &coder.messages[1].content;
+    assert!(earlier.starts_with("I changed it.\n\nsrc/a.rs\n["));
+    assert!(!earlier.contains("reasoning") && !earlier.contains("old line"));
+    assert_eq!(coder.messages[0].content, "earlier");
+    assert!(coder.notices[0].contains("reasoning and code of earlier replies"));
+}
+
+#[tokio::test]
 async fn token_estimates_are_calibrated_from_reported_usage() {
     let backend = Arc::new(MockBackend::with_responses([LlmResponse {
         text: "ok".into(),
@@ -923,4 +956,92 @@ async fn oversized_tool_definitions_are_shortened_before_sending() {
     assert_eq!(tools.len(), 1);
     assert!(tool_specs_tokens(&tools[0]) < full / 4);
     assert_eq!(tools[0].len(), 20);
+}
+
+fn memory_coder(
+    backend: Arc<MockBackend>,
+    approver: Box<dyn ToolApprover>,
+) -> (tempfile::TempDir, Coder) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.tools.approver = approver;
+    coder.memory = Some(MemoryStore::new(
+        Some(temp.path().join("project")),
+        Some(temp.path().join("user")),
+    ));
+    (temp, coder)
+}
+
+fn memory_write_reply() -> LlmResponse {
+    LlmResponse {
+        tool_calls: vec![ToolCallRequest {
+            id: "call_1".into(),
+            name: crate::context::memory::WRITE_TOOL.into(),
+            arguments: r#"{"name": "test-layout", "description": "Tests live next to the code", "content": "Use mod tests."}"#.into(),
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn memory_writes_need_approval_and_the_index_reaches_the_system_prompt() {
+    let backend = Arc::new(MockBackend::with_responses([
+        memory_write_reply(),
+        text_reply("Not saved."),
+    ]));
+    let (_temp, mut coder) = memory_coder(backend.clone(), Box::new(DenyTools));
+    coder.send("remember the test layout").await.unwrap();
+    let store = coder.memory.clone().unwrap();
+    assert!(store.notes().is_empty());
+    let declined = backend.requests.lock().unwrap()[1]
+        .iter()
+        .any(|message| message.content == TOOL_DECLINED);
+    assert!(declined);
+    // Both memory tools are offered while memory is enabled.
+    let names: Vec<String> = backend.tool_requests.lock().unwrap()[0]
+        .iter()
+        .map(|spec| spec.name.clone())
+        .collect();
+    assert!(names.contains(&"memory_read".to_string()));
+    assert!(names.contains(&"memory_write".to_string()));
+
+    let backend = Arc::new(MockBackend::with_responses([
+        memory_write_reply(),
+        text_reply("Saved."),
+        text_reply("Answer."),
+    ]));
+    let (_temp, mut coder) = memory_coder(backend.clone(), Box::new(AllowTools));
+    coder.send("remember the test layout").await.unwrap();
+    assert_eq!(coder.memory.as_ref().unwrap().notes().len(), 1);
+    coder.send("next question").await.unwrap();
+    let requests = backend.requests.lock().unwrap();
+    let system = &requests.last().unwrap()[0].content;
+    assert!(
+        system.contains("- test-layout (project): Tests live next to the code"),
+        "{system}"
+    );
+}
+
+#[test]
+fn without_memory_no_memory_tools_or_index_are_sent() {
+    let coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(MockBackend::new(Vec::<String>::new())),
+        None,
+    );
+    assert!(
+        !coder
+            .tool_specs()
+            .iter()
+            .any(|spec| spec.name.starts_with("memory_"))
+    );
+    assert!(!coder.format_messages()[0].content.contains("# Memory"));
 }

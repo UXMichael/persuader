@@ -60,8 +60,10 @@ src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats e
 src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
                       metadata download/cache + server context probing (model_info.rs)
-src/context/          OffloadStore: large tool output offloaded to files, history summarization
-src/tools/            Toolbox = built-in tools (no approval) + external ToolExecutor (MCP, approval)
+src/context/          OffloadStore: large tool output offloaded to files, history summarization;
+                      memory.rs: notes across sessions (.persuader/memory/, user memory/)
+src/tools/            Toolbox = built-in tools (no approval) + memory_write (approval) + external
+                      ToolExecutor (MCP, approval)
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(); lsp.rs = lsp_* tools
 src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull diagnostics, fake server
                       for tests), config.rs (built-in server list, [lsp_servers]), LspManager (mod.rs):
@@ -126,8 +128,10 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 
 ## Safety rules for this codebase
 
-- Never weaken tool-call approval: external (MCP) tools must ask unless `--yes-always` or brave mode
-  is on, and suggested shell commands always ask, even with `--yes-always`.
+- Never weaken tool-call approval: external (MCP) tools and `memory_write` must ask unless
+  `--yes-always` or brave mode is on, and suggested shell commands always ask, even with
+  `--yes-always`. Memory notes persist into every later session, so a write without approval
+  would let injected text from tool results become a permanent instruction.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
   report through `Coder::observer` or stderr.
 - Auto-commits must commit only the paths persuader changed and preserve the user's other staged

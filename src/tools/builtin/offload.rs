@@ -75,6 +75,7 @@ mod tests {
             offload: store,
             lsp: None,
             root: std::path::Path::new("."),
+            memory: None,
         }
     }
 

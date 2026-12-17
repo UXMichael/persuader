@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::cli::io::InputOutput;
 use crate::cli::shell::{add_output_to_chat, run_shell_command};
 use crate::coders::Coder;
+use crate::context::memory::{self, Scope};
 use crate::llm::ChatMessage;
 use crate::llm::models::ModelSettings;
 use crate::prompts::ADDED_FILES;
@@ -76,7 +77,7 @@ pub fn handle_command(
 ) -> Result<bool> {
     match name {
         "exit" | "quit" => return Ok(true),
-        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /lsp /brave /help /exit"),
+        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /lsp /memory /remember /forget /brave /help /exit"),
         "add" | "read-only" => {
             let paths = expand_paths(&coder.root, arguments);
             if paths.is_empty() { io.tool_warning("No matching files were found."); }
@@ -115,6 +116,43 @@ pub fn handle_command(
                 io.tool_output(&format!("{}{marker}", relative.display()));
             }
         }
+        "memory" => match &coder.memory {
+            None => io.tool_warning("Memory is disabled (--memory false)."),
+            Some(store) => {
+                let notes = store.notes();
+                if notes.is_empty() { io.tool_output("No memory notes yet; save one with /remember <text>."); }
+                for note in notes {
+                    io.tool_output(&format!("{} ({}): {}  [{}]", note.name, note.scope.name(), note.description, note.path.display()));
+                }
+            }
+        },
+        "remember" => match &coder.memory {
+            None => io.tool_warning("Memory is disabled (--memory false)."),
+            Some(store) => {
+                let (scope, text) = match arguments.trim().strip_prefix("--user") {
+                    Some(rest) => (Scope::User, rest.trim()),
+                    None => (Scope::Project, arguments.trim()),
+                };
+                if text.is_empty() {
+                    io.tool_warning("Usage: /remember [--user] <text>");
+                } else {
+                    let name = memory::name_from_text(text);
+                    let description = text.lines().next().unwrap_or(text);
+                    match store.write(scope, &name, description, text) {
+                        Ok(path) => io.tool_output(&format!("Saved the {} note `{name}` to {}.", scope.name(), path.display())),
+                        Err(error) => io.tool_warning(&format!("Could not save the note: {error:#}")),
+                    }
+                }
+            }
+        },
+        "forget" => match &coder.memory {
+            None => io.tool_warning("Memory is disabled (--memory false)."),
+            Some(_) if arguments.trim().is_empty() => io.tool_warning("Usage: /forget <name> (see /memory)"),
+            Some(store) => match store.remove(arguments.trim(), None) {
+                Ok(path) => io.tool_output(&format!("Deleted {}.", path.display())),
+                Err(error) => io.tool_warning(&format!("{error:#}")),
+            },
+        },
         "clear" => coder.reset(),
         "reset" => { coder.reset(); coder.files.clear(); coder.read_only_files.clear(); }
         "tokens" => io.tool_output(&format!(

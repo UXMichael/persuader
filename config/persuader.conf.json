@@ -34,6 +34,8 @@
     "show-diffs": false,
     "git-commit-verify": true,
     "mcp": true,
+    "memory": true,
+    "project-instructions": true,
     "lsp": true,
     "lsp-timeout": 30,
     "max-tool-calls": 10,

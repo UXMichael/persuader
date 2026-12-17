@@ -27,6 +27,7 @@ use cli::errors::describe_send_error;
 use cli::io::InputOutput;
 use cli::shell::{add_output_to_chat, run_shell_command};
 use coders::Coder;
+use context::memory::{MemoryStore, PROJECT_INSTRUCTION_FILES};
 use llm::models::ModelSettings;
 use llm::{ChatMessage, LiterBackend, connection, model_info};
 use prompts::RUN_OUTPUT;
@@ -139,6 +140,26 @@ fn configure_coder(coder: &mut Coder, args: &Args) {
     coder.max_tool_calls = args.max_tool_calls;
     coder.compaction_threshold = args.context_compaction_threshold;
     coder.tool_offload_tokens = args.tool_offload_tokens;
+}
+
+/// Sets up the memory and adds the project instruction files, as configured.
+fn setup_memory(args: &Args, coder: &mut Coder) {
+    let root = coder
+        .repo
+        .as_ref()
+        .map(|repo| repo.root.clone())
+        .unwrap_or_else(|| coder.root.clone());
+    if args.memory {
+        coder.memory = Some(MemoryStore::for_project(&root));
+    }
+    if args.project_instructions {
+        for name in PROJECT_INSTRUCTION_FILES {
+            let path = root.join(name);
+            if path.is_file() {
+                coder.add_file(&path, true);
+            }
+        }
+    }
 }
 
 async fn shutdown_mcp(coder: &mut Coder) {
@@ -330,6 +351,7 @@ async fn run() -> Result<()> {
     )
     .await;
     setup_lsp(&args, &mut coder, &|warning| io.tool_warning(warning));
+    setup_memory(&args, &mut coder);
     for file in &args.files {
         coder.add_file(file, false);
     }

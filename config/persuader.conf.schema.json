@@ -203,7 +203,7 @@
       "default": 0
     },
     "context-compaction-threshold": {
-      "description": "Fraction of the context window at which old tool output is offloaded and the chat history is summarized. --context-compaction-threshold / PERSUADER_CONTEXT_COMPACTION_THRESHOLD.",
+      "description": "Fraction of the context window at which old tool output is offloaded, reasoning and old edit blocks are removed from earlier replies and, if that is not enough, the chat history is summarized. --context-compaction-threshold / PERSUADER_CONTEXT_COMPACTION_THRESHOLD.",
       "type": "number",
       "exclusiveMinimum": 0,
       "maximum": 1,
@@ -239,6 +239,16 @@
       "type": "integer",
       "minimum": 0,
       "default": 10
+    },
+    "memory": {
+      "description": "Keep notes across sessions: project notes in .persuader/memory/ at the Git root, user notes in memory/ next to the user config. The index goes with every request; the model reads notes with memory_read and saves them with memory_write after approval. --memory / PERSUADER_MEMORY.",
+      "type": "boolean",
+      "default": true
+    },
+    "project-instructions": {
+      "description": "Add AGENTS.md, CONVENTIONS.md and CLAUDE.md from the Git root to the chat as read-only files. --project-instructions / PERSUADER_PROJECT_INSTRUCTIONS.",
+      "type": "boolean",
+      "default": true
     },
     "lsp": {
       "description": "Check every edit with the installed language servers (rust-analyzer, typescript-language-server, abaplint, pyright, gopls, clangd, ...) and send new errors back to the model; also enables the lsp_* navigation tools. --lsp / PERSUADER_LSP.",

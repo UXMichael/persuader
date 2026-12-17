@@ -7,6 +7,8 @@
 //!   language servers about the code (definition, references, ...). They are local,
 //!   read-only and trusted, so they run without asking for approval, and they
 //!   are available whether or not MCP servers are connected.
+//! - **Memory writes** (`memory_write`) are local but change what every later
+//!   session sees, so they need the approval of the [`ToolApprover`] too.
 //! - **External tools** come from a [`ToolExecutor`], normally the
 //!   [`McpManager`](crate::mcp::McpManager). Every call needs the approval of
 //!   the [`ToolApprover`].
@@ -20,6 +22,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use crate::context::OffloadStore;
+use crate::context::memory::MemoryStore;
 use crate::llm::ToolSpec;
 use crate::lsp::LspManager;
 
@@ -33,6 +36,8 @@ pub struct ToolContext<'a> {
     pub lsp: Option<&'a LspManager>,
     /// Workspace root that relative paths in tool arguments refer to.
     pub root: &'a std::path::Path,
+    /// Notes kept across sessions, when memory is enabled.
+    pub memory: Option<&'a MemoryStore>,
 }
 
 /// A provider of external tools, such as the connected MCP servers.

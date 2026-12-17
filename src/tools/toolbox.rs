@@ -2,6 +2,7 @@
 
 use super::builtin;
 use super::{DenyTools, TOOL_DECLINED, ToolApprover, ToolContext, ToolExecutor};
+use crate::context::memory::WRITE_TOOL;
 use crate::llm::{ToolCallRequest, ToolSpec};
 
 /// Built-in tools plus the external tools of an optional [`ToolExecutor`].
@@ -36,6 +37,9 @@ impl Toolbox {
                 .filter(|tool| tool.available(context))
                 .map(|tool| tool.spec()),
         );
+        if context.memory.is_some() {
+            specs.push(builtin::memory::write_spec());
+        }
         specs
     }
 
@@ -57,6 +61,13 @@ impl Toolbox {
     pub async fn call(&self, context: &ToolContext<'_>, call: &ToolCallRequest) -> String {
         if let Some(tool) = builtin::find(&call.name).filter(|tool| tool.available(context)) {
             return tool.call(context, &call.arguments).await;
+        }
+        if call.name == WRITE_TOOL && context.memory.is_some() {
+            // Local, but it changes every later session: ask like for MCP tools.
+            if !self.approver.approve(WRITE_TOOL, &call.arguments).await {
+                return TOOL_DECLINED.to_string();
+            }
+            return builtin::memory::write(context, &call.arguments);
         }
         let Some((mcp, display)) = self
             .mcp

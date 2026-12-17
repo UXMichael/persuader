@@ -4,12 +4,17 @@
 //! 1. Large tool results are offloaded to files and replaced by a preview.
 //! 2. When the request approaches the context window, stale tool results and
 //!    large tool call arguments are offloaded as well.
-//! 3. Before the history is summarized, the full transcript is preserved.
+//! 3. Before the history is summarized, reasoning and old edit blocks are
+//!    removed from earlier replies without an LLM call ([`trim`]); only if
+//!    that is not enough the history is summarized, after the full
+//!    transcript was preserved.
 //!
 //! Offloaded content can be read back by the model with the built-in
 //! [`READ_TOOL`] tool (`crate::tools::builtin::offload`), so nothing is lost by compressing the context.
 
 pub mod history;
+pub mod memory;
+pub mod trim;
 
 use crate::llm::ChatMessage;
 use crate::utils::estimate_tokens;
