@@ -86,7 +86,7 @@ impl SessionFactory for TestSessions {
         };
         let mut coder = Coder::new(
             cwd.to_path_buf(),
-            ModelSettings::from_name("sonnet", None, Some("diff")),
+            ModelSettings::from_name("sonnet", Some("diff")),
             backend,
             None,
         );

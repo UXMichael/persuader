@@ -35,6 +35,7 @@
     "git-commit-verify": true,
     "mcp": true,
     "memory": true,
+    "memory-embedding-model": "ParaphraseMLMiniLML12V2Q",
     "project-instructions": true,
     "lsp": true,
     "lsp-timeout": 30,

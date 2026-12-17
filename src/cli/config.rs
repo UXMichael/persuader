@@ -561,11 +561,12 @@ unknown_key = 1
     }
 
     #[test]
-    fn removed_provider_credential_options_are_unknown() {
+    fn removed_options_are_unknown() {
         for flag in [
             "--openai-api-key",
             "--openai-api-base",
             "--anthropic-api-key",
+            "--weak-model",
         ] {
             assert!(
                 Args::try_parse_from(["persuader", flag, "x"]).is_err(),

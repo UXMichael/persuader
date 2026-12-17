@@ -1,7 +1,6 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelSettings {
     pub name: String,
-    pub weak_model: String,
     pub edit_format: String,
     pub context_window: usize,
     pub editor_model: String,
@@ -17,7 +16,6 @@ pub struct ModelSettings {
 struct ModelDefaults {
     name: &'static str,
     edit_format: &'static str,
-    weak_model: &'static str,
     use_repo_map: bool,
     lazy: bool,
     overeager: bool,
@@ -29,7 +27,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "anthropic/claude-sonnet-4-6",
         edit_format: "diff",
-        weak_model: "anthropic/claude-haiku-4-5",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -39,7 +36,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "anthropic/claude-opus-4-7",
         edit_format: "diff",
-        weak_model: "anthropic/claude-haiku-4-5",
         use_repo_map: true,
         lazy: false,
         overeager: true,
@@ -49,7 +45,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "anthropic/claude-haiku-4-5",
         edit_format: "diff",
-        weak_model: "anthropic/claude-haiku-4-5",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -59,7 +54,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "anthropic/claude-3-7-sonnet-latest",
         edit_format: "diff",
-        weak_model: "anthropic/claude-3-5-haiku-latest",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -69,7 +63,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "anthropic/claude-3-opus-latest",
         edit_format: "diff",
-        weak_model: "anthropic/claude-3-5-haiku-latest",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -79,7 +72,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gpt-4o",
         edit_format: "diff",
-        weak_model: "gpt-4o-mini",
         use_repo_map: true,
         lazy: true,
         overeager: false,
@@ -89,7 +81,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gpt-4o-mini",
         edit_format: "whole",
-        weak_model: "gpt-4o-mini",
         use_repo_map: true,
         lazy: true,
         overeager: false,
@@ -99,7 +90,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gpt-4.1",
         edit_format: "diff",
-        weak_model: "gpt-4.1-mini",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -109,7 +99,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gpt-4.1-mini",
         edit_format: "diff",
-        weak_model: "gpt-4.1-mini",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -119,7 +108,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "o1-mini",
         edit_format: "diff",
-        weak_model: "gpt-4o-mini",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -129,7 +117,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "o3-mini",
         edit_format: "diff",
-        weak_model: "gpt-4o-mini",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -139,7 +126,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "deepseek/deepseek-chat",
         edit_format: "diff",
-        weak_model: "deepseek/deepseek-chat",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -149,7 +135,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "deepseek/deepseek-reasoner",
         edit_format: "diff",
-        weak_model: "deepseek/deepseek-chat",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -159,7 +144,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gemini/gemini-flash-latest",
         edit_format: "diff-fenced",
-        weak_model: "gemini/gemini-flash-latest",
         use_repo_map: true,
         lazy: false,
         overeager: true,
@@ -169,7 +153,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gemini/gemini-2.5-pro",
         edit_format: "diff-fenced",
-        weak_model: "gemini/gemini-2.5-flash",
         use_repo_map: true,
         lazy: false,
         overeager: true,
@@ -179,7 +162,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gemini/gemini-3-pro-preview",
         edit_format: "diff-fenced",
-        weak_model: "gemini/gemini-2.5-flash",
         use_repo_map: true,
         lazy: false,
         overeager: true,
@@ -189,7 +171,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gemini/gemini-2.5-flash-lite",
         edit_format: "diff-fenced",
-        weak_model: "gemini/gemini-2.5-flash-lite",
         use_repo_map: true,
         lazy: false,
         overeager: true,
@@ -199,7 +180,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "xai/grok-3-beta",
         edit_format: "diff",
-        weak_model: "xai/grok-3-beta",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -209,7 +189,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gpt-4-0613",
         edit_format: "diff",
-        weak_model: "gpt-4o-mini",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -219,7 +198,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gpt-4-1106-preview",
         edit_format: "udiff",
-        weak_model: "gpt-4o-mini",
         use_repo_map: true,
         lazy: true,
         overeager: false,
@@ -229,7 +207,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "gpt-3.5-turbo",
         edit_format: "whole",
-        weak_model: "gpt-4o-mini",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -239,7 +216,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "openrouter/anthropic/claude-sonnet-4-6",
         edit_format: "diff",
-        weak_model: "openrouter/anthropic/claude-haiku-4-5",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -249,7 +225,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "openrouter/openrouter/quasar-alpha",
         edit_format: "diff",
-        weak_model: "openrouter/openrouter/quasar-alpha",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -259,7 +234,6 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
     ModelDefaults {
         name: "openrouter/openrouter/optimus-alpha",
         edit_format: "diff",
-        weak_model: "openrouter/openrouter/optimus-alpha",
         use_repo_map: true,
         lazy: false,
         overeager: false,
@@ -381,13 +355,12 @@ fn fallback_context_window(model: &str) -> usize {
 }
 
 impl ModelSettings {
-    pub fn from_name(name: &str, weak: Option<&str>, format: Option<&str>) -> Self {
-        Self::from_name_with_options(name, weak, format, None, None, None, None)
+    pub fn from_name(name: &str, format: Option<&str>) -> Self {
+        Self::from_name_with_options(name, format, None, None, None, None)
     }
 
     pub fn from_name_with_options(
         name: &str,
-        weak: Option<&str>,
         format: Option<&str>,
         editor_model: Option<&str>,
         editor_format: Option<&str>,
@@ -397,10 +370,6 @@ impl ModelSettings {
         let name = resolve_model(name);
         let defaults = find_defaults(&name);
         let default_edit_format = defaults.map_or("whole", |settings| settings.edit_format);
-        let default_weak_model = defaults.map_or(name.as_str(), |settings| settings.weak_model);
-        let weak_model = weak
-            .map(resolve_model)
-            .unwrap_or_else(|| resolve_model(default_weak_model));
         let edit_format = format.unwrap_or(default_edit_format).to_string();
         let editor_defaults = find_editor_defaults(&name);
         let editor_model = editor_model.map(resolve_model).unwrap_or_else(|| {
@@ -415,7 +384,6 @@ impl ModelSettings {
         let context_window = context_window(&name);
         Self {
             name,
-            weak_model,
             edit_format,
             context_window,
             editor_model,
@@ -491,24 +459,22 @@ mod tests {
 
     #[test]
     fn resolves_settings_and_unknown_model_fallbacks() {
-        let sonnet = ModelSettings::from_name("sonnet", None, None);
+        let sonnet = ModelSettings::from_name("sonnet", None);
         assert_eq!(sonnet.edit_format, "diff");
-        assert_eq!(sonnet.weak_model, "anthropic/claude-haiku-4-5");
         assert_eq!(sonnet.editor_model, "anthropic/claude-sonnet-4-6");
         assert_eq!(sonnet.editor_edit_format, "editor-diff");
-        let gpt = ModelSettings::from_name("4o", None, None);
+        let gpt = ModelSettings::from_name("4o", None);
         assert!(gpt.lazy);
         assert!(gpt.examples_as_sys_msg);
-        let mini = ModelSettings::from_name("4o-mini", None, None);
+        let mini = ModelSettings::from_name("4o-mini", None);
         assert_eq!(mini.edit_format, "whole");
         assert!(mini.lazy);
         assert!(mini.use_repo_map);
-        let turbo = ModelSettings::from_name("4-turbo", None, None);
+        let turbo = ModelSettings::from_name("4-turbo", None);
         assert_eq!(turbo.edit_format, "udiff");
         assert!(turbo.lazy);
-        let model = ModelSettings::from_name("vendor/unknown", None, None);
+        let model = ModelSettings::from_name("vendor/unknown", None);
         assert_eq!(model.edit_format, "whole");
-        assert_eq!(model.weak_model, "vendor/unknown");
         assert!(model.use_repo_map);
     }
 
@@ -555,18 +521,10 @@ mod tests {
 
         assert_eq!(fallback_context_window(MODEL), 32_000);
         crate::llm::model_info::init(info);
-        let settings = ModelSettings::from_name_with_options(
-            MODEL,
-            Some(MODEL),
-            None,
-            Some(MODEL),
-            None,
-            None,
-            None,
-        );
+        let settings =
+            ModelSettings::from_name_with_options(MODEL, None, Some(MODEL), None, None, None);
         assert_eq!(settings.name, MODEL);
         assert_eq!(settings.context_window, 65_535);
-        assert_eq!(settings.weak_model, MODEL);
         assert_eq!(settings.editor_model, MODEL);
         assert_eq!(settings.edit_format, "whole");
         assert_eq!(settings.editor_edit_format, "whole");

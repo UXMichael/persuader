@@ -118,6 +118,14 @@ pub fn handle_command(
         }
         "memory" => match &coder.memory {
             None => io.tool_warning("Memory is disabled (--memory false)."),
+            Some(store) if !arguments.trim().is_empty() => {
+                let result = store.search(arguments.trim(), 10);
+                io.tool_output(&match (result.semantic, store.embedder_id()) {
+                    (true, Some(model)) => format!("Ranked by {model}:"),
+                    _ => "Ranked by keywords:".to_string(),
+                });
+                io.tool_output(&crate::tools::builtin::memory::format_search(arguments.trim(), &result));
+            }
             Some(store) => {
                 let notes = store.notes();
                 if notes.is_empty() { io.tool_output("No memory notes yet; save one with /remember <text>."); }
@@ -214,7 +222,7 @@ pub fn handle_command(
         }
         "model" => {
             if arguments.is_empty() { io.tool_output(&format!("Model: {}", coder.model.name)); }
-            else { coder.model = ModelSettings::from_name(arguments, None, Some(&coder.model.edit_format)); io.tool_output(&format!("Model: {}", coder.model.name)); }
+            else { coder.model = ModelSettings::from_name(arguments, Some(&coder.model.edit_format)); io.tool_output(&format!("Model: {}", coder.model.name)); }
         }
         "map" | "map-refresh" => {
             let paths = coder.repo.as_ref().and_then(|repo| repo.tracked_files().ok()).unwrap_or_default();

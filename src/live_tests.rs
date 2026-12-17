@@ -180,7 +180,7 @@ fn coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder, Arc<Mutex<Ve
     let calls = ide.calls.clone();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name(&format!("openai/{model}"), None, Some("diff")),
+        ModelSettings::from_name(&format!("openai/{model}"), Some("diff")),
         Box::new(backend(api_base)),
         None,
     );
@@ -197,7 +197,7 @@ fn edit_coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder) {
     let temp = tempfile::tempdir().unwrap();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name(&format!("openai/{model}"), None, Some("diff")),
+        ModelSettings::from_name(&format!("openai/{model}"), Some("diff")),
         Box::new(backend(api_base)),
         None,
     );

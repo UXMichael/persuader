@@ -17,10 +17,6 @@
       "default": "ollama/qwen2.5-coder:7b",
       "examples": ["ollama/qwen2.5-coder:7b", "openai/gpt-4o", "sonnet"]
     },
-    "weak-model": {
-      "description": "Cheaper model for commit messages and chat history summaries. Default: chosen per model. --weak-model / PERSUADER_WEAK_MODEL.",
-      "type": "string"
-    },
     "editor-model": {
       "description": "Model that applies the plan of architect mode. Default: chosen per model. --editor-model / PERSUADER_EDITOR_MODEL.",
       "type": "string"
@@ -244,6 +240,12 @@
       "description": "Keep notes across sessions: project notes in .persuader/memory/ at the Git root, user notes in memory/ next to the user config. The index goes with every request; the model reads notes with memory_read and saves them with memory_write after approval. --memory / PERSUADER_MEMORY.",
       "type": "boolean",
       "default": true
+    },
+    "memory-embedding-model": {
+      "description": "Local embedding model of memory_search: a fastembed text model name such as ParaphraseMLMiniLML12V2Q (multilingual, about 120 MB), AllMiniLML6V2 or BGESmallENV15Q. Downloaded on first use into ~/.persuader/models. \"none\" ranks notes by keywords. --memory-embedding-model / PERSUADER_MEMORY_EMBEDDING_MODEL.",
+      "type": "string",
+      "default": "ParaphraseMLMiniLML12V2Q",
+      "examples": ["ParaphraseMLMiniLML12V2Q", "AllMiniLML6V2", "none"]
     },
     "project-instructions": {
       "description": "Add AGENTS.md, CONVENTIONS.md and CLAUDE.md from the Git root to the chat as read-only files. --project-instructions / PERSUADER_PROJECT_INSTRUCTIONS.",

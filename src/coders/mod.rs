@@ -818,7 +818,7 @@ impl Coder {
         let mut summary = ChatSummary::compact(
             &self.messages[..turn_start],
             chunk_tokens,
-            &self.model.weak_model,
+            &self.model.name,
             self.backend.as_ref(),
         )
         .await?
@@ -1258,7 +1258,7 @@ impl Coder {
         ];
         let message = self
             .backend
-            .send(&self.model.weak_model, &commit_prompt, &[], false, None)
+            .send(&self.model.name, &commit_prompt, &[], false, None)
             .await
             .map(|response| response.text.trim().to_string())
             .unwrap_or_else(|_| "Apply requested changes".to_string());
@@ -1336,7 +1336,7 @@ impl Coder {
         let mut messages = ChatSummary::fit(
             &self.messages,
             budget,
-            &self.model.weak_model,
+            &self.model.name,
             self.backend.as_ref(),
         )
         .await?

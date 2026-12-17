@@ -16,8 +16,6 @@ pub struct Args {
         default_value = "ollama/qwen2.5-coder:7b"
     )]
     pub model: String,
-    #[arg(long, env = "PERSUADER_WEAK_MODEL")]
-    pub weak_model: Option<String>,
     #[arg(long, env = "PERSUADER_EDITOR_MODEL")]
     pub editor_model: Option<String>,
     #[arg(long, env = "PERSUADER_API_KEY")]
@@ -152,6 +150,10 @@ pub struct Args {
     /// `memory_write` saves one after approval.
     #[arg(long, env = "PERSUADER_MEMORY", default_value_t = true, action = ArgAction::Set)]
     pub memory: bool,
+    /// Local embedding model of `memory_search` (a fastembed model name, e.g.
+    /// `AllMiniLML6V2`); downloaded on first use. `none` ranks by keywords.
+    #[arg(long, env = "PERSUADER_MEMORY_EMBEDDING_MODEL", default_value = crate::context::embeddings::DEFAULT_MODEL)]
+    pub memory_embedding_model: String,
     /// Add AGENTS.md, CONVENTIONS.md and CLAUDE.md from the Git root to the
     /// chat as read-only files.
     #[arg(long, env = "PERSUADER_PROJECT_INSTRUCTIONS", default_value_t = true, action = ArgAction::Set)]

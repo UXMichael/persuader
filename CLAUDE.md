@@ -61,7 +61,9 @@ src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, 
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
                       metadata download/cache + server context probing (model_info.rs)
 src/context/          OffloadStore: large tool output offloaded to files, history summarization;
-                      memory.rs: notes across sessions (.persuader/memory/, user memory/)
+                      memory.rs: notes across sessions (.persuader/memory/, user memory/);
+                      embeddings.rs: fastembed model (feature `embeddings`, default on) + vector
+                      cache for memory_search; unit tests use a fake `Embedder`, never the model
 src/tools/            Toolbox = built-in tools (no approval) + memory_write (approval) + external
                       ToolExecutor (MCP, approval)
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(); lsp.rs = lsp_* tools

@@ -69,7 +69,7 @@ Useful flags for development (all also settable via `PERSUADER_*` env vars):
 - `--init-config` — create the default config file and print its path.
 - `--init-prompts` — write the built-in prompts to the user prompt directory for editing.
 - `--prompts-dir <DIR>` — load custom prompt files from `DIR` (see "Editing Prompts").
-- `--model <name>` / `--weak-model <name>` — pick models (default: `ollama/qwen2.5-coder:7b`).
+- `--model <name>` — pick the model (default: `ollama/qwen2.5-coder:7b`).
 
 ## Unit Tests
 

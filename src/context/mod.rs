@@ -12,6 +12,7 @@
 //! Offloaded content can be read back by the model with the built-in
 //! [`READ_TOOL`] tool (`crate::tools::builtin::offload`), so nothing is lost by compressing the context.
 
+pub mod embeddings;
 pub mod history;
 pub mod memory;
 pub mod trim;

@@ -150,7 +150,15 @@ fn setup_memory(args: &Args, coder: &mut Coder) {
         .map(|repo| repo.root.clone())
         .unwrap_or_else(|| coder.root.clone());
     if args.memory {
-        coder.memory = Some(MemoryStore::for_project(&root));
+        let mut store = MemoryStore::for_project(&root);
+        match embedder(&args.memory_embedding_model) {
+            Ok(Some(embedder)) => store = store.with_embedder(embedder),
+            Ok(None) => {}
+            Err(error) => coder
+                .notices
+                .push(format!("The memory search ranks by keywords: {error:#}")),
+        }
+        coder.memory = Some(store);
     }
     if args.project_instructions {
         for name in PROJECT_INSTRUCTION_FILES {
@@ -159,6 +167,25 @@ fn setup_memory(args: &Args, coder: &mut Coder) {
                 coder.add_file(&path, true);
             }
         }
+    }
+}
+
+/// The embedding model of the memory search; `None` for keyword search.
+fn embedder(name: &str) -> Result<Option<std::sync::Arc<dyn context::embeddings::Embedder>>> {
+    let name = name.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    #[cfg(feature = "embeddings")]
+    {
+        let dir = context::embeddings::models_dir()
+            .context("cannot determine the directory for embedding models")?;
+        let embedder = context::embeddings::FastEmbedder::new(name, dir)?;
+        Ok(Some(std::sync::Arc::new(embedder)))
+    }
+    #[cfg(not(feature = "embeddings"))]
+    {
+        anyhow::bail!("persuader was built without the `embeddings` feature")
     }
 }
 
@@ -228,7 +255,6 @@ async fn run() -> Result<()> {
     model_info::init(metadata);
     let mut settings = ModelSettings::from_name_with_options(
         &args.model,
-        args.weak_model.as_deref(),
         args.edit_format.as_deref(),
         args.editor_model.as_deref(),
         args.editor_edit_format.as_deref(),

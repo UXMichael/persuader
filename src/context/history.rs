@@ -29,13 +29,13 @@ fn tail(text: &str, tokens: usize) -> String {
     text.chars().skip(chars - keep).collect()
 }
 
-/// Summarizes `messages` with `weak_model`. Transcripts larger than
+/// Summarizes `messages` with `model`. Transcripts larger than
 /// `chunk_tokens` are summarized chunk by chunk, carrying the running summary
 /// along, so no single summary request exceeds the budget.
 pub async fn summarize(
     messages: &[ChatMessage],
     chunk_tokens: usize,
-    weak_model: &str,
+    model: &str,
     backend: &dyn LlmBackend,
 ) -> Result<String> {
     let chunk_tokens = chunk_tokens.max(MIN_CHUNK_TOKENS);
@@ -64,7 +64,7 @@ pub async fn summarize(
         }
         let response = backend
             .send(
-                weak_model,
+                model,
                 &[
                     ChatMessage::new("system", SUMMARIZE.text()),
                     ChatMessage::new("user", parts.join("\n\n")),
@@ -87,7 +87,7 @@ impl ChatSummary {
     pub async fn fit(
         messages: &[ChatMessage],
         token_budget: usize,
-        weak_model: &str,
+        model: &str,
         backend: &dyn LlmBackend,
     ) -> Result<Self> {
         let total: usize = messages
@@ -112,7 +112,7 @@ impl ChatSummary {
         let summary = summarize(
             &messages[..keep_from],
             token_budget.max(MIN_CHUNK_TOKENS),
-            weak_model,
+            model,
             backend,
         )
         .await?;
@@ -125,13 +125,13 @@ impl ChatSummary {
     pub async fn compact(
         messages: &[ChatMessage],
         chunk_tokens: usize,
-        weak_model: &str,
+        model: &str,
         backend: &dyn LlmBackend,
     ) -> Result<Self> {
         if messages.is_empty() {
             return Ok(Self::default());
         }
-        let summary = summarize(messages, chunk_tokens, weak_model, backend).await?;
+        let summary = summarize(messages, chunk_tokens, model, backend).await?;
         Ok(Self {
             messages: vec![summary_message(&summary)],
         })

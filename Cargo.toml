@@ -20,6 +20,8 @@ base64 = "0.23.1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
+# Local text embeddings (ONNX) for the semantic memory search; optional, see [features].
+fastembed = { version = "8", default-features = false, features = ["onnx", "ort-download-binaries-rustls-tls", "hf-hub-rustls-tls", "fancy-regex"], optional = true }
 gix = { version = "0.91.0", default-features = false, features = ["status", "excludes", "blob-diff", "index", "sha1"] }
 http = "1"
 liter-llm = "3"
@@ -46,7 +48,9 @@ tree-sitter-typescript = { version = "0.23", optional = true }
 which = "8"
 
 [features]
-default = ["lang-c", "lang-cpp", "lang-go", "lang-java", "lang-javascript", "lang-python", "lang-rust", "lang-typescript"]
+default = ["embeddings", "lang-c", "lang-cpp", "lang-go", "lang-java", "lang-javascript", "lang-python", "lang-rust", "lang-typescript"]
+# Semantic memory search with a local embedding model; without it memory_search ranks by keywords.
+embeddings = ["dep:fastembed"]
 # Grammars used by the repository map; files in other languages use a regex fallback.
 lang-c = ["dep:tree-sitter-c"]
 lang-cpp = ["dep:tree-sitter-cpp"]

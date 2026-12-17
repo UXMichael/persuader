@@ -25,6 +25,7 @@ pub fn all() -> &'static [&'static dyn BuiltinTool] {
     &[
         &offload::ReadOffloadedContext,
         &memory::ReadMemory,
+        &memory::SearchMemory,
         &lsp::Diagnostics,
         &lsp::Definition,
         &lsp::References,

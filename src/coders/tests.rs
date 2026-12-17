@@ -82,7 +82,7 @@ fn tool_coder(
     let calls = tools.calls.clone();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name("sonnet", None, Some("diff")),
+        ModelSettings::from_name("sonnet", Some("diff")),
         Box::new(backend),
         None,
     );
@@ -316,7 +316,7 @@ async fn send_compacts_proactively_when_the_new_turn_crosses_the_threshold() {
     let backend = Arc::new(MockBackend::new(["Summary.", "Answer."]));
     let mut coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -343,7 +343,7 @@ async fn reasoning_and_old_edits_are_trimmed_before_the_history_is_summarized() 
     let backend = Arc::new(MockBackend::new(["Answer."]));
     let mut coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -380,7 +380,7 @@ async fn token_estimates_are_calibrated_from_reported_usage() {
     }]));
     let mut coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -463,7 +463,7 @@ async fn without_mcp_no_tools_are_sent() {
     let backend = Arc::new(MockBackend::new(["Just an answer."]));
     let mut coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -481,7 +481,7 @@ async fn ask_mode_collects_suggested_shell_commands() {
     ]));
     let mut coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -502,7 +502,7 @@ async fn context_window_errors_compact_the_history_and_retry() {
     *backend.error.lock().unwrap() = Some(r#"Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":94066,"n_ctx":65536}}"#.to_string());
     let mut coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -547,7 +547,7 @@ async fn context_window_errors_without_history_drop_the_turn() {
     *backend.error.lock().unwrap() = Some(r#"context window exceeded: Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":94066,"n_ctx":65536}}"#.to_string());
     let mut coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -576,7 +576,7 @@ async fn applies_mock_edits_and_reflects_after_a_failed_edit() {
     ]);
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name("sonnet", None, Some("diff")),
+        ModelSettings::from_name("sonnet", Some("diff")),
         Box::new(backend),
         None,
     );
@@ -605,7 +605,7 @@ async fn replies_without_edits_do_not_trigger_reflections() {
         ]));
         let mut coder = Coder::new(
             temp.path().to_path_buf(),
-            ModelSettings::from_name("sonnet", None, Some(format)),
+            ModelSettings::from_name("sonnet", Some(format)),
             Box::new(backend.clone()),
             None,
         );
@@ -634,7 +634,7 @@ async fn replies_cut_off_by_the_token_limit_are_continued_and_applied() {
     ]));
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name("sonnet", None, Some("whole")),
+        ModelSettings::from_name("sonnet", Some("whole")),
         Box::new(backend.clone()),
         None,
     );
@@ -675,7 +675,7 @@ fn formats_prompt_examples_reminders_and_context_as_messages() {
     fs::write(&file, "fn main() {}\n").unwrap();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(MockBackend::default()),
         None,
     );
@@ -705,7 +705,7 @@ async fn architect_plan_is_sent_to_the_editor_and_restores_the_original_mode() {
         "Plan: rename old to new.",
         "### main.rs\n<<<<<<< SEARCH\nfn old() {}\n=======\nfn new() {}\n>>>>>>> REPLACE",
     ]);
-    let mut settings = ModelSettings::from_name("sonnet", None, Some("diff"));
+    let mut settings = ModelSettings::from_name("sonnet", Some("diff"));
     settings.editor_model = "gpt-4o".to_string();
     settings.editor_edit_format = "diff".to_string();
     let mut coder = Coder::new(temp.path().to_path_buf(), settings, Box::new(backend), None);
@@ -740,7 +740,7 @@ async fn without_mcp_the_transcript_is_kept_and_readable_with_the_built_in_tool(
     let temp = tempfile::tempdir().unwrap();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -783,7 +783,7 @@ fn lsp_coder(backend: Arc<MockBackend>, temp: &tempfile::TempDir) -> Coder {
     fs::write(temp.path().join("main.rs"), "fn old() {}\nBROKEN before\n").unwrap();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name("sonnet", None, Some("diff")),
+        ModelSettings::from_name("sonnet", Some("diff")),
         Box::new(backend),
         None,
     );
@@ -872,7 +872,7 @@ async fn context_window_errors_remove_files_of_earlier_turns_and_retry() {
     }
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -936,7 +936,7 @@ async fn oversized_tool_definitions_are_shortened_before_sending() {
     let backend = Arc::new(MockBackend::new(["Answer."]));
     let mut coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend.clone()),
         None,
     );
@@ -965,7 +965,7 @@ fn memory_coder(
     let temp = tempfile::tempdir().unwrap();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(backend),
         None,
     );
@@ -1033,7 +1033,7 @@ async fn memory_writes_need_approval_and_the_index_reaches_the_system_prompt() {
 fn without_memory_no_memory_tools_or_index_are_sent() {
     let coder = Coder::new(
         std::env::temp_dir(),
-        ModelSettings::from_name("sonnet", None, None),
+        ModelSettings::from_name("sonnet", None),
         Box::new(MockBackend::new(Vec::<String>::new())),
         None,
     );

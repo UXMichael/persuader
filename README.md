@@ -159,7 +159,7 @@ persuader> add a --verbose flag and print the parsed config when it is set
 ```
 
 The model's reply is streamed to the terminal. Its edits are applied to the files, and when git is
-available and auto-commits are on, they are committed with a message written by the weak model.
+available and auto-commits are on, they are committed with a message written by the model.
 
 ### One-shot mode
 
@@ -208,10 +208,10 @@ aliases are built in:
 You can also give a full model name. Names that start with `claude-`, `deepseek-` or `gemini-` get
 their provider prefix added automatically. Any `provider/model` name is passed through unchanged.
 
-The built-in settings table supplies common models' edit format, weak/editor model, repo-map use,
+The built-in settings table supplies common models' edit format, editor model, repo-map use,
 and prompt reminders. It is not the full upstream settings catalogue. For unrecognized names, the
-edit format defaults to `whole` and the weak model defaults to the selected model. The **weak model**
-(`--weak-model`) writes commit messages and summarizes long chat histories.
+edit format defaults to `whole`. The selected model also writes commit messages and summarizes long
+chat histories; there is no separate weak model, so persuader needs only one model (and one server).
 
 ### Model metadata and context window
 
@@ -361,7 +361,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `ASK_MAIN`, `ARCHITECT_MAIN`                           | system prompts of the `ask` and `architect` modes |
 | `SHELL_CMD_*`, `NO_SHELL_CMD_PROMPT`, `RENAME_WITH_SHELL`, `GO_AHEAD_TIP` | suggested shell commands       |
 | `FILES_*`, `READ_ONLY_*`, `REPO_CONTENT_*`, `ASK_FILES_*`, `ASK_REPO_CONTENT_PREFIX` | how chat files and the repo map are introduced |
-| `COMMIT_MESSAGE`                                       | commit messages written by the weak model         |
+| `COMMIT_MESSAGE`                                       | commit messages                                   |
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
 | `RUN_OUTPUT`, `ADDED_FILES`                            | command output and `/add` messages                |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
@@ -606,10 +606,20 @@ Unit tests go into `#[cfg(test)] mod tests` in the same file; filesystem tests u
   `--yes-always` or brave mode is on), so text from tool results or web pages cannot become a
   permanent instruction unnoticed. In ACP mode the editor asks.
 - You save notes yourself with `/remember <text>` (`/remember --user <text>` for a user note),
-  list them with `/memory` and delete one with `/forget <name>`. Notes are plain files: edit them
-  in any editor.
-- There is no embedding search: a memory holds tens to a few hundred notes, and their index fits the
-  context window.
+  list them with `/memory`, search them with `/memory <query>` and delete one with
+  `/forget <name>`. Notes are plain files: edit them in any editor.
+- The model finds notes by meaning with the built-in `memory_search` tool, also notes beyond the 200
+  listed in the index and across languages (a German question finds an English note). It ranks them
+  by the similarity of local embeddings: a small model runs inside persuader (fastembed, ONNX
+  Runtime), no embedding server is needed. The model is downloaded once on the first search into
+  `~/.persuader/models` (`PERSUADER_STATE_DIR`); the default `ParaphraseMLMiniLML12V2Q` is
+  multilingual and about 120 MB to download. `"memory-embedding-model"` takes any fastembed text model name,
+  for example `AllMiniLML6V2` (English, 90 MB) or `BGESmallENV15Q`; `none` ranks by keywords. The
+  search also falls back to keywords when the model cannot be loaded (offline) and says so.
+- Vectors are cached in `.embeddings.json` in each memory directory (with a `.gitignore`, so it is
+  not committed); only new or changed notes are embedded again, another model rebuilds the cache.
+- Building without the default `embeddings` cargo feature (`cargo build --no-default-features
+  --features lang-rust,...`) leaves out ONNX Runtime; the search then always uses keywords.
 
 Project instruction files at the Git root (`AGENTS.md`, `CONVENTIONS.md`, `CLAUDE.md`) are added to the
 chat as read-only files at startup, so their rules apply without `--read`.
@@ -640,7 +650,7 @@ instruction files.
 | `/map`, `/map-refresh`        | Print the repository map                                            |
 | `/mcp`                        | List connected MCP servers and their tools                          |
 | `/lsp`                        | Show the installed and running language servers                     |
-| `/memory`                     | List the memory notes (project and user)                            |
+| `/memory [query]`             | List the memory notes, or search them by meaning                    |
 | `/remember [--user] <text>`   | Save a memory note (project, or user with `--user`)                 |
 | `/forget <name>`              | Delete a memory note                                                |
 | `/help`                       | List the commands                                                   |
@@ -734,7 +744,6 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | Option                                     | Env var                                     | Default                        |
 |--------------------------------------------|---------------------------------------------|--------------------------------|
 | `--model <MODEL>`                          | `PERSUADER_MODEL`                           | `ollama/qwen2.5-coder:7b`      |
-| `--weak-model <MODEL>`                     | `PERSUADER_WEAK_MODEL`                      | per model                      |
 | `--editor-model <MODEL>`                   | `PERSUADER_EDITOR_MODEL`                    | per model                      |
 | `--editor-edit-format <FMT>`               | `PERSUADER_EDITOR_EDIT_FORMAT`              | per model                      |
 | `--api-key <KEY>`                          | `PERSUADER_API_KEY`                         | –                              |
@@ -786,6 +795,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--lsp <BOOL>`                             | `PERSUADER_LSP`                             | `true`                         |
 | `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
 | `--memory <BOOL>`                          | `PERSUADER_MEMORY`                          | `true`                         |
+| `--memory-embedding-model <MODEL>`         | `PERSUADER_MEMORY_EMBEDDING_MODEL`          | `ParaphraseMLMiniLML12V2Q`     |
 | `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
@@ -831,9 +841,10 @@ src/
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction
+    embeddings.rs  local embeddings (fastembed) and vector cache of the memory search
     history.rs     chat history summarization
     trim.rs        removes reasoning and old edits from earlier replies
-    memory.rs      memory notes across sessions (index, read, write)
+    memory.rs      memory notes across sessions (index, read, search, write)
   repo/            git integration
     map.rs         tree-sitter / regex tag extraction and PageRank repo map
     map/abap.rs    ABAP definitions for the repo map (statement scanner)
