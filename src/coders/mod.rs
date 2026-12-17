@@ -199,6 +199,17 @@ pub struct Coder {
     /// Show a "Thinking" spinner on stderr while waiting for the answer
     /// (terminal mode only, never with an observer).
     pub spinner: bool,
+    /// Tool definitions are sent with shortened descriptions; set once the
+    /// full definitions did not fit the context window.
+    pub compact_tool_specs: bool,
+    /// Files added since the last request.
+    new_files: HashSet<PathBuf>,
+    /// Files added for the current request; they stay when files of earlier
+    /// turns leave the chat to fit the context window.
+    turn_files: HashSet<PathBuf>,
+    /// The repository map is left out of the current turn to fit the context
+    /// window.
+    skip_repo_map: bool,
 }
 
 impl Coder {
@@ -247,6 +258,10 @@ impl Coder {
             repo_map_cache: std::sync::Mutex::new(RepoMapCache::default()),
             observer: None,
             lsp: None,
+            compact_tool_specs: false,
+            new_files: HashSet::new(),
+            turn_files: HashSet::new(),
+            skip_repo_map: false,
         }
     }
 
@@ -255,6 +270,7 @@ impl Coder {
         if !self.files.contains(&path) {
             self.files.push(path.clone());
         }
+        self.new_files.insert(path.clone());
         if read_only {
             self.read_only_files.insert(path);
         } else {
@@ -285,7 +301,7 @@ impl Coder {
     }
 
     fn repo_map_text(&self) -> String {
-        if !self.model.use_repo_map || self.map_tokens == 0 {
+        if !self.model.use_repo_map || self.map_tokens == 0 || self.skip_repo_map {
             return String::new();
         }
         let file_list = self
@@ -462,6 +478,8 @@ impl Coder {
     pub async fn send(&mut self, user_text: &str) -> Result<String> {
         self.pending_shell_commands.clear();
         self.last_diff.clear();
+        self.turn_files = std::mem::take(&mut self.new_files);
+        self.skip_repo_map = false;
         let mut turn_start = self.messages.len();
         self.messages.push(ChatMessage::new("user", user_text));
         let mut last_error = None;
@@ -595,15 +613,23 @@ impl Coder {
         Ok(response)
     }
 
-    /// Completes the current chat. When the request exceeds the context window,
-    /// the reported context size is adopted, the history before the current
-    /// turn is compacted into a summary and the request is retried once. If it
-    /// still does not fit, the current turn is dropped and the error returned.
+    /// Completes the current chat so that it fits the context window. Before
+    /// sending, a request that is estimated to be too large is made smaller
+    /// with the cheap steps of [`Self::shrink_request`]. When the server still
+    /// rejects it, the reported context size is adopted and the request shrunk
+    /// further (now also by removing files of earlier turns) and retried. If
+    /// nothing is left to remove, the current turn is dropped and the error
+    /// returned.
     async fn complete_fitting(
         &mut self,
         turn_start: &mut usize,
         compacted: &mut bool,
     ) -> Result<LlmResponse> {
+        while self.model.context_window > 0 && self.request_tokens() > self.request_limit() {
+            if !self.shrink_request(turn_start, compacted, false).await {
+                break;
+            }
+        }
         loop {
             let error = match self.complete(self.format_messages()).await {
                 Ok(response) => return Ok(response),
@@ -615,25 +641,121 @@ impl Coder {
             if let Some(size) = exceeded.context_size.filter(|size| *size > 0) {
                 self.model.context_window = size;
             }
-            if !*compacted && *turn_start > 0 {
-                *compacted = true;
-                match self.compact_history(*turn_start).await {
-                    Ok(kept) => {
-                        self.notices.push(format!(
-                            "The chat exceeded the context window ({} tokens); the chat history was compacted into a summary.",
-                            self.model.context_window
-                        ));
-                        *turn_start = kept;
-                        continue;
-                    }
-                    Err(compact_error) => self.notices.push(format!(
-                        "Could not compact the chat history: {compact_error:#}"
-                    )),
-                }
+            if self.shrink_request(turn_start, compacted, true).await {
+                continue;
             }
             self.messages.truncate(*turn_start);
             return Err(error);
         }
+    }
+
+    /// Estimated provider tokens of the next request: messages plus tool
+    /// definitions.
+    fn request_tokens(&self) -> usize {
+        self.real_tokens(
+            messages_tokens(&self.format_messages()) + tool_specs_tokens(&self.tool_specs()),
+        )
+    }
+
+    /// Most tokens a request may have; the rest of the context window is
+    /// left for the reply.
+    fn request_limit(&self) -> usize {
+        self.model.context_window - self.model.context_window / 8
+    }
+
+    /// Makes the next request smaller, one step per call, cheapest loss
+    /// first:
+    /// 1. compact the chat history before the current turn into a summary,
+    /// 2. shorten the tool definitions (kept for the session),
+    /// 3. leave the repository map out of this turn,
+    /// 4. with `drop_files`: remove files of earlier turns from the chat,
+    ///    largest first, until the estimate fits.
+    ///
+    /// A single request cannot be split: the model needs the whole context to
+    /// answer. Returns false when no step is left.
+    async fn shrink_request(
+        &mut self,
+        turn_start: &mut usize,
+        compacted: &mut bool,
+        drop_files: bool,
+    ) -> bool {
+        let window = self.model.context_window;
+        if !*compacted && *turn_start > 0 {
+            *compacted = true;
+            match self.compact_history(*turn_start).await {
+                Ok(kept) => {
+                    self.notices.push(format!(
+                        "The request did not fit the context window ({window} tokens); the chat history was compacted into a summary."
+                    ));
+                    *turn_start = kept;
+                    return true;
+                }
+                Err(error) => self
+                    .notices
+                    .push(format!("Could not compact the chat history: {error:#}")),
+            }
+        }
+        if !self.compact_tool_specs {
+            let before = self.real_tokens(tool_specs_tokens(&self.tool_specs()));
+            self.compact_tool_specs = true;
+            let after = self.real_tokens(tool_specs_tokens(&self.tool_specs()));
+            if after < before {
+                self.notices.push(format!(
+                    "The request did not fit the context window ({window} tokens); the tool definitions were shortened from about {before} to {after} tokens for this session."
+                ));
+                return true;
+            }
+        }
+        if !self.skip_repo_map && !self.repo_map_text().is_empty() {
+            self.skip_repo_map = true;
+            self.notices.push(format!(
+                "The request did not fit the context window ({window} tokens); the repository map was left out of this request."
+            ));
+            return true;
+        }
+        if drop_files {
+            return self.drop_earlier_files();
+        }
+        false
+    }
+
+    /// Removes files that were added before the current turn from the chat,
+    /// largest first, until the request is estimated to fit (at least one).
+    fn drop_earlier_files(&mut self) -> bool {
+        let mut candidates: Vec<(PathBuf, usize)> = self
+            .files
+            .iter()
+            .filter(|file| !self.turn_files.contains(*file))
+            .map(|file| {
+                let size = fs::read_to_string(file)
+                    .map(|content| self.real_tokens(estimate_tokens(&content)))
+                    .unwrap_or(0);
+                (file.clone(), size)
+            })
+            .collect();
+        if candidates.is_empty() {
+            return false;
+        }
+        candidates.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+        let excess = self.request_tokens().saturating_sub(self.request_limit());
+        let mut removed = 0;
+        let mut dropped = Vec::new();
+        for (file, size) in candidates {
+            if !dropped.is_empty() && removed >= excess {
+                break;
+            }
+            removed += size;
+            dropped.push(model_path(file.strip_prefix(&self.root).unwrap_or(&file)));
+            self.files.retain(|candidate| candidate != &file);
+            self.read_only_files.remove(&file);
+        }
+        self.notices.push(format!(
+            "The request did not fit the context window ({} tokens); removed {} file(s) of earlier turns from the chat (about {removed} tokens): {}. Add them again when they are needed.",
+            self.model.context_window,
+            dropped.len(),
+            dropped.join(", ")
+        ));
+        true
     }
 
     /// Replaces the messages before `turn_start` by a summary and returns the
@@ -708,11 +830,16 @@ impl Coder {
 
     /// External tools plus the built-in tools available right now.
     fn tool_specs(&self) -> Vec<ToolSpec> {
-        self.tools.specs(&ToolContext {
+        let specs = self.tools.specs(&ToolContext {
             offload: &self.offload,
             lsp: self.lsp.as_deref(),
             root: &self.root,
-        })
+        });
+        if self.compact_tool_specs {
+            specs.iter().map(ToolSpec::compacted).collect()
+        } else {
+            specs
+        }
     }
 
     /// Saves a transcript so the model can recover details after a summary.

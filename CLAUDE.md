@@ -14,6 +14,11 @@ MCP server, which it connects at startup.
   `src/mcp/tableau/` (Tableau MCP OAuth client; its own Cargo package, not a module of the root crate).
 - LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.15.0` in **both** crates.
   Bump them together.
+- Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
+  URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
+  i.e. `~/.cargo/registry/src/*/liter-llm-<version>/schemas/providers.json` for the version in
+  `Cargo.lock` (online: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json). Check it before claiming a
+  provider is (un)supported; don't add per-provider options that liter-llm already handles.
 - The author develops on Windows (RustRover) and runs local models (LM Studio, Lemonade). Keep paths
   and shell handling cross-platform.
 

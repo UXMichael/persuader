@@ -12,10 +12,10 @@
     },
 
     "model": {
-      "description": "Main model: a persuader alias (sonnet, opus, haiku, 4o, ...) or a liter-llm id with provider prefix such as \"openai/gpt-4o\". Takes precedence over llm.model. --model / PERSUADER_MODEL.",
+      "description": "Main model: a liter-llm id with provider prefix such as \"ollama/qwen2.5-coder:7b\" or \"openai/gpt-4o\", or a persuader alias (sonnet, opus, haiku, 4o, ...). Providers: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json. Takes precedence over llm.model. --model / PERSUADER_MODEL.",
       "type": "string",
-      "default": "sonnet",
-      "examples": ["sonnet", "opus", "openai/gpt-4o", "ollama/qwen3"]
+      "default": "ollama/qwen2.5-coder:7b",
+      "examples": ["ollama/qwen2.5-coder:7b", "openai/gpt-4o", "sonnet"]
     },
     "weak-model": {
       "description": "Cheaper model for commit messages and chat history summaries. Default: chosen per model. --weak-model / PERSUADER_WEAK_MODEL.",
@@ -34,18 +34,6 @@
       "description": "Base URL of an OpenAI-compatible server; overrides llm.base_url. --api-base / PERSUADER_API_BASE.",
       "type": "string",
       "examples": ["http://localhost:1234/v1"]
-    },
-    "openai-api-key": {
-      "description": "API key used for OpenAI models only. --openai-api-key / PERSUADER_OPENAI_API_KEY.",
-      "type": "string"
-    },
-    "openai-api-base": {
-      "description": "Base URL used for OpenAI models only. --openai-api-base / PERSUADER_OPENAI_API_BASE.",
-      "type": "string"
-    },
-    "anthropic-api-key": {
-      "description": "API key used for Anthropic models only. --anthropic-api-key / PERSUADER_ANTHROPIC_API_KEY.",
-      "type": "string"
     },
 
     "prompts-dir": {
@@ -311,9 +299,9 @@
       "additionalProperties": false,
       "properties": {
         "model": {
-          "description": "Model identifier with provider prefix, e.g. \"openai/gpt-4o\", \"anthropic/claude-sonnet-4-5\" or \"ollama/qwen3\". persuader also accepts its aliases (sonnet, opus, 4o, ...). A top-level model key or --model takes precedence.",
+          "description": "Model identifier with provider prefix, e.g. \"openai/gpt-4o\", \"anthropic/claude-sonnet-4-5\" or \"ollama/qwen3\". Providers: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json. persuader also accepts its aliases (sonnet, opus, 4o, ...). A top-level model key or --model takes precedence.",
           "type": "string",
-          "examples": ["sonnet", "openai/gpt-4o", "ollama/qwen3"]
+          "examples": ["ollama/qwen2.5-coder:7b", "openai/gpt-4o", "anthropic/claude-sonnet-4-6"]
         },
         "api_key": {
           "description": "API key. Leave unset to read the provider's environment variable (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...) so credentials are not stored in a file. Local servers such as Ollama accept any key. --api-key takes precedence.",

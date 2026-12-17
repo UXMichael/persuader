@@ -117,7 +117,8 @@ For example, a project can choose a local model and add files to the chat:
 
 ## Configuring an API key
 
-LLM requests go through [`liter-llm`](https://crates.io/crates/liter-llm). Set the environment variable
+LLM requests go through [`liter-llm`](https://crates.io/crates/liter-llm), which supports 174 providers
+(see its [provider list](https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json) for names, endpoints and capabilities). Set the environment variable
 for your provider:
 
 ```sh
@@ -178,7 +179,11 @@ persuader --read docs/CONVENTIONS.md src/main.rs
 
 ## Models
 
-Choose a model with `--model` (default: `sonnet`). These aliases are built in:
+Choose a model with `--model`. The default is `ollama/qwen2.5-coder:7b`, a local model that needs no
+API key: install [Ollama](https://ollama.com), run `ollama pull qwen2.5-coder:7b`, and persuader
+reaches it at Ollama's default URL `http://localhost:11434`. Any liter-llm model id with provider
+prefix works (`<provider>/<model>`, provider names from the [provider list](https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json)), and these
+aliases are built in:
 
 | Alias                                       | Model                             |
 |---------------------------------------------|-----------------------------------|
@@ -242,11 +247,26 @@ If the model provider reports its context window, that value takes precedence ov
 `/api/v0/models` (`loaded_context_length`) and Ollama `/api/ps` / `/api/show` (`num_ctx`). `--verbose`
 shows which value is used.
 
-The context window bounds the chat history before it is summarized; `/tokens` shows the current value.
-If a request still exceeds the context window, persuader adopts the context size reported in the error,
-compacts the chat history into a summary (in chunks that fit the context) and retries the request once.
-If it does not fit even then, persuader reports the request and context sizes, keeps the chat without
-the rejected message and suggests `/drop`, `/clear` or a larger server context.
+The context window bounds the chat history before it is summarized; `/tokens` shows the current value
+and how much of it goes to files, chat history and tool definitions.
+
+A request that does not fit the context window is made smaller, one step at a time, and retried. A
+single request cannot be split into parts, because the model needs the whole context to answer. Each
+step is reported:
+
+1. The chat history before the current message is compacted into a summary (in chunks that fit).
+2. Tool definitions are shortened for the rest of the session: tool descriptions to their first
+   paragraph (at most 300 characters), parameter descriptions to 120 characters, schema examples and
+   titles removed. Names, parameters and types stay, so every tool can still be called. MCP servers
+   with many verbose tools (Tableau, IDE servers) often take 20,000 tokens or more otherwise.
+3. The repository map is left out of this request.
+4. Only after the server rejected the request: files added in earlier turns are removed from the
+   chat, largest first, until it fits. Files attached to the current message stay. This matters in
+   ACP mode, where every prompt can attach files and the editor has no `/drop`.
+
+Steps 1 to 3 already run before sending when the known context window is too small for the estimated
+request (keeping 1/8 of the window for the reply). If nothing is left to remove, persuader reports the
+request and context sizes, keeps the chat without the rejected message and suggests what to reduce.
 
 ## Edit formats
 
@@ -569,7 +589,7 @@ its own so that edits are checked there too. Dry runs (`--dry-run`) are not chec
 | `/ls`                         | List the files in the chat                                          |
 | `/clear`                      | Clear the conversation history (keep the files)                     |
 | `/reset`                      | Clear the history and drop all files                                |
-| `/tokens`                     | Show the estimated context size and the last request's token usage  |
+| `/tokens`                     | Show the estimated context size (files, history, tools) and usage   |
 | `/undo`                       | Undo the last commit made by persuader                              |
 | `/diff`                       | Show the working-tree diff                                          |
 | `/commit [message]`           | Commit all dirty files                                              |
@@ -672,7 +692,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 
 | Option                                     | Env var                                     | Default                        |
 |--------------------------------------------|---------------------------------------------|--------------------------------|
-| `--model <MODEL>`                          | `PERSUADER_MODEL`                           | `sonnet`                       |
+| `--model <MODEL>`                          | `PERSUADER_MODEL`                           | `ollama/qwen2.5-coder:7b`      |
 | `--weak-model <MODEL>`                     | `PERSUADER_WEAK_MODEL`                      | per model                      |
 | `--editor-model <MODEL>`                   | `PERSUADER_EDITOR_MODEL`                    | per model                      |
 | `--editor-edit-format <FMT>`               | `PERSUADER_EDITOR_EDIT_FORMAT`              | per model                      |

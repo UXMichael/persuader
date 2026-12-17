@@ -10,7 +10,11 @@ use std::path::Path;
     about = "AI pair programming in your terminal"
 )]
 pub struct Args {
-    #[arg(long, env = "PERSUADER_MODEL", default_value = "sonnet")]
+    #[arg(
+        long,
+        env = "PERSUADER_MODEL",
+        default_value = "ollama/qwen2.5-coder:7b"
+    )]
     pub model: String,
     #[arg(long, env = "PERSUADER_WEAK_MODEL")]
     pub weak_model: Option<String>,
@@ -20,12 +24,6 @@ pub struct Args {
     pub api_key: Option<String>,
     #[arg(long, env = "PERSUADER_API_BASE")]
     pub api_base: Option<String>,
-    #[arg(long, env = "PERSUADER_OPENAI_API_KEY")]
-    pub openai_api_key: Option<String>,
-    #[arg(long, env = "PERSUADER_OPENAI_API_BASE")]
-    pub openai_api_base: Option<String>,
-    #[arg(long, env = "PERSUADER_ANTHROPIC_API_KEY")]
-    pub anthropic_api_key: Option<String>,
     #[arg(long, value_name = "FILE")]
     pub config: Option<String>,
     #[arg(long, action = ArgAction::SetTrue)]
@@ -211,41 +209,21 @@ impl Args {
         Ok(args)
     }
 
-    /// Resolves the API key and base URL for `model`, preferring the generic
-    /// `--api-key`/`--api-base` over provider specific settings and those over
-    /// `api_key`/`base_url` from the `[llm]` config table.
-    pub fn credentials_for(&self, model: &str) -> (Option<String>, Option<String>) {
-        let provider = model.split_once('/').map(|(provider, _)| provider);
-        let is_anthropic =
-            provider == Some("anthropic") || (provider.is_none() && model.contains("claude"));
-        let is_openai = provider == Some("openai")
-            || (provider.is_none()
-                && ["gpt-", "o1", "o3", "o4", "chatgpt"]
-                    .iter()
-                    .any(|prefix| model.starts_with(prefix)));
-        let key = self.api_key.clone().or_else(|| {
-            if is_anthropic {
-                self.anthropic_api_key.clone()
-            } else if is_openai {
-                self.openai_api_key.clone()
-            } else {
-                None
-            }
-        });
-        let base = self
-            .api_base
-            .clone()
-            .or_else(|| is_openai.then(|| self.openai_api_base.clone()).flatten());
+    /// The API key and base URL: `--api-key`/`--api-base` over `api_key`/
+    /// `base_url` from the `llm` config object. Without either, liter-llm picks
+    /// the provider's environment variable (`OPENAI_API_KEY`, ...) and default
+    /// URL from the model's provider prefix.
+    pub fn credentials(&self) -> (Option<String>, Option<String>) {
         (
-            key.or_else(|| self.llm.api_key.clone()),
-            base.or_else(|| self.llm.base_url.clone()),
+            self.api_key.clone().or_else(|| self.llm.api_key.clone()),
+            self.api_base.clone().or_else(|| self.llm.base_url.clone()),
         )
     }
 
-    /// The liter-llm client configuration for `model`: the `[llm]` table with
-    /// the resolved credentials and `--timeout` applied.
-    pub fn llm_config_for(&self, model: &str) -> liter_llm::LlmConfig {
-        let (api_key, base_url) = self.credentials_for(model);
+    /// The liter-llm client configuration: the `llm` config object with the
+    /// resolved credentials and `--timeout` applied.
+    pub fn llm_config(&self) -> liter_llm::LlmConfig {
+        let (api_key, base_url) = self.credentials();
         let mut config = self.llm.clone();
         config.api_key = api_key;
         config.base_url = base_url;
@@ -318,45 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn provider_credentials_follow_the_model_provider() {
-        let args = Args::try_parse_from([
-            "persuader",
-            "--openai-api-key",
-            "sk-openai",
-            "--openai-api-base",
-            "http://localhost:1234/v1",
-            "--anthropic-api-key",
-            "sk-ant",
-        ])
-        .unwrap();
-        assert_eq!(
-            args.credentials_for("openai/qwen/qwen3-coder-30b"),
-            (
-                Some("sk-openai".into()),
-                Some("http://localhost:1234/v1".into())
-            )
-        );
-        assert_eq!(
-            args.credentials_for("anthropic/claude-sonnet-4-5"),
-            (Some("sk-ant".into()), None)
-        );
-        assert_eq!(args.credentials_for("deepseek/deepseek-chat"), (None, None));
-
-        let args = Args::try_parse_from([
-            "persuader",
-            "--api-key",
-            "generic",
-            "--openai-api-key",
-            "sk-openai",
-        ])
-        .unwrap();
-        assert_eq!(
-            args.credentials_for("openai/gpt-4o").0.as_deref(),
-            Some("generic")
-        );
-    }
-
-    #[test]
     fn llm_config_applies_cli_credentials_and_timeout_over_the_llm_table() {
         let mut args = Args::try_parse_from(["persuader"]).unwrap();
         args.llm = liter_llm::LlmConfig {
@@ -366,7 +305,7 @@ mod tests {
             max_retries: Some(3),
             ..Default::default()
         };
-        let config = args.llm_config_for("deepseek/deepseek-chat");
+        let config = args.llm_config();
         assert_eq!(config.api_key.as_deref(), Some("from-file"));
         assert_eq!(config.base_url.as_deref(), Some("http://file/v1"));
         assert_eq!(config.timeout_secs, Some(60));
@@ -375,7 +314,7 @@ mod tests {
         args.api_key = Some("from-cli".into());
         args.api_base = Some("http://cli/v1".into());
         args.timeout = Some(600);
-        let config = args.llm_config_for("deepseek/deepseek-chat");
+        let config = args.llm_config();
         assert_eq!(config.api_key.as_deref(), Some("from-cli"));
         assert_eq!(config.base_url.as_deref(), Some("http://cli/v1"));
         assert_eq!(config.timeout_secs, Some(600));

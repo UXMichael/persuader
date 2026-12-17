@@ -24,6 +24,79 @@ pub struct ToolSpec {
     pub parameters: serde_json::Value,
 }
 
+/// Longest tool description kept by [`ToolSpec::compacted`], in characters.
+const COMPACT_TOOL_DESCRIPTION_CHARS: usize = 300;
+/// Longest parameter description kept by [`ToolSpec::compacted`].
+const COMPACT_PARAMETER_DESCRIPTION_CHARS: usize = 120;
+/// JSON Schema keys that only document a parameter and can be left out.
+const DOCUMENTATION_SCHEMA_KEYS: [&str; 4] =
+    ["examples", "title", "$comment", "markdownDescription"];
+
+impl ToolSpec {
+    /// The tool with shortened descriptions, for requests whose full tool
+    /// definitions do not fit the context window. Some MCP servers describe
+    /// their tools in thousands of tokens; names, parameter names, types and
+    /// required lists stay untouched, so the tool can still be called.
+    pub fn compacted(&self) -> ToolSpec {
+        let mut parameters = self.parameters.clone();
+        compact_schema(&mut parameters);
+        ToolSpec {
+            name: self.name.clone(),
+            description: self
+                .description
+                .as_deref()
+                .map(|text| shorten_description(text, COMPACT_TOOL_DESCRIPTION_CHARS)),
+            parameters,
+        }
+    }
+}
+
+/// Removes documentation keys and shortens descriptions in a JSON Schema.
+/// A property named `description` (inside `properties`) is kept.
+fn compact_schema(schema: &mut serde_json::Value) {
+    match schema {
+        serde_json::Value::Object(object) => {
+            for key in DOCUMENTATION_SCHEMA_KEYS {
+                object.remove(key);
+            }
+            for (key, value) in object.iter_mut() {
+                match value {
+                    serde_json::Value::String(text) if key == "description" => {
+                        *text = shorten_description(text, COMPACT_PARAMETER_DESCRIPTION_CHARS);
+                    }
+                    serde_json::Value::Object(properties) if key == "properties" => {
+                        properties.values_mut().for_each(compact_schema);
+                    }
+                    _ => compact_schema(value),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(compact_schema),
+        _ => {}
+    }
+}
+
+/// The first paragraph of `text`, cut at a sentence or word end within `max`
+/// characters.
+fn shorten_description(text: &str, max: usize) -> String {
+    let paragraph = text.trim().split("\n\n").next().unwrap_or("").trim();
+    if paragraph.chars().count() <= max {
+        return paragraph.to_string();
+    }
+    let end = paragraph
+        .char_indices()
+        .nth(max)
+        .map_or(paragraph.len(), |(index, _)| index);
+    let head = &paragraph[..end];
+    let cut = head
+        .rfind(". ")
+        .map(|index| index + 1)
+        .filter(|index| *index > max / 3)
+        .or_else(|| head.rfind(char::is_whitespace))
+        .unwrap_or(end);
+    format!("{}…", head[..cut].trim_end())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCallRequest {
     pub id: String,
@@ -1120,6 +1193,58 @@ mod tests {
         let request = LiterBackend::new(LlmConfig::default()).request("openai/gpt-4o", &[], &[]);
         assert_eq!(request.temperature, None);
         assert_eq!(request.max_tokens, None);
+    }
+
+    #[test]
+    fn compacted_tool_specs_keep_the_call_shape_but_shorten_the_docs() {
+        let long = "Queries a data source. ".repeat(40);
+        let spec = ToolSpec {
+            name: "tableau__query".into(),
+            description: Some(format!("{long}\n\nExamples:\n{}", "x ".repeat(500))),
+            parameters: serde_json::json!({
+                "type": "object",
+                "title": "Query",
+                "properties": {
+                    "description": {"type": "string", "description": "y ".repeat(200)},
+                    "limit": {"type": "integer", "examples": [1, 2], "description": "Row limit."},
+                    "filters": {"type": "array", "items": {"type": "object", "description": "z ".repeat(100)}}
+                },
+                "required": ["description"]
+            }),
+        };
+        let compact = spec.compacted();
+        assert_eq!(compact.name, spec.name);
+        let description = compact.description.clone().unwrap();
+        assert!(description.chars().count() <= COMPACT_TOOL_DESCRIPTION_CHARS + 1);
+        assert!(description.starts_with("Queries a data source.") && description.ends_with('…'));
+        let parameters = &compact.parameters;
+        assert!(parameters.get("title").is_none());
+        assert_eq!(parameters["required"], serde_json::json!(["description"]));
+        // A parameter named `description` stays a parameter.
+        assert_eq!(parameters["properties"]["description"]["type"], "string");
+        assert!(
+            parameters["properties"]["description"]["description"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count()
+                <= COMPACT_PARAMETER_DESCRIPTION_CHARS + 1
+        );
+        assert!(parameters["properties"]["limit"].get("examples").is_none());
+        assert_eq!(
+            parameters["properties"]["limit"]["description"],
+            "Row limit."
+        );
+        assert!(
+            parameters["properties"]["filters"]["items"]["description"]
+                .as_str()
+                .unwrap()
+                .ends_with('…')
+        );
+        assert!(
+            crate::coders::tool_specs_tokens(std::slice::from_ref(&compact))
+                < crate::coders::tool_specs_tokens(std::slice::from_ref(&spec)) / 3
+        );
     }
 
     #[test]

@@ -826,3 +826,101 @@ async fn dry_run_skips_language_server_checks() {
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
     assert!(coder.take_notices().is_empty());
 }
+
+const CONTEXT_ERROR: &str = r#"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it"#;
+
+#[tokio::test]
+async fn context_window_errors_remove_files_of_earlier_turns_and_retry() {
+    let backend = Arc::new(MockBackend::new(["First answer.", "Second answer."]));
+    *backend.error_at.lock().unwrap() = Some((1, CONTEXT_ERROR.to_string()));
+    let temp = tempfile::tempdir().unwrap();
+    for (name, size) in [("big.rs", 4_000), ("small.rs", 10), ("new.rs", 10)] {
+        fs::write(temp.path().join(name), "x".repeat(size)).unwrap();
+    }
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.add_file("big.rs", false);
+    coder.add_file("small.rs", true);
+    coder.send("first").await.unwrap();
+    coder.reset();
+
+    coder.add_file("new.rs", false);
+    assert_eq!(coder.send("second").await.unwrap(), "Second answer.");
+    let names: Vec<_> = coder
+        .files
+        .iter()
+        .map(|file| file.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    // The request is far below the reported window after one removal; the
+    // file attached for this turn always stays.
+    assert_eq!(names, ["small.rs", "new.rs"]);
+    assert_eq!(coder.notices.len(), 1, "{:?}", coder.notices);
+    assert!(coder.notices[0].contains("big.rs"), "{}", coder.notices[0]);
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let retried = context::transcript(&requests[2]);
+    assert!(!retried.contains(&"x".repeat(4_000)) && retried.contains("new.rs"));
+}
+
+struct VerboseTools;
+
+#[async_trait]
+impl ToolExecutor for VerboseTools {
+    fn tool_specs(&self) -> Vec<ToolSpec> {
+        (0..20)
+            .map(|index| ToolSpec {
+                name: format!("bi__tool{index}"),
+                description: Some(format!("Runs a query. {}", "Details. ".repeat(400))),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {"query": {"type": "string", "description": "q ".repeat(300)}}
+                }),
+            })
+            .collect()
+    }
+
+    fn display_name(&self, _exposed_name: &str) -> Option<String> {
+        None
+    }
+
+    async fn call(&self, _exposed_name: &str, _args_json: &str) -> Result<String> {
+        Ok(String::new())
+    }
+
+    fn describe(&self) -> String {
+        "bi (20 tools)".to_string()
+    }
+}
+
+#[tokio::test]
+async fn oversized_tool_definitions_are_shortened_before_sending() {
+    let backend = Arc::new(MockBackend::new(["Answer."]));
+    let mut coder = Coder::new(
+        std::env::temp_dir(),
+        ModelSettings::from_name("sonnet", None, None),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.stream = false;
+    coder.chat_mode = "ask".to_string();
+    coder.tools.mcp = Some(Box::new(VerboseTools));
+    let full = coder.tool_tokens();
+    coder.model.context_window = full / 2;
+
+    assert_eq!(coder.send("question").await.unwrap(), "Answer.");
+    assert!(coder.compact_tool_specs);
+    assert!(coder.tool_tokens() < coder.model.context_window / 2);
+    assert_eq!(coder.notices.len(), 1, "{:?}", coder.notices);
+    assert!(coder.notices[0].contains("tool definitions were shortened"));
+    // Only one request: the oversized one was never sent.
+    let tools = backend.tool_requests.lock().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert!(tool_specs_tokens(&tools[0]) < full / 4);
+    assert_eq!(tools[0].len(), 20);
+}

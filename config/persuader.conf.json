@@ -46,13 +46,15 @@
     // --- LLM client (liter-llm LlmConfig) ------------------------------------
 
     "llm": {
-        "model": "sonnet",
+        // "<provider>/<model>", providers: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json
+        // Ollama with its default URL; pull the model first: ollama pull qwen2.5-coder:7b
+        "model": "ollama/qwen2.5-coder:7b",
 
         // Better leave unset and use the provider's environment variable.
         // "api_key": "secret-api-key",
 
-        // A local OpenAI-compatible server, here Ollama (LM Studio: http://localhost:1234/v1).
-        // "base_url": "http://localhost:11434/v1",
+        // Another OpenAI-compatible server, here LM Studio (model "openai/<id>").
+        // "base_url": "http://localhost:1234/v1",
 
         // "model_hint": "openai",
         "timeout_secs": 60,

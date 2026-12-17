@@ -214,9 +214,9 @@ async fn run() -> Result<()> {
         args.lazy,
         args.overeager,
     );
-    let (api_key, api_base) = args.credentials_for(&settings.name);
+    let (api_key, api_base) = args.credentials();
     let api_key_configured = api_key.is_some();
-    let llm_config = args.llm_config_for(&settings.name);
+    let llm_config = args.llm_config();
     // ACP editors start the agent in the background; the check would only add
     // startup time there, and stdout belongs to the protocol.
     let connection = if args.acp {

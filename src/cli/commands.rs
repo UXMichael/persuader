@@ -118,9 +118,14 @@ pub fn handle_command(
         "clear" => coder.reset(),
         "reset" => { coder.reset(); coder.files.clear(); coder.read_only_files.clear(); }
         "tokens" => io.tool_output(&format!(
-            "Estimated context: {} of {} tokens; last request usage: {} prompt + {} completion tokens",
-            crate::utils::estimate_tokens(&coder.context_text()),
+            "Estimated context: {} of {} tokens (files and repository map {}, chat history {}, tool definitions {}); last request usage: {} prompt + {} completion tokens",
+            crate::utils::estimate_tokens(&coder.context_text())
+                + coder.history_tokens()
+                + coder.tool_tokens(),
             coder.model.context_window,
+            crate::utils::estimate_tokens(&coder.context_text()),
+            coder.history_tokens(),
+            coder.tool_tokens(),
             coder.last_prompt_tokens,
             coder.last_completion_tokens
         )),

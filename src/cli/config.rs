@@ -561,6 +561,26 @@ unknown_key = 1
     }
 
     #[test]
+    fn removed_provider_credential_options_are_unknown() {
+        for flag in [
+            "--openai-api-key",
+            "--openai-api-base",
+            "--anthropic-api-key",
+        ] {
+            assert!(
+                Args::try_parse_from(["persuader", flag, "x"]).is_err(),
+                "{flag}"
+            );
+        }
+        let config: Value =
+            toml::from_str("openai-api-base = \"http://localhost:1234/v1\"\n").unwrap();
+        let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert!(tokens.is_empty());
+        assert_eq!(unknown, ["openai-api-base"]);
+    }
+
+    #[test]
     fn environment_values_override_config() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -604,7 +624,7 @@ unknown_key = 1
         let path = temp.path().join("persuader").join(CONFIG_FILE);
         ensure_default_config_at(path.clone()).unwrap();
         let default_contents = fs::read_to_string(&path).unwrap();
-        assert!(default_contents.contains("\"model\": \"sonnet\""));
+        assert!(default_contents.contains("\"model\": \"ollama/qwen2.5-coder:7b\""));
 
         fs::write(&path, "model = \"custom\"\n").unwrap();
         ensure_default_config_at(path.clone()).unwrap();
@@ -668,7 +688,7 @@ unknown_key = 1
         let config = jsonc::parse(DEFAULT_CONFIG).unwrap();
         let llm = llm_config(&config).unwrap();
         let defaults = liter_llm::ClientConfigBuilder::new("").build();
-        assert_eq!(llm.model, "sonnet");
+        assert_eq!(llm.model, "ollama/qwen2.5-coder:7b");
         assert_eq!(llm.timeout_secs, Some(defaults.timeout.as_secs()));
         assert_eq!(
             llm.connect_timeout_secs,
@@ -677,9 +697,9 @@ unknown_key = 1
         assert_eq!(llm.max_retries, Some(defaults.max_retries));
         assert_eq!(llm.load_env, Some(defaults.load_env));
         assert!(llm.api_key.is_none() && llm.base_url.is_none());
-        // Commented-out examples for a local Ollama server.
+        // Commented-out examples for another local server.
         assert!(
-            DEFAULT_CONFIG.contains("\n        // \"base_url\": \"http://localhost:11434/v1\",\n")
+            DEFAULT_CONFIG.contains("\n        // \"base_url\": \"http://localhost:1234/v1\",\n")
         );
         assert!(DEFAULT_CONFIG.contains("\n        // \"api_key\": \"secret-api-key\",\n"));
 
@@ -689,7 +709,7 @@ unknown_key = 1
         let mut argv = vec![OsString::from("persuader")];
         argv.extend(tokens.into_iter().map(OsString::from));
         let args = Args::try_parse_from(argv).unwrap();
-        assert_eq!(args.model, "sonnet");
+        assert_eq!(args.model, "ollama/qwen2.5-coder:7b");
         assert_eq!(args.map_tokens, 1024);
     }
 

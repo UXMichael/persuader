@@ -50,18 +50,28 @@ fn context_window_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> St
             prompt.saturating_sub(known)
         ));
     }
-    lines.push("Even after compacting the chat history and truncating MCP tool output the request does not fit.".to_string());
+    lines.push("Even after compacting the chat history, shortening the tool definitions, leaving out the repository map, removing files of earlier turns and truncating MCP tool output the request does not fit.".to_string());
     lines.push(
         "The last message was not added to the chat history. To reduce the context:".to_string(),
     );
-    lines.push("- Use /drop to remove unneeded files from the chat".to_string());
+    // In ACP mode the editor has no slash commands; a new session starts over.
+    let editor = coder.observer.is_some();
+    if editor {
+        lines.push("- Attach fewer or smaller files to the prompt".to_string());
+    } else {
+        lines.push("- Use /drop to remove unneeded files from the chat".to_string());
+    }
     if coder.tools.mcp.is_some() {
         lines.push(
-            "- Ask for smaller MCP tool results or disable MCP servers with large tools"
+            "- Ask for smaller MCP tool results or disable MCP servers with many tools (\"mcp\": false, \"tableau\": false)"
                 .to_string(),
         );
     }
-    lines.push("- Use /clear to clear the chat history".to_string());
+    if editor {
+        lines.push("- Start a new chat session to clear the chat history".to_string());
+    } else {
+        lines.push("- Use /clear to clear the chat history".to_string());
+    }
     lines.push("- Lower --map-tokens or break your code into smaller files".to_string());
     lines.push(
         "- For local servers, increase the context size (e.g. llama.cpp --ctx-size)".to_string(),
