@@ -604,7 +604,9 @@ Unit tests go into `#[cfg(test)] mod tests` in the same file; filesystem tests u
   built-in `memory_read` tool, which needs no approval.
 - The model can save a note with `memory_write`. Like an MCP tool call it asks for approval (unless
   `--yes-always` or brave mode is on), so text from tool results or web pages cannot become a
-  permanent instruction unnoticed. In ACP mode the editor asks.
+  permanent instruction unnoticed. In ACP mode the editor asks. Only the first `memory_write` of an
+  answer is asked for; further ones in the same answer are refused without a question, because weak
+  models tend to save every step of a reply as a note.
 - You save notes yourself with `/remember <text>` (`/remember --user <text>` for a user note),
   list them with `/memory`, search them with `/memory <query>` and delete one with
   `/forget <name>`. Notes are plain files: edit them in any editor.

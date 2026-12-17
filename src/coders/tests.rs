@@ -990,6 +990,62 @@ fn memory_write_reply() -> LlmResponse {
     }
 }
 
+/// Approves every call and counts the questions.
+struct CountingApprover(Arc<Mutex<usize>>);
+
+#[async_trait]
+impl ToolApprover for CountingApprover {
+    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+        *self.0.lock().unwrap() += 1;
+        true
+    }
+}
+
+#[tokio::test]
+async fn only_one_memory_write_per_answer_is_asked_for() {
+    let mut reply = memory_write_reply();
+    let mut second = reply.tool_calls[0].clone();
+    second.id = "call_2".into();
+    second.arguments = r#"{"name": "step-2", "description": "Second step", "content": "x"}"#.into();
+    reply.tool_calls.push(second);
+    let mut third = memory_write_reply();
+    third.tool_calls[0].id = "call_3".into();
+    third.tool_calls[0].arguments =
+        r#"{"name": "step-3", "description": "Third step", "content": "y"}"#.into();
+    let backend = Arc::new(MockBackend::with_responses([
+        reply,
+        third,
+        text_reply("Done."),
+        memory_write_reply(),
+        text_reply("Saved again."),
+    ]));
+    let questions = Arc::new(Mutex::new(0));
+    let (_temp, mut coder) = memory_coder(
+        backend.clone(),
+        Box::new(CountingApprover(questions.clone())),
+    );
+    coder.send("remember all steps").await.unwrap();
+    assert_eq!(*questions.lock().unwrap(), 1);
+    let names: Vec<String> = coder
+        .memory
+        .as_ref()
+        .unwrap()
+        .notes()
+        .into_iter()
+        .map(|note| note.name)
+        .collect();
+    assert_eq!(names, ["test-layout"]);
+    let limited = backend.requests.lock().unwrap()[2]
+        .iter()
+        .filter(|message| message.content == MEMORY_WRITE_LIMIT_MESSAGE)
+        .count();
+    assert_eq!(limited, 2, "the second and third write were refused");
+
+    // The next answer may save a note again.
+    coder.send("remember it again").await.unwrap();
+    assert_eq!(*questions.lock().unwrap(), 2);
+}
+
 #[tokio::test]
 async fn memory_writes_need_approval_and_the_index_reaches_the_system_prompt() {
     let backend = Arc::new(MockBackend::with_responses([

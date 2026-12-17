@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::spinner::{Spinner, ThinkFilter};
 use crate::context::history::ChatSummary;
-use crate::context::memory::MemoryStore;
+use crate::context::memory::{self, MemoryStore};
 use crate::context::{
     self, DEFAULT_COMPACTION_THRESHOLD, DEFAULT_OFFLOAD_TOKENS, OffloadStore, PREVIEW_TOKENS,
     READ_TOOL, evict_stale_tool_context, offload_reference,
@@ -31,6 +31,9 @@ use similar::TextDiff;
 const TOOL_LIMIT_INSTRUCTION: &str = "No more tool calls are possible. Answer now using the tool results above; do not call any tool.";
 
 /// Smallest size (in estimated tokens) a tool result is truncated to.
+/// Result of every `memory_write` call after the first of an answer; the
+/// call is not run and the user is not asked.
+const MEMORY_WRITE_LIMIT_MESSAGE: &str = "Not saved: only one memory_write is allowed per answer, and the user was not asked. If something else must be remembered, merge it into a single note in a later answer.";
 const MIN_TOOL_RESULT_TOKENS: usize = 256;
 /// How often tool results are shrunk after a context-window error.
 const MAX_TOOL_RESULT_SHRINKS: usize = 3;
@@ -962,6 +965,7 @@ impl Coder {
 
     async fn complete(&mut self, mut messages: Vec<ChatMessage>) -> Result<LlmResponse> {
         let mut calls_made = 0;
+        let mut memory_writes = 0;
         let mut shrinks = 0;
         let mut flattened = false;
         loop {
@@ -1091,7 +1095,14 @@ impl Coder {
                 response.tool_calls.clone(),
             ));
             for call in &response.tool_calls {
-                let result = if calls_made < self.max_tool_calls {
+                let result = if call.name == memory::WRITE_TOOL && memory_writes > 0 {
+                    // Weak models save every step of an answer as a note,
+                    // which would ask the user again and again.
+                    MEMORY_WRITE_LIMIT_MESSAGE.to_string()
+                } else if calls_made < self.max_tool_calls {
+                    if call.name == memory::WRITE_TOOL {
+                        memory_writes += 1;
+                    }
                     calls_made += 1;
                     let context = ToolContext {
                         offload: &self.offload,
