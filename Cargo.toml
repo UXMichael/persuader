@@ -1,6 +1,6 @@
 [package]
 name = "Persuader"
-version = "0.8.1-beta.1"
+version = "0.8.1"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -20,6 +20,8 @@ base64 = "0.23.1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
+# Local text embeddings (ONNX) for the semantic memory search; optional, see [features].
+fastembed = { version = "8", default-features = false, features = ["onnx", "ort-download-binaries-rustls-tls", "hf-hub-rustls-tls", "fancy-regex"], optional = true }
 gix = { version = "0.91.0", default-features = false, features = ["status", "excludes", "blob-diff", "index", "sha1"] }
 http = "1"
 liter-llm = "3"
@@ -44,11 +46,6 @@ tree-sitter-python = { version = "0.25", optional = true }
 tree-sitter-rust = { version = "0.24", optional = true }
 tree-sitter-typescript = { version = "0.23", optional = true }
 which = "8"
-
-# Local text embeddings (ONNX) for the semantic memory search; optional, see [features].
-# Not on Intel Macs: ort has no prebuilt ONNX Runtime for x86_64-apple-darwin.
-[target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
-fastembed = { version = "8", default-features = false, features = ["onnx", "ort-download-binaries-rustls-tls", "hf-hub-rustls-tls", "fancy-regex"], optional = true }
 
 [features]
 default = ["embeddings", "lang-c", "lang-cpp", "lang-go", "lang-java", "lang-javascript", "lang-python", "lang-rust", "lang-typescript"]

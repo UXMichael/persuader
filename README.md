@@ -31,15 +31,15 @@ What it does:
 
 ## Installing release builds
 
-Release artifacts are built for Linux (x86_64 and ARM64), macOS (Intel and Apple Silicon), and
-64-bit Windows. The
-release workflow produces shell and PowerShell installers that install `persuader` under the user's
+Release artifacts are built for Linux (x86_64 and ARM64), macOS (Apple Silicon), and 64-bit
+Windows. The release workflow produces shell and PowerShell installers that install `persuader` under the user's
 Cargo home, without requiring administrator permissions.
 
 Requirements of the release builds: Linux needs glibc 2.38 and the libstdc++ of GCC 14 or newer
 (Ubuntu 24.04, Debian 13, Fedora 40), Windows the
-[Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe), Apple Silicon macOS 13.4. On Intel Macs the
-[memory search](#memory) ranks by keywords, because `ort` has no prebuilt ONNX Runtime for them.
+[Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe), macOS 13.4. There is no release build for
+Intel Macs, because `ort` has no prebuilt ONNX Runtime for them; build from source without the
+`embeddings` feature there (see [Memory](#memory)).
 
 Install the latest release with:
 
