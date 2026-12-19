@@ -143,6 +143,26 @@ persuader --api-key <KEY> --api-base http://localhost:8000/v1 --model openai/my-
 If no key is found, the tool still starts. The error, with a hint about the missing key, appears when
 the first request is sent.
 
+### Claude subscription without an API key (Claude Code CLI)
+
+With a Claude subscription (Pro, Max, ...) you can use Claude without an API key through the
+[Claude Code CLI](https://code.claude.com/docs/en/setup): install it, run `claude` once and sign in
+with `/login`, then choose a `claude-cli` model:
+
+```sh
+persuader --model claude-cli/sonnet     # or claude-cli/opus, claude-cli/haiku,
+                                        # claude-cli/<full model name>, claude-cli (CLI default)
+```
+
+persuader then starts the unmodified `claude` binary (`claude -p`) for every request, so the usage
+counts against your subscription limits, as Anthropic's terms require for third-party tools; it never
+reads the subscription's login token itself. Claude Code serves only as the transport: its own tools,
+MCP servers, slash commands and session files are switched off, it runs in the temp directory (no
+project `CLAUDE.md`), and `ANTHROPIC_API_KEY` is removed from its environment so the subscription is
+used. persuader's tools (MCP, LSP, memory) keep working and still ask for approval: the model writes
+them as `<tool_call>` blocks that persuader runs. Each request starts a new `claude` process, which
+adds a few seconds of startup time. The startup check reports a missing CLI or a missing sign-in.
+
 ## Quick start
 
 Run the tool from the root of your project, ideally a git repository:
@@ -204,6 +224,7 @@ aliases are built in:
 | `gemini-exp`                                | `gemini/gemini-2.5-pro-exp-03-25` |
 | `grok`, `grok3`                             | `xai/grok-3-beta`                 |
 | `quasar`, `optimus`                         | corresponding OpenRouter model    |
+| `claude-cli/sonnet`, `claude-cli/opus`, ... | Claude through the Claude Code CLI (subscription, no API key, see above) |
 
 You can also give a full model name. Names that start with `claude-`, `deepseek-` or `gemini-` get
 their provider prefix added automatically. Any `provider/model` name is passed through unchanged.
@@ -350,7 +371,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
-(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`) or `{memory_index}` (`MEMORY_INDEX`). Keep them in your version where you want that part to
+(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`) or `{tools}` (`CLAUDE_CLI_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
 
@@ -365,6 +386,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
 | `RUN_OUTPUT`, `ADDED_FILES`                            | command output and `/add` messages                |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
+| `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 
 ## MCP tools
 

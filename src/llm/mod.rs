@@ -1,3 +1,4 @@
+pub mod claude_cli;
 pub mod connection;
 pub mod model_info;
 pub mod models;
@@ -730,6 +731,45 @@ impl LlmBackend for LiterBackend {
                 .map_err(|error| liter_error("LLM request failed", error))?
         };
         Ok(convert_response(response))
+    }
+}
+
+/// Picks the backend by the model's provider: the Claude Code CLI for `claude-cli` models
+/// (see [`claude_cli`]), liter-llm for all others. The model can change at runtime (`/model`),
+/// so the choice is made per request.
+pub struct ProviderBackend {
+    liter: LiterBackend,
+    claude_cli: claude_cli::ClaudeCliBackend,
+}
+
+impl ProviderBackend {
+    pub fn new(config: LlmConfig) -> Self {
+        Self {
+            liter: LiterBackend::new(config),
+            claude_cli: claude_cli::ClaudeCliBackend,
+        }
+    }
+}
+
+#[async_trait]
+impl LlmBackend for ProviderBackend {
+    async fn send(
+        &self,
+        model: &str,
+        messages: &[ChatMessage],
+        tools: &[ToolSpec],
+        stream: bool,
+        on_chunk: Option<Box<dyn FnMut(String) + Send>>,
+    ) -> Result<LlmResponse> {
+        if claude_cli::is_claude_cli(model) {
+            self.claude_cli
+                .send(model, messages, tools, stream, on_chunk)
+                .await
+        } else {
+            self.liter
+                .send(model, messages, tools, stream, on_chunk)
+                .await
+        }
     }
 }
 

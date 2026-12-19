@@ -14,7 +14,6 @@ use clap::CommandFactory;
 use serde_json::{Map, Value, json};
 
 const CONFIG_SCHEMA: &str = include_str!("../../config/persuader.conf.schema.json");
-const PROJECT_CONFIG: &str = include_str!("../../.persuader.conf.json");
 
 /// Options that only make sense on the command line.
 const CLI_ONLY: [&str; 5] = ["config", "init-config", "init-prompts", "help", "version"];
@@ -221,11 +220,11 @@ fn every_schema_key_is_an_option() {
 }
 
 #[test]
-fn shipped_configs_match_the_schema() {
-    for (name, text) in [("default", DEFAULT_CONFIG), ("project", PROJECT_CONFIG)] {
-        let config = jsonc::parse(text).unwrap();
-        assert_eq!(violations(&config), Vec::<String>::new(), "{name} config");
-    }
+fn shipped_config_matches_the_schema() {
+    // The project's own `.persuader.conf.json` is local to the author's machine and no longer
+    // in the repository, so only the default config is checked.
+    let config = jsonc::parse(DEFAULT_CONFIG).unwrap();
+    assert_eq!(violations(&config), Vec::<String>::new(), "default config");
 }
 
 #[test]

@@ -104,6 +104,8 @@ prompts! {
     RENAME_WITH_SHELL => "RENAME_WITH_SHELL",
     GO_AHEAD_TIP => "GO_AHEAD_TIP",
     MEMORY_INDEX => "MEMORY_INDEX",
+    CLAUDE_CLI_SYSTEM => "CLAUDE_CLI_SYSTEM",
+    CLAUDE_CLI_TOOLS => "CLAUDE_CLI_TOOLS",
 }
 
 static TEXTS: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
