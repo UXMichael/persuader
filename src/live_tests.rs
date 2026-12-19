@@ -8,7 +8,9 @@
 //! `.githooks/pre-push` hook runs them before every push.
 //! The servers can be overridden with `PERSUADER_LIVE_LMSTUDIO_BASE`,
 //! `PERSUADER_LIVE_LEMONADE_BASE`, `PERSUADER_LIVE_MCP_URL` and
-//! `PERSUADER_LIVE_MCP_PROJECT` (project opened in the IDE).
+//! `PERSUADER_LIVE_MCP_PROJECT` (project opened in the IDE). With
+//! `PERSUADER_LIVE_MCP_COMMAND` (the IDE launcher, e.g. `rustrover64.exe`) and optionally
+//! `PERSUADER_LIVE_MCP_PORT` the IDE's MCP server is started over stdio instead.
 //!
 //! The `claude_cli_*` tests run the same scenarios through the Claude Code CLI
 //! (`claude-cli/<model>`, the user's Claude subscription); they skip themselves when
@@ -110,16 +112,45 @@ impl ToolExecutor for FakeIde {
     }
 }
 
+/// How the IntelliJ MCP server is reached: over stdio through the IDE's launcher when
+/// `PERSUADER_LIVE_MCP_COMMAND` names it (e.g. `rustrover64.exe`, started with
+/// `stdioMcpServer`; `PERSUADER_LIVE_MCP_PORT` sets the IDE's MCP port), else over
+/// streamable HTTP at `PERSUADER_LIVE_MCP_URL`. Returns the config and a label for messages.
+fn ide_server() -> (McpServerConfig, String) {
+    match std::env::var("PERSUADER_LIVE_MCP_COMMAND") {
+        Ok(command) if !command.trim().is_empty() => {
+            let mut env =
+                BTreeMap::from([("IJ_MCP_SERVER_PROJECT_PATH".to_string(), mcp_project())]);
+            if let Ok(port) = std::env::var("PERSUADER_LIVE_MCP_PORT") {
+                env.insert("IJ_MCP_SERVER_PORT".to_string(), port);
+            }
+            let label = format!("{command} stdioMcpServer");
+            (
+                McpServerConfig::Stdio {
+                    command,
+                    args: vec!["stdioMcpServer".to_string()],
+                    env,
+                },
+                label,
+            )
+        }
+        _ => {
+            let url = mcp_url();
+            (
+                McpServerConfig::Http {
+                    url: url.clone(),
+                    headers: BTreeMap::new(),
+                },
+                url,
+            )
+        }
+    }
+}
+
 /// Connects to the IntelliJ MCP server.
 async fn connect_ide() -> McpManager {
-    let url = mcp_url();
-    let servers = BTreeMap::from([(
-        "jetbrains".to_string(),
-        McpServerConfig::Http {
-            url: url.clone(),
-            headers: BTreeMap::new(),
-        },
-    )]);
+    let (server, url) = ide_server();
+    let servers = BTreeMap::from([("jetbrains".to_string(), server)]);
     let (manager, warnings) =
         McpManager::connect_all(servers, Duration::from_secs(MCP_TIMEOUT_SECS)).await;
     assert!(
