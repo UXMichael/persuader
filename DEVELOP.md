@@ -122,6 +122,15 @@ MCP tools directly without an LLM.
 The IntelliJ tests read files of the project opened in the IDE; it defaults to
 this repository and can be changed with `PERSUADER_LIVE_MCP_PROJECT`.
 
+The same scenarios also run through the Claude Code CLI (`claude_code_cli::live_*`,
+model `claude-cli/sonnet`, override with `PERSUADER_LIVE_CLAUDE_CLI_MODEL`). They
+use your Claude subscription and skip themselves when `claude` is not installed or
+not signed in:
+
+```sh
+cargo test claude_code_cli -- --ignored --nocapture --test-threads=1
+```
+
 Run them manually:
 
 ```sh

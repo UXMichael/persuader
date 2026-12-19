@@ -64,6 +64,11 @@ To run the tests:
 cargo test
 ```
 
+Integration tests against real servers (local LLMs, IntelliJ MCP, language servers and, with
+`claude-cli/<model>`, the Claude Code CLI) are ignored by default; `cargo live-test` runs them. The
+Claude Code CLI tests need a signed-in `claude` and skip themselves otherwise. See
+[DEVELOP.md](DEVELOP.md#live-integration-tests-local-llms-and-intellij-mcp) for servers and overrides.
+
 ## Configuration files
 
 Configuration files are JSON with comments (JSONC, as in VS Code): `//` and `/* */` comments and
@@ -855,9 +860,10 @@ src/
     shell.rs       running /run, /test and suggested shell commands
     approver.rs    console confirmation of MCP tool calls
     errors.rs      user-facing descriptions of request errors
-  llm/             LLM backend trait, liter-llm backend, test mock, tool-call parsing
+  llm/             LLM backend trait, liter-llm backend, provider routing, test mock, tool-call parsing
     models.rs      model aliases and per-model settings
     model_info.rs  model metadata (context windows) from litellm and providers
+    claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)
   tools/           Toolbox: one entry point to offer and run tools, approval policy
     builtin/       built-in tools (read_offloaded_context, lsp_*), available without MCP
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
