@@ -6,7 +6,8 @@
 //! first use it is downloaded once from Hugging Face into
 //! `~/.persuader/models` (`PERSUADER_STATE_DIR`). Without the `embeddings`
 //! cargo feature, or when the model cannot be loaded (offline, unknown
-//! name), the search falls back to keyword matching.
+//! name), the search falls back to keyword matching. The same applies on Intel
+//! Macs: `ort` has no prebuilt ONNX Runtime for them.
 //!
 //! Vectors are cached per memory directory in [`CACHE_FILE`], keyed by note
 //! name and a hash of its text, together with the model id: a changed note is
@@ -18,7 +19,10 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-#[cfg(feature = "embeddings")]
+#[cfg(all(
+    feature = "embeddings",
+    not(all(target_os = "macos", target_arch = "x86_64"))
+))]
 use std::path::PathBuf;
 
 /// Vector cache in each memory directory (ignored by Git, see [`save_cache`]).
@@ -36,7 +40,10 @@ pub trait Embedder: Send + Sync {
 }
 
 /// Directory for downloaded models.
-#[cfg(feature = "embeddings")]
+#[cfg(all(
+    feature = "embeddings",
+    not(all(target_os = "macos", target_arch = "x86_64"))
+))]
 pub fn models_dir() -> Option<PathBuf> {
     let env = |name: &str| {
         std::env::var(name)
@@ -53,7 +60,10 @@ pub fn models_dir() -> Option<PathBuf> {
 
 /// The fastembed model `name` (a fastembed `EmbeddingModel` variant such as
 /// `AllMiniLML6V2`, case-insensitive), loaded on first use.
-#[cfg(feature = "embeddings")]
+#[cfg(all(
+    feature = "embeddings",
+    not(all(target_os = "macos", target_arch = "x86_64"))
+))]
 pub struct FastEmbedder {
     model: fastembed::EmbeddingModel,
     id: String,
@@ -61,7 +71,10 @@ pub struct FastEmbedder {
     inner: std::sync::Mutex<Option<fastembed::TextEmbedding>>,
 }
 
-#[cfg(feature = "embeddings")]
+#[cfg(all(
+    feature = "embeddings",
+    not(all(target_os = "macos", target_arch = "x86_64"))
+))]
 impl FastEmbedder {
     pub fn new(name: &str, cache_dir: PathBuf) -> Result<Self> {
         let model: fastembed::EmbeddingModel = name
@@ -77,7 +90,10 @@ impl FastEmbedder {
     }
 }
 
-#[cfg(feature = "embeddings")]
+#[cfg(all(
+    feature = "embeddings",
+    not(all(target_os = "macos", target_arch = "x86_64"))
+))]
 impl Embedder for FastEmbedder {
     fn id(&self) -> &str {
         &self.id
@@ -252,7 +268,10 @@ mod tests {
     }
 
     /// Loads the real default model (downloads it on first run).
-    #[cfg(feature = "embeddings")]
+    #[cfg(all(
+        feature = "embeddings",
+        not(all(target_os = "macos", target_arch = "x86_64"))
+    ))]
     #[test]
     #[ignore]
     fn live_default_model_ranks_related_text_higher() {

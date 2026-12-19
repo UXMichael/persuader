@@ -177,16 +177,22 @@ fn embedder(name: &str) -> Result<Option<std::sync::Arc<dyn context::embeddings:
     if name.is_empty() || name.eq_ignore_ascii_case("none") {
         return Ok(None);
     }
-    #[cfg(feature = "embeddings")]
+    #[cfg(all(
+        feature = "embeddings",
+        not(all(target_os = "macos", target_arch = "x86_64"))
+    ))]
     {
         let dir = context::embeddings::models_dir()
             .context("cannot determine the directory for embedding models")?;
         let embedder = context::embeddings::FastEmbedder::new(name, dir)?;
         Ok(Some(std::sync::Arc::new(embedder)))
     }
-    #[cfg(not(feature = "embeddings"))]
+    #[cfg(not(all(
+        feature = "embeddings",
+        not(all(target_os = "macos", target_arch = "x86_64"))
+    )))]
     {
-        anyhow::bail!("persuader was built without the `embeddings` feature")
+        anyhow::bail!("this build of persuader has no local embedding model")
     }
 }
 

@@ -17,3 +17,12 @@ install-path = "CARGO_HOME"
 hosting = "github"
 # Whether to install an updater program
 install-updater = false
+# Link the MSVC runtime dynamically: the prebuilt ONNX Runtime (ort) is compiled with /MD and
+# does not link against the static CRT, which is dist's default.
+msvc-crt-static = false
+
+# The prebuilt ONNX Runtime (ort) needs glibc 2.38 and libstdc++ from GCC 14; dist's default,
+# Ubuntu 22.04, has older ones and fails to link.
+[dist.github-custom-runners]
+aarch64-unknown-linux-gnu = "ubuntu-24.04-arm"
+x86_64-unknown-linux-gnu = "ubuntu-24.04"
