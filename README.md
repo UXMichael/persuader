@@ -773,6 +773,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | Option                                     | Env var                                     | Default                        |
 |--------------------------------------------|---------------------------------------------|--------------------------------|
 | `--model <MODEL>`                          | `PERSUADER_MODEL`                           | `ollama/qwen2.5-coder:7b`      |
+| `--model-metadata-file <FILE>`             | `PERSUADER_MODEL_METADATA_FILE`             | – (see Model metadata)         |
 | `--editor-model <MODEL>`                   | `PERSUADER_EDITOR_MODEL`                    | per model                      |
 | `--editor-edit-format <FMT>`               | `PERSUADER_EDITOR_EDIT_FORMAT`              | per model                      |
 | `--api-key <KEY>`                          | `PERSUADER_API_KEY`                         | –                              |
@@ -827,6 +828,8 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--memory-embedding-model <MODEL>`         | `PERSUADER_MEMORY_EMBEDDING_MODEL`          | `ParaphraseMLMiniLML12V2Q`     |
 | `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
+| `--context-compaction-threshold <F>`       | `PERSUADER_CONTEXT_COMPACTION_THRESHOLD`    | `0.85` (of the context window) |
+| `--tool-offload-tokens <N>`                | `PERSUADER_TOOL_OFFLOAD_TOKENS`             | `20000` (`0` disables)         |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
 
 `--timeout` overrides `llm.timeout_secs` for LLM requests and also limits MCP server startup and
