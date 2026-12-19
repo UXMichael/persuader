@@ -16,6 +16,10 @@
 //! (`claude-cli/<model>`, the user's Claude subscription); they skip themselves when
 //! `claude` is not installed or not signed in. `PERSUADER_LIVE_CLAUDE_CLI_MODEL`
 //! picks the model (default `claude-cli/sonnet`).
+//!
+//! The `live_team_*` tests run team mode with agents on different providers:
+//! the lead on LM Studio, Lemonade or the Claude Code CLI, the coder on LM Studio
+//! and the reviewer on Lemonade.
 
 use crate::coders::Coder;
 use crate::llm::models::ModelSettings;
@@ -559,6 +563,141 @@ live_tests!(
     lemonade
 );
 live_tests!(claude_code_cli, claude_cli_model(), no_base);
+
+/// Records the team's tool calls and prints what the agents write.
+#[derive(Default)]
+struct TeamRecorder {
+    asks: Mutex<Vec<String>>,
+}
+
+impl crate::coders::CoderObserver for TeamRecorder {
+    fn text(&self, chunk: &str) {
+        print!("{chunk}");
+    }
+
+    fn thought(&self, chunk: &str) {
+        print!("{chunk}");
+    }
+
+    fn tool_call(&self, call: &crate::llm::ToolCallRequest, title: &str) {
+        println!("\n[tool call] {title} {}", call.arguments);
+        if call.name == crate::team::TOOL
+            && let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments)
+            && let Some(agent) = args.get("agent").and_then(|agent| agent.as_str())
+        {
+            self.asks.lock().unwrap().push(agent.to_string());
+        }
+    }
+}
+
+/// Provider settings of a team member on a local server.
+fn member_llm(api_base: &str) -> serde_json::Value {
+    serde_json::json!({"api_key": "local", "base_url": api_base, "timeout_secs": TIMEOUT_SECS})
+}
+
+/// Team mode with agents on different providers: the lead (`model` on
+/// `api_base`) must have the coder (LM Studio) create a file and the reviewer
+/// (Lemonade, ask mode) check it, then answer.
+async fn team_mixed_providers(model: &str, api_base: &str) {
+    if claude_cli_unavailable(model).await {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let mut lead = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name(&full_model(model), Some("diff")),
+        Box::new(backend(api_base)),
+        None,
+    );
+    lead.auto_commits = false;
+    lead.suggest_shell_commands = false;
+    lead.map_tokens = 0;
+    lead.stream = true;
+    lead.max_tool_calls = 6;
+    lead.tools.approver = Box::new(AllowTools);
+    let recorder = Arc::new(TeamRecorder::default());
+    lead.observer = Some(recorder.clone());
+    let config = crate::team::TeamConfig::parse(&serde_json::json!({
+        "lead": {
+            "prompt": "Never write code yourself. First ask the coder to implement the request, then ask the reviewer to check the file the coder wrote (pass it in `files`), then answer the user in one or two sentences."
+        },
+        "agents": {
+            "coder": {
+                "description": "Writes and edits code files",
+                "prompt": "You implement exactly what is requested by creating or editing files.",
+                "model": full_model("qwen2.5-coder-14b-instruct"),
+                "llm": member_llm(&lmstudio()),
+            },
+            "reviewer": {
+                "description": "Reviews code files for bugs, without editing",
+                "prompt": "You review the given files for bugs and answer with a short verdict.",
+                "mode": "ask",
+                "model": full_model("qwen3.8-dflash2-27b-FLM"),
+                "llm": member_llm(&lemonade()),
+            },
+        },
+    }))
+    .unwrap();
+    let args = <crate::cli::args::Args as clap::Parser>::try_parse_from([
+        "persuader",
+        "--map-tokens",
+        "0",
+        "--auto-commits",
+        "false",
+        "--timeout",
+        &TIMEOUT_SECS.to_string(),
+    ])
+    .unwrap();
+    let llm = liter_llm::LlmConfig::default();
+    crate::team::setup(
+        &mut lead,
+        &config,
+        &crate::team::Defaults {
+            args: &args,
+            llm: &llm,
+            probe_context_window: false,
+            backend: &crate::team::provider_backend,
+        },
+    )
+    .await;
+
+    let answer = lead
+        .send("Create a new file calc.py with a Python function `add(a, b)` that returns a + b, and have it reviewed.")
+        .await
+        .unwrap_or_else(|error| panic!("{model}: {error:#}"));
+    println!("\n[{model} team] {answer}");
+    let asks = recorder.asks.lock().unwrap().clone();
+    assert!(
+        asks.iter().any(|agent| agent == "coder"),
+        "{model} did not ask the coder: {asks:?}"
+    );
+    assert!(
+        asks.iter().any(|agent| agent == "reviewer"),
+        "{model} did not ask the reviewer: {asks:?}"
+    );
+    let content = fs::read_to_string(temp.path().join("calc.py"))
+        .unwrap_or_else(|error| panic!("the coder did not create calc.py ({error}): {answer}"));
+    assert!(content.contains("def add"), "the coder wrote {content:?}");
+    assert!(!answer.trim().is_empty(), "{model} gave no final answer");
+}
+
+#[tokio::test]
+#[ignore = "needs LM Studio and Lemonade"]
+async fn live_team_lead_lmstudio() {
+    team_mixed_providers("qwen2.5-coder-14b-instruct", &lmstudio()).await;
+}
+
+#[tokio::test]
+#[ignore = "needs LM Studio and Lemonade"]
+async fn live_team_lead_lemonade() {
+    team_mixed_providers("qwen3.8-dflash2-27b-FLM", &lemonade()).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Claude Code CLI, LM Studio and Lemonade"]
+async fn live_team_lead_claude_cli() {
+    team_mixed_providers(claude_cli_model(), &no_base()).await;
+}
 
 /// Edits `file` (relative to `root`) from `before` to `after` and returns the
 /// errors the installed language server reports as new. `None` when no
