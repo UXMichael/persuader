@@ -38,7 +38,7 @@ Cargo home, without requiring administrator permissions.
 
 Requirements of the release builds: Linux needs glibc 2.38 and the libstdc++ of GCC 14 or newer
 (Ubuntu 24.04, Debian 13, Fedora 40), Windows the
-[Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). On Intel Macs the
+[Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe), Apple Silicon macOS 13.4. On Intel Macs the
 [memory search](#memory) ranks by keywords, because `ort` has no prebuilt ONNX Runtime for them.
 
 Install the latest release with:
