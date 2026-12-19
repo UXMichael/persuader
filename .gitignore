@@ -13,3 +13,4 @@
 /.mcp.json
 *.iml
 .idea
+/.persuader.conf.json
