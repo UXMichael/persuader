@@ -6,12 +6,33 @@ You chat with an LLM about the files you add to the session. The tool applies th
 returns to your files and, when run inside a git repository, commits each change automatically so
 you can review or undo it.
 
-> Status: this is a working core, not full parity with upstream aider. It has no images, voice, web
-> scraping or browser UI.
+> Status: version 0.8.0. A working core, not full parity with upstream aider: there are no images,
+> voice, web scraping or browser UI. On top of aider's chat-and-edit loop persuader adds MCP tools,
+> language servers, memory, editor integration and a team mode.
+
+What it does:
+
+- **Chat and edit**: add files to the chat, the model answers with edits in one of several
+  [edit formats](#edit-formats), persuader applies them and auto-commits each change in git.
+- **Any model**: 170+ providers through [liter-llm](https://crates.io/crates/liter-llm), local servers
+  (Ollama, LM Studio, llama.cpp, Lemonade, ...) and Claude through a
+  [Claude subscription](#claude-subscription-without-an-api-key-claude-code-cli) without an API key.
+- **Repository map**: a tree-sitter and PageRank summary of the code base, so the model finds
+  relevant code without having every file in the chat.
+- **Tools**: [MCP servers](#mcp-tools) (stdio, streamable HTTP, SSE), the built-in
+  [Tableau](#tableau-hosted-tableau-mcp) and [SAP ADT](#sap-adt-abap-systems) servers, and
+  [language servers](#language-servers-lsp) that check every edit and answer code questions.
+- **Memory**: [notes across sessions](#memory), found by meaning with local embeddings.
+- **Long sessions**: large tool output is offloaded to files and the chat history is trimmed and
+  summarized before it outgrows the [context window](#model-metadata-and-context-window).
+- **Team mode**: a [team lead coordinates several agents](#team-mode), each with its own role and
+  model.
+- **Editors**: runs as an [ACP agent](#editor-integration-acp) in JetBrains IDEs, Zed and VS Code.
 
 ## Installing release builds
 
-Release artifacts are built for Linux, macOS (Intel and Apple Silicon), and 64-bit Windows. The
+Release artifacts are built for Linux (x86_64 and ARM64), macOS (Intel and Apple Silicon), and
+64-bit Windows. The
 release workflow produces shell and PowerShell installers that install `persuader` under the user's
 Cargo home, without requiring administrator permissions.
 
@@ -34,13 +55,13 @@ Releases are built by `.github/workflows/release.yml` ([dist](https://opensource
 Bump `version` in `Cargo.toml`, merge, then push a matching tag:
 
 ```sh
-git tag 0.3.1
-git push origin 0.3.1
+git tag 0.8.0
+git push origin 0.8.0
 ```
 
 The workflow builds all platforms and creates the GitHub release itself. Do not create the release
 in the GitHub UI first: the workflow then fails with "a release with the same tag name already
-exists". A version with a suffix such as `0.3.1-beta.1` is published as a prerelease.
+exists". A version with a suffix such as `0.8.1-beta.1` is published as a prerelease.
 
 ## Building
 
@@ -303,7 +324,9 @@ request and context sizes, keeps the chat without the rejected message and sugge
 
 The edit format is how the model describes its changes. Choose one with `--edit-format`:
 
-- `diff`: SEARCH/REPLACE blocks. This is the default for Claude models.
+- `diff`: SEARCH/REPLACE blocks. This is the default for most models in the built-in settings table
+  (Claude, GPT-4o/4.1, o-series, DeepSeek, Grok). `diff-fenced` (the Gemini default) puts the file
+  name inside the fence, `editor-diff` is the variant the editor model uses in architect mode.
 
   ````
   src/main.rs
@@ -318,11 +341,13 @@ The edit format is how the model describes its changes. Choose one with `--edit-
 
   Matching first tries the exact text, then ignores differences in leading whitespace, then accepts
   `...` elisions, and finally falls back to a fuzzy match.
-- `whole`: the model returns the complete new content of each file.
-- `udiff`: unified diff hunks inside a ```` ```diff ```` fence. This is the default for non-Claude models.
+- `whole`: the model returns the complete new content of each file. This is the default for models
+  that are not in the settings table (most local models); set `--edit-format diff` for capable ones.
+- `udiff`: unified diff hunks inside a ```` ```diff ```` fence.
 
 If an edit cannot be applied, the error is sent back to the model so it can correct the edit. This
-happens at most `--max-reflections` times (default 3).
+happens at most `--max-reflections` times (default 3). Edits in a reply that also calls tools are
+written before the tools run, so the tools (and team members) see the edited files.
 
 ## Chat modes
 
@@ -414,6 +439,10 @@ project `.persuader.conf.json` (project entries override user entries with the s
         "docs": {                       // streamable-HTTP server
             "url": "https://example.com/mcp",
             "headers": { "Authorization": "Bearer ..." },
+        },
+        "legacy": {                     // older HTTP+SSE server
+            "type": "sse",
+            "url": "http://localhost:3001/sse",
         },
     },
 }
@@ -682,6 +711,7 @@ instruction files.
 | `/model [name]`               | Show or switch the main model                                       |
 | `/map`, `/map-refresh`        | Print the repository map                                            |
 | `/mcp`                        | List connected MCP servers and their tools                          |
+| `/brave [on\|off]`            | Toggle brave mode (tool calls run without confirmation)             |
 | `/lsp`                        | Show the installed and running language servers                     |
 | `/memory [query]`             | List the memory notes, or search them by meaning                    |
 | `/remember [--user] <text>`   | Save a memory note (project, or user with `--user`)                 |
@@ -894,9 +924,9 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
 
 `--timeout` overrides `llm.timeout_secs` for LLM requests and also limits MCP server startup and
-tool calls (120 seconds when unset). `--encoding` and
-`--verbose` are accepted but do not currently alter behavior. Run
-`persuader --help` for the full list.
+tool calls (120 seconds when unset). `--verbose true` reports ignored config keys, model metadata
+download problems, custom prompt files and where the context window comes from. `--encoding` is
+accepted but does not currently alter behavior. Run `persuader --help` for the full list.
 
 ## Files written by the tool
 
@@ -905,6 +935,11 @@ tool calls (120 seconds when unset). `--encoding` and
 - The per-user `.persuader.conf.json` described above, created on the first run.
 - The prompt files, only when you run `persuader --init-prompts`.
 - Memory notes in `.persuader/memory/` (project) and `memory/` next to the user config, see Memory.
+- The LiteLLM model metadata cache in `caches/` next to the user config.
+- Offloaded tool output and chat transcripts in a `persuader-context-*` folder in the system temp
+  directory, for the length of the session.
+- The embedding model of the memory search in `~/.persuader/models` and the Tableau sign-in in
+  `~/.persuader/tableau-oauth.json` (both under `PERSUADER_STATE_DIR` when it is set).
 
 You may want to add `.persuader.chat.history.md` to your `.gitignore`; `.persuader/memory/` is meant
 to be committed if you want to share the notes.
@@ -918,7 +953,9 @@ src/
     rpc.rs         newline-delimited JSON-RPC transport on stdin/stdout
   cli/             terminal front end
     args.rs        command-line options (clap)
-    config.rs      config loading (JSONC, legacy TOML), liter-llm `llm` table, CLI precedence
+    config.rs      config loading and merging (also legacy TOML), liter-llm `llm` table, precedence
+    jsonc.rs       JSON with comments and trailing commas
+    spinner.rs     "Thinking" spinner while waiting for the model
     io.rs          terminal input/output, completion, history
     commands.rs    slash-command parsing, glob expansion and handlers
     shell.rs       running /run, /test and suggested shell commands
@@ -930,10 +967,11 @@ src/
     claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)
   team/            team mode: config, team lead and members, the `team_ask` tool
   tools/           Toolbox: one entry point to offer and run tools, approval policy
-    builtin/       built-in tools (read_offloaded_context, lsp_*), available without MCP
+    builtin/       built-in tools (read_offloaded_context, memory_read/search, lsp_*), no approval
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
+    tableau/       workspace crate `tableau`: hosted Tableau MCP with OAuth 2.1
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction
     embeddings.rs  local embeddings (fastembed) and vector cache of the memory search
@@ -947,4 +985,9 @@ src/
   prompts.rs       prompt loading: built-in defaults and user prompt files
   prompts/         built-in prompt texts (*.txt), examples in prompts/examples/
   utils.rs         helpers
+  live_tests.rs    ignored integration tests against real servers (`cargo live-test`)
+config/
+  persuader.conf.json         default user config (copied on first run)
+  persuader.conf.schema.json  JSON Schema of the config
+docs/oauth/        Tableau client metadata document (GitHub Pages)
 ```
