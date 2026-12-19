@@ -153,7 +153,6 @@ docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Page
 
 ## Known doc drift
 
-- `README.md`: the installer section still uses `OWNER/REPO` and an unverified artifact name.
 - `AGENTS.md` describes components as "agents"; the actual modules are listed under Layout above.
 
 Fix these when you are already editing the relevant section, otherwise leave them.
