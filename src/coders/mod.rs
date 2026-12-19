@@ -21,7 +21,10 @@ use crate::llm::{
     extract_text_tool_calls, flatten_tool_history, is_tool_format_error, resolve_tool_calls,
 };
 use crate::lsp::{self, LspManager};
-use crate::prompts::{self, COMMIT_MESSAGE, LSP_ERRORS, SUMMARY_PREFIX, fmt_system_parts};
+use crate::prompts::{
+    self, COMMIT_MESSAGE, EDITS_APPLIED_BEFORE_TOOLS, EDITS_FAILED_BEFORE_TOOLS, LSP_ERRORS,
+    SUMMARY_PREFIX, fmt_system_parts,
+};
 use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
 use crate::tools::{ToolContext, Toolbox};
@@ -1107,6 +1110,9 @@ impl Coder {
                 response.text.clone(),
                 response.tool_calls.clone(),
             ));
+            // Edits that come with tool calls are written before the tools
+            // run, so a tool (or a team member asked with `team_ask`) sees them.
+            let mut edit_note = self.apply_edits_before_tools(&response.text).await;
             for call in &response.tool_calls {
                 let result = if call.name == memory::WRITE_TOOL && memory_writes > 0 {
                     // Weak models save every step of an answer as a note,
@@ -1153,8 +1159,61 @@ impl Coder {
                 } else {
                     "Tool call limit reached; answer without further tool calls.".to_string()
                 };
+                let result = match edit_note.take() {
+                    Some(note) => format!("{note}\n\n{result}"),
+                    None => result,
+                };
                 messages.push(ChatMessage::tool_result(call.id.clone(), result));
             }
+        }
+    }
+
+    /// Applies the edits in a reply that also calls tools (code mode only)
+    /// and returns a note for the model about the outcome, or `None` when the
+    /// reply holds no edits. Without this the edits would be lost, because only
+    /// the final reply of a turn is parsed for edits.
+    async fn apply_edits_before_tools(&mut self, text: &str) -> Option<String> {
+        if self.chat_mode != "code" || text.trim().is_empty() {
+            return None;
+        }
+        let request = self
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "user")
+            .map(|message| message.content.clone())
+            .unwrap_or_default();
+        let result = match self.plan_changes(text) {
+            Ok(changes) if changes.is_empty() => return None,
+            Ok(changes) => self.write_changes(changes),
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(changed) => {
+                if self.auto_commits
+                    && !self.dry_run
+                    && let Err(error) = self.auto_commit(&changed, &request).await
+                {
+                    self.notices
+                        .push(format!("Could not commit the edits: {error:#}"));
+                }
+                let files: Vec<String> = changed
+                    .iter()
+                    .map(|path| model_path(path.strip_prefix(&self.root).unwrap_or(path)))
+                    .collect();
+                Some(
+                    EDITS_APPLIED_BEFORE_TOOLS
+                        .text()
+                        .trim_end()
+                        .replace("{files}", &files.join(", ")),
+                )
+            }
+            Err(error) => Some(
+                EDITS_FAILED_BEFORE_TOOLS
+                    .text()
+                    .trim_end()
+                    .replace("{error}", &format!("{error:#}")),
+            ),
         }
     }
 
@@ -1198,8 +1257,21 @@ impl Coder {
                         .or_else(|| fs::read_to_string(&path).ok())
                         .unwrap_or_default();
                     let updated =
-                        editblock::replace_block(&original, &block.search, &block.replace)
-                            .with_context(|| format!("while editing {}", block.filename))?;
+                        match editblock::replace_block(&original, &block.search, &block.replace) {
+                            Ok(updated) => updated,
+                            // Repeated from a reply whose edits were already
+                            // applied before its tool calls ran.
+                            Err(_)
+                                if !block.replace.trim().is_empty()
+                                    && original.contains(block.replace.trim_end()) =>
+                            {
+                                continue;
+                            }
+                            Err(error) => {
+                                return Err(error)
+                                    .with_context(|| format!("while editing {}", block.filename));
+                            }
+                        };
                     changes.insert(path, updated);
                 }
             }

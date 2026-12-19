@@ -377,7 +377,8 @@ in use; unknown file names (typos) and malformed example files are reported at s
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
 (`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
-(`TEAM_LEAD`, `TEAM_MEMBER`) or `{from}`/`{message}` (`TEAM_REQUEST`). Keep them in your version where you want that part to
+(`TEAM_LEAD`, `TEAM_MEMBER`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
+(`EDITS_APPLIED_BEFORE_TOOLS`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
 
@@ -394,6 +395,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
+| `EDITS_APPLIED_BEFORE_TOOLS`, `EDITS_FAILED_BEFORE_TOOLS` | note to the model when a reply with tool calls also held edits |
 
 ## MCP tools
 
@@ -786,6 +788,9 @@ How it works:
   member's chat) and gets the member's reply as the tool result. It can then ask the next member,
   send a follow-up, or answer you.
 - Members can ask each other with the same tool, so they work together as their prompts describe.
+  Edits in a reply that also calls tools are written before the tools run (in every mode, not only
+  in team mode), so a member that edits a file and asks for a review in one reply is reviewed on
+  the edited file.
   An agent that is waiting for a reply cannot be asked, so requests never go around in a circle.
 - Every member keeps its own chat history across requests and works like the lead: it edits files
   in its edit format (`mode` `code`, the default) or only answers (`ask`), auto-commits, and uses

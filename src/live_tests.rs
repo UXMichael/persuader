@@ -684,7 +684,7 @@ async fn team_mixed_providers(model: &str, api_base: &str) {
 #[tokio::test]
 #[ignore = "needs LM Studio and Lemonade"]
 async fn live_team_lead_lmstudio() {
-    team_mixed_providers("qwen2.5-coder-14b-instruct", &lmstudio()).await;
+    team_mixed_providers("qwen/qwen3-coder-30b", &lmstudio()).await;
 }
 
 #[tokio::test]

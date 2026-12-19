@@ -109,6 +109,8 @@ prompts! {
     TEAM_LEAD => "TEAM_LEAD",
     TEAM_MEMBER => "TEAM_MEMBER",
     TEAM_REQUEST => "TEAM_REQUEST",
+    EDITS_APPLIED_BEFORE_TOOLS => "EDITS_APPLIED_BEFORE_TOOLS",
+    EDITS_FAILED_BEFORE_TOOLS => "EDITS_FAILED_BEFORE_TOOLS",
 }
 
 static TEXTS: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();

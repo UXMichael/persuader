@@ -354,3 +354,64 @@ async fn the_lead_uses_its_own_model_when_configured() {
         default_model
     );
 }
+
+#[tokio::test]
+async fn a_member_that_edits_and_asks_in_one_reply_shows_the_edited_file() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    let lead_backend = Arc::new(MockBackend::with_responses([
+        call("call_1", "coder", "Rename old to new and have it reviewed."),
+        text("Renamed and reviewed."),
+    ]));
+    let edit_and_ask = LlmResponse {
+        text: EDIT.into(),
+        tool_calls: vec![ToolCallRequest {
+            id: "call_2".into(),
+            name: TOOL.into(),
+            arguments:
+                json!({"agent": "reviewer", "message": "Review main.rs", "files": ["main.rs"]})
+                    .to_string(),
+        }],
+        ..Default::default()
+    };
+    let coder_backend = Arc::new(MockBackend::with_responses([
+        edit_and_ask,
+        text("Done, reviewed."),
+    ]));
+    let reviewer_backend = Arc::new(MockBackend::with_responses([text("Looks good.")]));
+    let mut member = coder(temp.path(), &coder_backend);
+    member.add_file("main.rs", false);
+    let mut lead = coder(temp.path(), &lead_backend);
+    lead.tools.team = Some(Team::assemble(
+        "teamlead",
+        vec![
+            ("coder".into(), "Codes".into(), member),
+            (
+                "reviewer".into(),
+                "Reviews".into(),
+                coder(temp.path(), &reviewer_backend),
+            ),
+        ],
+    ));
+
+    assert_eq!(lead.send("rename").await.unwrap(), "Renamed and reviewed.");
+
+    // The reviewer saw the file after the coder's edit.
+    let reviewer_requests = reviewer_backend.requests.lock().unwrap();
+    assert!(
+        reviewer_requests[0]
+            .iter()
+            .any(|message| message.content.contains("fn new() {}")),
+        "{:#?}",
+        reviewer_requests[0]
+    );
+    assert!(
+        reviewer_requests[0]
+            .iter()
+            .all(|message| !message.content.contains("fn old() {}"))
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn new() {}\n"
+    );
+}

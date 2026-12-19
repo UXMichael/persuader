@@ -1101,3 +1101,59 @@ fn without_memory_no_memory_tools_or_index_are_sent() {
     );
     assert!(!coder.format_messages()[0].content.contains("# Memory"));
 }
+
+#[tokio::test]
+async fn edits_that_come_with_tool_calls_are_applied_before_the_tools_run() {
+    let mut first = tool_reply("call_1", "fs__read");
+    first.text = EDIT.to_string();
+    let backend = Arc::new(MockBackend::with_responses([
+        first,
+        // Weak models repeat the edit in the final reply; it is skipped.
+        text_reply(EDIT),
+    ]));
+    let (temp, mut coder, calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.send("rename the function").await.unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn new() {}\n"
+    );
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    let requests = backend.requests.lock().unwrap();
+    let result = requests[1].last().unwrap();
+    assert_eq!(result.role, "tool");
+    assert!(
+        result.content.starts_with(
+            "(The edits in your reply above were applied to main.rs before the tool calls ran."
+        ),
+        "{}",
+        result.content
+    );
+    assert!(
+        result.content.ends_with("fn old() {}"),
+        "{}",
+        result.content
+    );
+}
+
+#[tokio::test]
+async fn failed_edits_that_come_with_tool_calls_are_reported_to_the_model() {
+    let mut first = tool_reply("call_1", "fs__read");
+    first.text =
+        "### main.rs\n<<<<<<< SEARCH\nfn missing() {}\n=======\nfn new() {}\n>>>>>>> REPLACE"
+            .to_string();
+    let backend = Arc::new(MockBackend::with_responses([first, text_reply(EDIT)]));
+    let (temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.send("rename the function").await.unwrap();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn new() {}\n"
+    );
+    let requests = backend.requests.lock().unwrap();
+    let result = &requests[1].last().unwrap().content;
+    assert!(
+        result.starts_with("(The edits in your reply above could not be applied:"),
+        "{result}"
+    );
+}
