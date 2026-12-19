@@ -29,7 +29,7 @@ use cli::shell::{add_output_to_chat, run_shell_command};
 use coders::Coder;
 use context::memory::{MemoryStore, PROJECT_INSTRUCTION_FILES};
 use llm::models::ModelSettings;
-use llm::{ChatMessage, LiterBackend, connection, model_info};
+use llm::{ChatMessage, ProviderBackend, claude_cli, connection, model_info};
 use prompts::RUN_OUTPUT;
 use repo::GitRepo;
 
@@ -266,8 +266,20 @@ async fn run() -> Result<()> {
     let llm_config = args.llm_config();
     // ACP editors start the agent in the background; the check would only add
     // startup time there, and stdout belongs to the protocol.
+    let uses_claude_cli = claude_cli::is_claude_cli(&settings.name);
     let connection = if args.acp {
         None
+    } else if uses_claude_cli {
+        cli::io::output(
+            "32",
+            &format!("Using {} through the Claude Code CLI...", settings.name),
+            args.pretty,
+        );
+        Some(
+            claude_cli::check()
+                .await
+                .map(|()| connection::Connected::default()),
+        )
     } else {
         cli::io::output(
             "32",
@@ -281,6 +293,8 @@ async fn run() -> Result<()> {
         Some(connection::check_connection(&llm_config, &settings.name).await)
     };
     let provider_context = match &connection {
+        // The Claude Code CLI is no HTTP server to ask; model metadata applies.
+        _ if uses_claude_cli => None,
         Some(Err(_)) => None,
         _ => {
             model_info::query_provider_context_window(
@@ -356,7 +370,7 @@ async fn run() -> Result<()> {
     let mut coder = Coder::new(
         root.clone(),
         settings,
-        Box::new(LiterBackend::new(llm_config)),
+        Box::new(ProviderBackend::new(llm_config)),
         repo,
     );
     configure_coder(&mut coder, &args);

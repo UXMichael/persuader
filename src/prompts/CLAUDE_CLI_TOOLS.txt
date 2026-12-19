@@ -1,0 +1,9 @@
+# Tools
+You can call the tools below. To call one, write a tool call block on its own lines, with a JSON object that names the tool and gives its arguments as a JSON object matching the tool's parameter schema:
+<tool_call>
+{"name": "tool_name", "arguments": {"parameter": "value"}}
+</tool_call>
+You may write several tool call blocks in one message. After your tool calls, end your message and wait: the results come back in the next message. Never write tool results yourself.
+
+Available tools (name, description, JSON Schema of the arguments):
+{tools}

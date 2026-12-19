@@ -60,6 +60,8 @@ src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats e
 src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
                       metadata download/cache + server context probing (model_info.rs)
+                      claude_cli.rs: `claude-cli/<model>` provider outside liter-llm (runs
+                      `claude -p`, uses the user's Claude subscription); ProviderBackend routes
 src/context/          OffloadStore: large tool output offloaded to files, history summarization;
                       memory.rs: notes across sessions (.persuader/memory/, user memory/);
                       embeddings.rs: fastembed model (feature `embeddings`, default on) + vector

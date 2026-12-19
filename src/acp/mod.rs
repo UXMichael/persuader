@@ -37,7 +37,7 @@ use crate::cli::args::Args;
 use crate::cli::errors::describe_send_error;
 use crate::coders::{Coder, CoderObserver};
 use crate::llm::models::ModelSettings;
-use crate::llm::{LiterBackend, ToolCallRequest};
+use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::repo::GitRepo;
 use crate::tools::{TOOL_DECLINED, ToolApprover};
 use crate::utils::model_path;
@@ -95,7 +95,7 @@ impl SessionFactory for AgentSetup {
         let mut coder = Coder::new(
             cwd.to_path_buf(),
             self.settings.clone(),
-            Box::new(LiterBackend::new(self.llm_config.clone())),
+            Box::new(ProviderBackend::new(self.llm_config.clone())),
             repo,
         );
         crate::configure_coder(&mut coder, args);

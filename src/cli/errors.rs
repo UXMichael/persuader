@@ -97,11 +97,23 @@ fn with_api_key_hint(error: anyhow::Error, model: &str, api_key_configured: bool
         && !keys_available
         && !model.contains("ollama")
         && !model.contains("local")
+        && !crate::llm::claude_cli::is_claude_cli(model)
     {
         anyhow!(
             "{error:#}. No API key was found; pass --api-key or set the provider API-key environment variable"
         )
     } else {
         error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_cli_errors_get_no_api_key_hint() {
+        let error = with_api_key_hint(anyhow!("not signed in"), "claude-cli/sonnet", false);
+        assert_eq!(format!("{error:#}"), "not signed in");
     }
 }

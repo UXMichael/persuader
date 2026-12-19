@@ -401,7 +401,9 @@ impl ModelSettings {
 }
 
 fn find_defaults(name: &str) -> Option<&'static ModelDefaults> {
-    let name = name.to_ascii_lowercase();
+    let name = claude_cli_defaults_name(name)
+        .unwrap_or(name)
+        .to_ascii_lowercase();
     let unprefixed = name.split_once('/').map_or(name.as_str(), |(_, rest)| rest);
     MODEL_DEFAULTS.iter().find(|defaults| {
         defaults.name.eq_ignore_ascii_case(&name)
@@ -411,6 +413,34 @@ fn find_defaults(name: &str) -> Option<&'static ModelDefaults> {
                 .rsplit('/')
                 .next()
                 .is_some_and(|model| model.eq_ignore_ascii_case(unprefixed))
+    })
+}
+
+/// The Anthropic model whose settings (edit format, ...) a `claude-cli` model uses: the
+/// Claude Code CLI aliases `opus`, `haiku` and `sonnet`, or the full model name. The CLI's
+/// default model counts as Sonnet.
+fn claude_cli_defaults_name(name: &str) -> Option<&'static str> {
+    if !crate::llm::claude_cli::is_claude_cli(name) {
+        return None;
+    }
+    let model = crate::llm::claude_cli::cli_model(name)
+        .unwrap_or("sonnet")
+        .to_ascii_lowercase();
+    let model = model.strip_prefix("anthropic/").unwrap_or(&model);
+    if let Some(defaults) = MODEL_DEFAULTS.iter().find(|defaults| {
+        defaults
+            .name
+            .strip_prefix("anthropic/")
+            .is_some_and(|known| known == model)
+    }) {
+        return Some(defaults.name);
+    }
+    Some(if model.contains("opus") {
+        "anthropic/claude-opus-4-7"
+    } else if model.contains("haiku") {
+        "anthropic/claude-haiku-4-5"
+    } else {
+        "anthropic/claude-sonnet-4-6"
     })
 }
 
@@ -431,6 +461,22 @@ fn find_editor_defaults(name: &str) -> Option<&'static EditorModelDefaults> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_cli_models_use_the_settings_of_their_anthropic_model() {
+        let sonnet = ModelSettings::from_name("claude-cli/sonnet", None);
+        assert_eq!(sonnet.name, "claude-cli/sonnet");
+        assert_eq!(sonnet.edit_format, "diff");
+        // The editor model stays on the CLI instead of switching to the API provider.
+        assert_eq!(sonnet.editor_model, "claude-cli/sonnet");
+        assert!(sonnet.context_window >= 200_000);
+        assert!(ModelSettings::from_name("claude-cli/opus", None).overeager);
+        assert!(!ModelSettings::from_name("claude-cli", None).overeager);
+        assert_eq!(
+            ModelSettings::from_name("claude-cli/claude-haiku-4-5", None).edit_format,
+            "diff"
+        );
+    }
 
     #[test]
     fn resolves_common_aliases_and_providers() {
