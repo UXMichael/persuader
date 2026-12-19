@@ -90,7 +90,8 @@ config/persuader.conf.json
 config/persuader.conf.schema.json
                       JSON Schema 2020-12 of the config (descriptions for editors); kept in sync
                       with the options by src/cli/config_schema_tests.rs
-.persuader.conf.json  this repo's own project config (Lemonade + IntelliJ MCP, author's machine)
+.persuader.conf.json  the author's local project config (Lemonade + IntelliJ MCP); not in the repo,
+                      so no test may read it
 docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Pages from /docs
 ```
 
