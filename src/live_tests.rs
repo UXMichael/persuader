@@ -411,6 +411,20 @@ async fn edit_file(model: &str, api_base: &str) {
     );
 }
 
+/// Package version in the `Cargo.toml` of the project opened in the IDE, which can be another
+/// checkout than the one under test; this crate's version when it cannot be read.
+fn project_version() -> String {
+    fs::read_to_string(std::path::Path::new(&mcp_project()).join("Cargo.toml"))
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix("version"))
+                .and_then(|rest| rest.trim().strip_prefix('='))
+                .map(|value| value.trim().trim_matches('"').to_string())
+        })
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+}
+
 /// The model must answer a question using the real IntelliJ MCP tools.
 async fn intellij_tools(model: &str, api_base: &str) {
     if claude_cli_unavailable(model).await {
@@ -438,9 +452,10 @@ async fn intellij_tools(model: &str, api_base: &str) {
             .any(|call| call.starts_with("jetbrains__read_file")),
         "{model} did not use the IDE tool: {calls:?}"
     );
+    let expected = project_version();
     assert!(
-        answer.contains(env!("CARGO_PKG_VERSION")),
-        "{model} answered {answer:?}"
+        answer.contains(&expected),
+        "{model} answered {answer:?}, expected {expected}"
     );
 }
 
