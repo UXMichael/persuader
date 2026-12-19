@@ -102,6 +102,28 @@
         // The password is read only from PERSUADER_SAP_ADT_PASSWORD.
     },
 
+    // --- Team mode -----------------------------------------------------------
+
+    // "team": {
+    //     "enabled": true,
+    //     "lead": {
+    //         "prompt": "Let the coder implement changes and the reviewer check them before you answer.",
+    //     },
+    //     "agents": {
+    //         "coder": {
+    //             "description": "Implements changes in the code",
+    //             "prompt": "You implement the requested changes with small, focused edits.",
+    //         },
+    //         "reviewer": {
+    //             "description": "Reviews changes for bugs and missing tests",
+    //             "prompt": "You review the code for bugs and missing tests. Do not edit files.",
+    //             "mode": "ask",
+    //             "model": "openai/qwen3-coder",
+    //             "llm": { "base_url": "http://localhost:1234/v1" },
+    //         },
+    //     },
+    // },
+
     // --- MCP servers ---------------------------------------------------------
 
     // "mcp_servers": {

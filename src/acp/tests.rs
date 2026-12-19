@@ -63,6 +63,8 @@ struct TestSessions {
     tool_calls: Option<Arc<Mutex<Vec<String>>>>,
     auto_approve: bool,
     editor_servers: Mutex<Vec<Map<String, Value>>>,
+    /// Backend of the team member `coder`; the session runs in team mode.
+    team_member: Option<Arc<MockBackend>>,
 }
 
 impl TestSessions {
@@ -72,6 +74,7 @@ impl TestSessions {
             tool_calls: None,
             auto_approve: false,
             editor_servers: Mutex::new(Vec::new()),
+            team_member: None,
         }
     }
 }
@@ -98,6 +101,33 @@ impl SessionFactory for TestSessions {
             }));
         }
         Ok(coder)
+    }
+
+    async fn finish(&self, coder: &mut Coder) -> Result<()> {
+        let Some(member) = &self.team_member else {
+            return Ok(());
+        };
+        let config = crate::team::TeamConfig::parse(&json!({
+            "lead": {"prompt": "Coordinate."},
+            "agents": {"coder": {"prompt": "Write code."}},
+        }))?;
+        let args = <Args as clap::Parser>::try_parse_from(["persuader"])?;
+        let member = Arc::clone(member);
+        let backend = move |_: &str, _: liter_llm::LlmConfig| -> Box<dyn LlmBackend> {
+            Box::new(Arc::clone(&member))
+        };
+        crate::team::setup(
+            coder,
+            &config,
+            &crate::team::Defaults {
+                args: &args,
+                llm: &liter_llm::LlmConfig::default(),
+                probe_context_window: false,
+                backend: &backend,
+            },
+        )
+        .await;
+        Ok(())
     }
 
     fn auto_approve(&self) -> bool {
@@ -520,4 +550,75 @@ async fn cancel_ends_the_turn_with_cancelled() {
         assert_eq!(exchange.response["result"]["stopReason"], "cancelled");
     })
     .await;
+}
+
+#[tokio::test]
+async fn team_members_work_as_thoughts_and_ask_the_editor_for_their_tools() {
+    let temp = tempfile::tempdir().unwrap();
+    let lead = Arc::new(MockBackend::with_responses([
+        LlmResponse {
+            tool_calls: vec![ToolCallRequest {
+                id: "call_1".into(),
+                name: crate::team::TOOL.into(),
+                arguments: json!({"agent": "coder", "message": "Read main.rs"}).to_string(),
+            }],
+            ..Default::default()
+        },
+        text_reply("The coder read it."),
+    ]));
+    let member = Arc::new(MockBackend::with_responses([
+        tool_reply("call_2"),
+        text_reply("main.rs holds file content"),
+    ]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&lead)));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    factory.tool_calls = Some(Arc::clone(&calls));
+    factory.team_member = Some(Arc::clone(&member));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "read main.rs"}]}),
+            )
+            .await;
+        let exchange = client.exchange(2, Some("allow_once")).await;
+        assert_eq!(exchange.response["result"]["stopReason"], "end_turn");
+        // The member's tool call asked the editor, under the member's call id.
+        assert_eq!(exchange.permission_requests.len(), 1);
+        let tool_calls = exchange.updates_of("tool_call");
+        assert_eq!(tool_calls.len(), 2);
+        assert_eq!(tool_calls[0]["title"], crate::team::TOOL);
+        assert_eq!(tool_calls[1]["title"], "fs/read");
+        assert_eq!(
+            exchange.permission_requests[0]["toolCall"]["toolCallId"],
+            tool_calls[1]["toolCallId"]
+        );
+        // Both calls end: the member's first, then the lead's team_ask.
+        let results = exchange.updates_of("tool_call_update");
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["toolCallId"], tool_calls[1]["toolCallId"]);
+        assert_eq!(results[1]["toolCallId"], tool_calls[0]["toolCallId"]);
+        assert!(results.iter().all(|result| result["status"] == "completed"));
+        assert_eq!(
+            results[1]["content"][0]["content"]["text"],
+            "main.rs holds file content"
+        );
+        let thoughts: String = exchange
+            .updates_of("agent_thought_chunk")
+            .iter()
+            .filter_map(|update| update["content"]["text"].as_str())
+            .collect();
+        assert!(thoughts.contains("[teamlead → coder]"), "{thoughts}");
+        assert!(
+            thoughts.contains("main.rs holds file content"),
+            "{thoughts}"
+        );
+        let message = exchange.message_text();
+        assert!(message.contains("The coder read it."), "{message}");
+        assert!(!message.contains("main.rs holds file content"), "{message}");
+    })
+    .await;
+    assert_eq!(calls.lock().unwrap().len(), 1);
 }

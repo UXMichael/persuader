@@ -145,6 +145,11 @@ pub trait CoderObserver: Send + Sync {
     /// A piece of the model's reply (streamed chunks, or the line breaks
     /// between a reply and its tool calls).
     fn text(&self, chunk: &str);
+    /// Text that shows the work behind the answer rather than the answer
+    /// itself, such as the replies of team members (see [`crate::team`]).
+    fn thought(&self, chunk: &str) {
+        self.text(chunk);
+    }
     /// A tool call is about to run; `title` is the name shown to the user.
     fn tool_call(&self, _call: &ToolCallRequest, _title: &str) {}
     /// The result of the tool call last announced with [`Self::tool_call`].
@@ -216,6 +221,9 @@ pub struct Coder {
     skip_repo_map: bool,
     /// Notes kept across sessions; `None` when memory is disabled.
     pub memory: Option<MemoryStore>,
+    /// The agent's role in team mode (rendered `TEAM_LEAD` or `TEAM_MEMBER`
+    /// prompt), appended to the system prompt; empty outside team mode.
+    pub team_prompt: String,
 }
 
 impl Coder {
@@ -269,6 +277,7 @@ impl Coder {
             turn_files: HashSet::new(),
             skip_repo_map: false,
             memory: None,
+            team_prompt: String::new(),
         }
     }
 
@@ -404,6 +413,10 @@ impl Coder {
                     .replace("{memory_index}", &memory_index)
                     .as_str(),
             );
+        }
+        if !self.team_prompt.trim().is_empty() {
+            system.push_str("\n\n");
+            system.push_str(self.team_prompt.trim_end());
         }
         let mut messages = vec![ChatMessage::new("system", system)];
         let examples = prompts::examples(&self.model.edit_format, &self.chat_mode, "```");

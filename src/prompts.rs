@@ -106,6 +106,9 @@ prompts! {
     MEMORY_INDEX => "MEMORY_INDEX",
     CLAUDE_CLI_SYSTEM => "CLAUDE_CLI_SYSTEM",
     CLAUDE_CLI_TOOLS => "CLAUDE_CLI_TOOLS",
+    TEAM_LEAD => "TEAM_LEAD",
+    TEAM_MEMBER => "TEAM_MEMBER",
+    TEAM_REQUEST => "TEAM_REQUEST",
 }
 
 static TEXTS: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();

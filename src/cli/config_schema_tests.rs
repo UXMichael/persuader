@@ -149,7 +149,14 @@ fn schema_uses_draft_2020_12_and_describes_every_key() {
     for (key, property) in top_level_properties(&schema) {
         check(key.clone(), property);
     }
-    for section in ["llm", "sap_adt", "mcp_server", "lsp_server"] {
+    for section in [
+        "llm",
+        "sap_adt",
+        "mcp_server",
+        "lsp_server",
+        "team_lead",
+        "team_agent",
+    ] {
         for (key, property) in schema["$defs"][section]["properties"].as_object().unwrap() {
             check(format!("{section}.{key}"), property);
         }
@@ -251,6 +258,24 @@ fn the_validator_reports_unknown_keys_and_wrong_types() {
         );
     }
     assert!(violations(&json!({ "tableau": true, "file": "src/main.rs" })).is_empty());
+    let team = json!({ "team": {
+        "enabled": true,
+        "lead": { "prompt": "Coordinate.", "model": "sonnet" },
+        "agents": { "reviewer": { "prompt": "Review.", "mode": "ask", "llm": { "base_url": "http://x" } } },
+    }});
+    assert_eq!(violations(&team), Vec::<String>::new());
+    let errors = violations(&json!({ "team": {
+        "lead": { "model": "sonnet" },
+        "agents": { "reviewer": { "prompt": "Review.", "mode": "architect" } },
+    }}));
+    assert!(
+        errors.iter().any(|error| error.contains("prompt")),
+        "{errors:#?}"
+    );
+    assert!(
+        errors.iter().any(|error| error.contains("architect")),
+        "{errors:#?}"
+    );
 }
 
 #[test]

@@ -258,6 +258,12 @@ const INTEGRATED_TOOL_SECTIONS: [&str; 2] = ["tableau", "sap_adt"];
 /// committed); they are only read from the environment.
 const ENV_ONLY_KEYS: [&str; 1] = ["sap_adt.password"];
 
+/// The team section: `enabled` maps to `--team`, the agents are read as a
+/// whole into `Args::team_config`.
+const TEAM_SECTION: &str = "team";
+/// Keys of the team section that are not options.
+const TEAM_TABLES: [&str; 2] = ["lead", "agents"];
+
 /// The top-level entries as `(name for messages, option name, value)`, with
 /// the integrated tool sections expanded to their options.
 fn flatten_integrated_tools<'a>(
@@ -268,6 +274,16 @@ fn flatten_integrated_tools<'a>(
     for (key, value) in entries {
         let section = INTEGRATED_TOOL_SECTIONS.contains(&key.as_str());
         match value {
+            Value::Object(table) if key == TEAM_SECTION => {
+                for (name, value) in table {
+                    let display = format!("{key}.{name}");
+                    if name == "enabled" {
+                        items.push((display, TEAM_SECTION.to_string(), value));
+                    } else if !TEAM_TABLES.contains(&name.as_str()) {
+                        unknown.push(display);
+                    }
+                }
+            }
             Value::Object(table) if section => {
                 let option = key.replace('_', "-");
                 for (name, value) in table {
@@ -488,6 +504,22 @@ unknown_key = 1
         let (tokens, unknown) = config_to_args(&config, &matches);
         assert!(unknown.is_empty());
         assert_eq!(tokens, vec!["--tableau", "true"]);
+    }
+
+    #[test]
+    fn team_section_maps_enabled_and_keeps_the_agents_out_of_the_options() {
+        let config = serde_json::json!({
+            "team": {
+                "enabled": true,
+                "lead": { "prompt": "Coordinate." },
+                "agents": { "coder": { "prompt": "Write code." } },
+                "typo": 1,
+            }
+        });
+        let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert_eq!(tokens, vec!["--team", "true"]);
+        assert_eq!(unknown, vec!["team.typo".to_string()]);
     }
 
     #[test]

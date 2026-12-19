@@ -11,6 +11,8 @@ pub struct Toolbox {
     pub mcp: Option<Box<dyn ToolExecutor>>,
     /// Approves external tool calls; built-in tools need no approval.
     pub approver: Box<dyn ToolApprover>,
+    /// The other agents of the team (`team_ask`), in team mode.
+    pub team: Option<crate::team::TeamLink>,
 }
 
 impl Default for Toolbox {
@@ -18,6 +20,7 @@ impl Default for Toolbox {
         Self {
             mcp: None,
             approver: Box::new(DenyTools),
+            team: None,
         }
     }
 }
@@ -40,6 +43,9 @@ impl Toolbox {
         if context.memory.is_some() {
             specs.push(builtin::memory::write_spec());
         }
+        if let Some(spec) = self.team.as_ref().and_then(|team| team.spec()) {
+            specs.push(spec);
+        }
         specs
     }
 
@@ -61,6 +67,15 @@ impl Toolbox {
     pub async fn call(&self, context: &ToolContext<'_>, call: &ToolCallRequest) -> String {
         if let Some(tool) = builtin::find(&call.name).filter(|tool| tool.available(context)) {
             return tool.call(context, &call.arguments).await;
+        }
+        if let Some(team) = self
+            .team
+            .as_ref()
+            .filter(|_| call.name == crate::team::TOOL)
+        {
+            // Asking a team member needs no approval: the member's own
+            // external tool calls and memory writes still ask.
+            return team.ask(&call.arguments).await;
         }
         if call.name == WRITE_TOOL && context.memory.is_some() {
             // Local, but it changes every later session: ask like for MCP tools.
@@ -87,6 +102,9 @@ impl Toolbox {
 
     /// Disconnects the external tools.
     pub async fn shutdown(&mut self) {
+        // The team members share the external tools; they go first so that
+        // the tools are no longer shared when they shut down.
+        self.team = None;
         if let Some(mut mcp) = self.mcp.take() {
             mcp.shutdown().await;
         }
