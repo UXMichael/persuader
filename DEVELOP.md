@@ -121,6 +121,24 @@ MCP tools directly without an LLM.
 
 The IntelliJ tests read files of the project opened in the IDE; it defaults to
 this repository and can be changed with `PERSUADER_LIVE_MCP_PROJECT`.
+When the IDE offers its MCP server over stdio instead (`<ide>64.exe stdioMcpServer`),
+set `PERSUADER_LIVE_MCP_COMMAND` to the launcher and, if needed,
+`PERSUADER_LIVE_MCP_PORT` to the IDE's MCP port, for example (PowerShell):
+
+```powershell
+$env:PERSUADER_LIVE_MCP_COMMAND = "C:\Users\<you>\AppData\Local\Programs\RustRover\bin\rustrover64.exe"
+$env:PERSUADER_LIVE_MCP_PORT = "64738"
+cargo test live_intellij -- --ignored --nocapture --test-threads=1
+```
+
+The same scenarios also run through the Claude Code CLI (`claude_code_cli::live_*`,
+model `claude-cli/sonnet`, override with `PERSUADER_LIVE_CLAUDE_CLI_MODEL`). They
+use your Claude subscription and skip themselves when `claude` is not installed or
+not signed in:
+
+```sh
+cargo test claude_code_cli -- --ignored --nocapture --test-threads=1
+```
 
 Run them manually:
 
