@@ -119,6 +119,11 @@ pub struct Args {
     /// `"sap_adt": { "enabled": true }`.
     #[arg(long, env = "PERSUADER_SAP_ADT", default_value_t = false, action = ArgAction::Set)]
     pub sap_adt: bool,
+    /// Team mode: a team lead coordinates the agents defined in the `team`
+    /// config section (`team.lead`, `team.agents`). Off by default. Config:
+    /// `"team": { "enabled": true, ... }`.
+    #[arg(long, env = "PERSUADER_TEAM", default_value_t = false, action = ArgAction::Set)]
+    pub team: bool,
     /// URL of the SAP system for ADT, e.g. https://sap.example.com:44300.
     #[arg(long, env = "PERSUADER_SAP_ADT_URL")]
     pub sap_adt_url: Option<String>,
@@ -176,6 +181,9 @@ pub struct Args {
     /// The `[lsp_servers]` config table.
     #[arg(skip)]
     pub lsp_servers: serde_json::Value,
+    /// The `team` config section (lead and agents).
+    #[arg(skip)]
+    pub team_config: serde_json::Value,
     /// liter-llm client configuration from the `[llm]` config table.
     #[arg(skip)]
     pub llm: liter_llm::LlmConfig,
@@ -205,6 +213,7 @@ impl Args {
         let mut args = Self::try_parse_from(combined)?;
         args.mcp_servers = config.get("mcp_servers").cloned().unwrap_or_default();
         args.lsp_servers = config.get("lsp_servers").cloned().unwrap_or_default();
+        args.team_config = config.get("team").cloned().unwrap_or_default();
         args.llm = crate::cli::config::llm_config(&config)?;
         for key in unknown {
             // Secrets in config files are always reported, other keys only

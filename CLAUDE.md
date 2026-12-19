@@ -66,6 +66,8 @@ src/context/          OffloadStore: large tool output offloaded to files, histor
                       memory.rs: notes across sessions (.persuader/memory/, user memory/);
                       embeddings.rs: fastembed model (feature `embeddings`, default on) + vector
                       cache for memory_search; unit tests use a fake `Embedder`, never the model
+src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
+                      the lead's MCP tools/approver/observer, the `team_ask` tool (no approval)
 src/tools/            Toolbox = built-in tools (no approval) + memory_write (approval) + external
                       ToolExecutor (MCP, approval)
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(); lsp.rs = lsp_* tools

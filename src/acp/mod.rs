@@ -21,6 +21,10 @@
 //!   should implement the plan.
 //! - There is no terminal, so suggested shell commands are not run and
 //!   `--auto-test` does not apply.
+//! - In team mode ([`crate::team`]) each session gets its own team once its
+//!   observer and approver are set ([`SessionFactory::finish`]). Member
+//!   replies arrive as `agent_thought_chunk`; their tool calls nest inside the
+//!   lead's `team_ask` call, so running tool calls are kept as a stack.
 
 mod rpc;
 
@@ -70,6 +74,8 @@ pub struct AgentSetup {
     pub settings: ModelSettings,
     pub llm_config: liter_llm::LlmConfig,
     pub api_key_configured: bool,
+    /// The team in team mode (`--team`).
+    pub team: Option<crate::team::TeamConfig>,
 }
 
 /// Creates the coder for a new session.
@@ -78,6 +84,11 @@ pub trait SessionFactory {
     /// A coder working in `cwd`. `editor_mcp_servers` are the MCP servers the
     /// editor passed, in the `[mcp_servers]` config format.
     async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder>;
+    /// Completes the coder once the session's observer and approver are set,
+    /// which the team members share (see [`crate::team`]).
+    async fn finish(&self, _coder: &mut Coder) -> Result<()> {
+        Ok(())
+    }
     /// Whether external tool calls run without asking (`--yes-always`, `--brave`).
     fn auto_approve(&self) -> bool;
     fn api_key_configured(&self) -> bool;
@@ -120,6 +131,23 @@ impl SessionFactory for AgentSetup {
             coder.add_file(file, true);
         }
         Ok(coder)
+    }
+
+    async fn finish(&self, coder: &mut Coder) -> Result<()> {
+        if let Some(team) = &self.team {
+            crate::team::setup(
+                coder,
+                team,
+                &crate::team::Defaults {
+                    args: &self.args,
+                    llm: &self.llm_config,
+                    probe_context_window: true,
+                    backend: &crate::team::provider_backend,
+                },
+            )
+            .await;
+        }
+        Ok(())
     }
 
     fn auto_approve(&self) -> bool {
@@ -272,12 +300,16 @@ async fn new_session(
         session_id: id.clone(),
         root: cwd,
         next_tool_call: AtomicU64::new(0),
-        current_tool_call: Mutex::new(None),
+        running_tool_calls: Mutex::new(Vec::new()),
         auto_approve: factory.auto_approve(),
         always_allowed: Mutex::new(HashSet::new()),
     });
     coder.observer = Some(updates.clone());
     coder.tools.approver = Box::new(EditorApprover(Arc::clone(&updates)));
+    factory
+        .finish(&mut coder)
+        .await
+        .map_err(|error| RpcError::internal(format!("{error:#}")))?;
     Ok((id, Session { coder, updates }))
 }
 
@@ -450,7 +482,7 @@ async fn prompt(
                 coder.messages.pop();
             }
             coder.notices.clear();
-            *session.updates.current() = None;
+            session.updates.running().clear();
             Ok(json!({"stopReason": "cancelled"}))
         }
     }
@@ -513,8 +545,9 @@ struct SessionUpdates {
     session_id: String,
     root: PathBuf,
     next_tool_call: AtomicU64,
-    /// The ACP id of the tool call that is running, for its approval.
-    current_tool_call: Mutex<Option<String>>,
+    /// ACP ids of the running tool calls, innermost last: a team lead's
+    /// `team_ask` runs while the member's own tool calls start and end.
+    running_tool_calls: Mutex<Vec<String>>,
     auto_approve: bool,
     /// Tools the user allowed for the rest of the session.
     always_allowed: Mutex<HashSet<String>>,
@@ -533,8 +566,8 @@ impl SessionUpdates {
         format!("{kind}-{number}")
     }
 
-    fn current(&self) -> std::sync::MutexGuard<'_, Option<String>> {
-        self.current_tool_call
+    fn running(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.running_tool_calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -626,6 +659,16 @@ impl CoderObserver for SessionUpdates {
         }));
     }
 
+    fn thought(&self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.update(json!({
+            "sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": chunk},
+        }));
+    }
+
     fn tool_call(&self, call: &ToolCallRequest, title: &str) {
         let id = self.new_id("tool");
         self.update(json!({
@@ -636,11 +679,11 @@ impl CoderObserver for SessionUpdates {
             "status": "pending",
             "rawInput": raw_input(&call.arguments),
         }));
-        *self.current() = Some(id);
+        self.running().push(id);
     }
 
     fn tool_result(&self, _call: &ToolCallRequest, output: &str) {
-        let Some(id) = self.current().take() else {
+        let Some(id) = self.running().pop() else {
             return;
         };
         let failed = output == TOOL_DECLINED || output.starts_with("Error:");
@@ -684,8 +727,9 @@ impl ToolApprover for EditorApprover {
             return true;
         }
         let id = updates
-            .current()
-            .clone()
+            .running()
+            .last()
+            .cloned()
             .unwrap_or_else(|| updates.new_id("tool"));
         match updates
             .ask(

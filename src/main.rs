@@ -9,6 +9,7 @@ mod lsp;
 mod mcp;
 mod prompts;
 mod repo;
+mod team;
 mod tools;
 mod utils;
 
@@ -225,6 +226,11 @@ async fn run() -> Result<()> {
         return Ok(());
     }
     let root = std::env::current_dir().context("could not determine current directory")?;
+    let team = if args.team {
+        Some(team::TeamConfig::parse(&args.team_config)?)
+    } else {
+        None
+    };
     let repo = if args.no_git {
         None
     } else {
@@ -319,6 +325,7 @@ async fn run() -> Result<()> {
             settings,
             llm_config,
             api_key_configured,
+            team,
         })
         .await;
     }
@@ -370,7 +377,7 @@ async fn run() -> Result<()> {
     let mut coder = Coder::new(
         root.clone(),
         settings,
-        Box::new(ProviderBackend::new(llm_config)),
+        Box::new(ProviderBackend::new(llm_config.clone())),
         repo,
     );
     configure_coder(&mut coder, &args);
@@ -398,6 +405,19 @@ async fn run() -> Result<()> {
     for file in &args.read {
         coder.add_file(file, true);
     }
+    if let Some(team) = &team {
+        team::setup(
+            &mut coder,
+            team,
+            &team::Defaults {
+                args: &args,
+                llm: &llm_config,
+                probe_context_window: true,
+                backend: &crate::team::provider_backend,
+            },
+        )
+        .await;
+    }
 
     if let Some(message) = args.message {
         let result = run_message(&message, &mut coder, &mut io, api_key_configured).await;
@@ -420,6 +440,14 @@ async fn run() -> Result<()> {
     }
     if let Some(lsp) = &coder.lsp {
         io.tool_output(&format!("Language servers: {}", lsp.server_names()));
+    }
+    if let (Some(link), Some(team)) = (&coder.tools.team, &team) {
+        io.tool_output(&format!(
+            "Team mode: {} leads ({}); members: {}",
+            team.lead_name,
+            coder.model.name,
+            link.describe()
+        ));
     }
     if brave.load(Ordering::Relaxed) {
         io.tool_warning("Brave mode is on: tool calls run without confirmation.");

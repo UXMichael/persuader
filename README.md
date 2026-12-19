@@ -376,7 +376,9 @@ in use; unknown file names (typos) and malformed example files are reported at s
 
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
-(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`) or `{tools}` (`CLAUDE_CLI_TOOLS`). Keep them in your version where you want that part to
+(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
+(`TEAM_LEAD`, `TEAM_MEMBER`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
+(`EDITS_APPLIED_BEFORE_TOOLS`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
 
@@ -392,6 +394,8 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `RUN_OUTPUT`, `ADDED_FILES`                            | command output and `/add` messages                |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
+| `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
+| `EDITS_APPLIED_BEFORE_TOOLS`, `EDITS_FAILED_BEFORE_TOOLS` | note to the model when a reply with tool calls also held edits |
 
 ## MCP tools
 
@@ -742,8 +746,64 @@ How it behaves:
   entry with the same name wins.
 - The chat modes `code`, `ask` and `architect` are offered as session modes. In architect mode the
   editor asks whether the editor model should implement the plan.
+- In [team mode](#team-mode) every session gets its own team. The members' work shows up as the
+  agent's thoughts, and their tool calls ask for approval in the editor like the lead's.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
   logs. Slash commands, suggested shell commands and `--auto-test` are not available in ACP mode.
+
+## Team mode
+
+In team mode several agents work on one request. The config defines a **team lead** and one or more
+**members**. Each agent has its own prompt (its role) and can have its own model and provider; an
+agent without `model`/`llm` uses the default model and the top-level `llm` settings.
+
+```jsonc
+"team": {
+    "enabled": true,                       // or --team true / PERSUADER_TEAM=true
+    "lead": {
+        "prompt": "Let the coder implement changes and the reviewer check them before you answer.",
+        // "name": "teamlead", "model": "...", "llm": { ... }
+    },
+    "agents": {
+        "coder": {
+            "description": "Implements changes in the code",
+            "prompt": "You implement the requested changes with small, focused edits.",
+        },
+        "reviewer": {
+            "description": "Reviews changes for bugs and missing tests",
+            "prompt": "You review the code for bugs and missing tests. Do not edit files.",
+            "mode": "ask",
+            "model": "openai/qwen3-coder",
+            "llm": { "base_url": "http://localhost:1234/v1" },
+        },
+    },
+}
+```
+
+How it works:
+
+- You talk to the team lead, in the terminal and in ACP mode. Its system prompt lists the members
+  (name and `description`, or the first line of their prompt) and adds the lead's `prompt`.
+- The lead hands out work with the `team_ask` tool (member, message, optional files to add to the
+  member's chat) and gets the member's reply as the tool result. It can then ask the next member,
+  send a follow-up, or answer you.
+- Members can ask each other with the same tool, so they work together as their prompts describe.
+  Edits in a reply that also calls tools are written before the tools run (in every mode, not only
+  in team mode), so a member that edits a file and asks for a review in one reply is reviewed on
+  the edited file.
+  An agent that is waiting for a reply cannot be asked, so requests never go around in a circle.
+- Every member keeps its own chat history across requests and works like the lead: it edits files
+  in its edit format (`mode` `code`, the default) or only answers (`ask`), auto-commits, and uses
+  the repo map, language servers, memory and MCP tools. MCP tool calls and memory writes of members
+  ask for approval exactly like the lead's. Members do not suggest shell commands.
+- A member's `llm` object replaces the top-level `llm` settings for that member (it is not merged),
+  so an API key for another provider does not leak to a local server.
+- In the terminal, member output is printed with a `[teamlead → coder]` header. In ACP mode it
+  appears in the editor as the agent's thoughts, their tool calls and edits as usual, and the lead's
+  answer as the reply.
+- Team mode needs a `lead` with a `prompt` and at least one agent with a `prompt`; persuader stops
+  at startup with an error otherwise. Each agent's requests count towards its own
+  `--max-tool-calls`.
 
 ## Repository map
 
@@ -821,6 +881,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--sap-adt-language <LANG>`                | `PERSUADER_SAP_ADT_LANGUAGE`                | `EN`                           |
 | `--sap-adt-insecure-tls <BOOL>`            | `PERSUADER_SAP_ADT_INSECURE_TLS`            | `false`                        |
 | `--sap-adt-edit <BOOL>`                    | `PERSUADER_SAP_ADT_EDIT`                    | `true`                         |
+| `--team <BOOL>`                            | `PERSUADER_TEAM`                            | `false` (`team.enabled`)       |
 | `--lsp <BOOL>`                             | `PERSUADER_LSP`                             | `true`                         |
 | `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
 | `--memory <BOOL>`                          | `PERSUADER_MEMORY`                          | `true`                         |
@@ -864,6 +925,7 @@ src/
     models.rs      model aliases and per-model settings
     model_info.rs  model metadata (context windows) from litellm and providers
     claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)
+  team/            team mode: config, team lead and members, the `team_ask` tool
   tools/           Toolbox: one entry point to offer and run tools, approval policy
     builtin/       built-in tools (read_offloaded_context, lsp_*), available without MCP
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
