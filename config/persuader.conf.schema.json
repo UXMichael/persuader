@@ -283,6 +283,24 @@
       ]
     },
     "sap_adt": { "$ref": "#/$defs/sap_adt" },
+    "team": {
+      "description": "Team mode: a team lead (the agent you talk to) coordinates the members in agents. It hands them tasks with the team_ask tool; members can ask each other the same way. Each agent has its own prompt and may have its own model and llm provider settings, otherwise it uses the default ones. Members share the MCP tools and ask for approval like the lead. Needs lead and at least one agent.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Turn team mode on. --team / PERSUADER_TEAM.",
+          "type": "boolean",
+          "default": false
+        },
+        "lead": { "$ref": "#/$defs/team_lead" },
+        "agents": {
+          "description": "Team members by name (letters, digits, _ and -). The lead and the other members see each name with its description.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/team_agent" }
+        }
+      }
+    },
     "mcp_servers": {
       "description": "MCP servers by name. Their tools appear as <name>__<tool>; every call asks for approval unless yes-always or brave mode is on. Project entries override user entries with the same name.",
       "type": "object",
@@ -481,6 +499,64 @@
           "properties": {
             "max_in_flight": { "description": "Concurrent requests (default: unlimited).", "type": "integer", "minimum": 1 }
           }
+        }
+      }
+    },
+
+    "team_lead": {
+      "description": "The team lead: the agent you talk to, in the terminal and in ACP mode. It plans the work, asks the members and gives the final answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt"],
+      "properties": {
+        "name": {
+          "description": "Name the members know the lead by. Default: teamlead.",
+          "type": "string",
+          "default": "teamlead"
+        },
+        "prompt": {
+          "description": "Instructions for coordinating the team, added to the lead's system prompt.",
+          "type": "string",
+          "examples": ["Let the architect plan larger changes, the coder implement them and the reviewer check the result before you answer."]
+        },
+        "model": {
+          "description": "Model of the lead (<provider>/<model> or an alias). Default: the model option.",
+          "type": "string"
+        },
+        "llm": {
+          "description": "Provider settings of the lead (liter-llm LlmConfig, like the top-level llm object; not merged with it). Default: the top-level llm settings.",
+          "$ref": "#/$defs/llm"
+        }
+      }
+    },
+
+    "team_agent": {
+      "description": "A team member with its own chat history. It edits files, commits and uses tools like the lead.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt"],
+      "properties": {
+        "description": {
+          "description": "One line the other agents see to decide what to ask this member. Default: the first line of prompt.",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "The member's role and instructions, added to its system prompt.",
+          "type": "string",
+          "examples": ["You review changes for bugs and missing tests. Do not edit files."]
+        },
+        "model": {
+          "description": "Model of the member (<provider>/<model> or an alias). Default: the model option.",
+          "type": "string"
+        },
+        "llm": {
+          "description": "Provider settings of the member (liter-llm LlmConfig, like the top-level llm object; not merged with it). Default: the top-level llm settings.",
+          "$ref": "#/$defs/llm"
+        },
+        "mode": {
+          "description": "code (edit files, default) or ask (answer without editing).",
+          "enum": ["code", "ask"],
+          "default": "code"
         }
       }
     },
