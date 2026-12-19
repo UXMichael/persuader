@@ -49,6 +49,7 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 ## Layout
 
 ```
+build.rs              linker arguments for the prebuilt ONNX Runtime on Apple Silicon
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
                       their own Coder, editor approval, `CoderObserver` updates; tests in tests.rs
