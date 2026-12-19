@@ -9,10 +9,15 @@
 //! The servers can be overridden with `PERSUADER_LIVE_LMSTUDIO_BASE`,
 //! `PERSUADER_LIVE_LEMONADE_BASE`, `PERSUADER_LIVE_MCP_URL` and
 //! `PERSUADER_LIVE_MCP_PROJECT` (project opened in the IDE).
+//!
+//! The `claude_cli_*` tests run the same scenarios through the Claude Code CLI
+//! (`claude-cli/<model>`, the user's Claude subscription); they skip themselves when
+//! `claude` is not installed or not signed in. `PERSUADER_LIVE_CLAUDE_CLI_MODEL`
+//! picks the model (default `claude-cli/sonnet`).
 
 use crate::coders::Coder;
 use crate::llm::models::ModelSettings;
-use crate::llm::{ChatMessage, LiterBackend, LlmBackend, ToolSpec};
+use crate::llm::{ChatMessage, LlmBackend, ProviderBackend, ToolSpec, claude_cli};
 use crate::mcp::{McpManager, McpServerConfig};
 use crate::tools::{ToolApprover, ToolExecutor};
 use anyhow::{Result, anyhow};
@@ -165,13 +170,49 @@ impl ToolExecutor for RealIde {
     }
 }
 
-fn backend(api_base: &str) -> LiterBackend {
-    LiterBackend::new(liter_llm::LlmConfig {
+/// Routes `claude-cli` models to the Claude Code CLI and all others to the local server.
+fn backend(api_base: &str) -> ProviderBackend {
+    ProviderBackend::new(liter_llm::LlmConfig {
         api_key: Some("local".into()),
         base_url: Some(api_base.to_string()),
         timeout_secs: Some(TIMEOUT_SECS),
         ..Default::default()
     })
+}
+
+/// The model id: `claude-cli` models as given, local server models behind `openai/`.
+fn full_model(model: &str) -> String {
+    if claude_cli::is_claude_cli(model) {
+        model.to_string()
+    } else {
+        format!("openai/{model}")
+    }
+}
+
+/// The model of the `claude_cli_*` tests.
+fn claude_cli_model() -> &'static str {
+    static MODEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MODEL.get_or_init(|| base("PERSUADER_LIVE_CLAUDE_CLI_MODEL", "claude-cli/sonnet"))
+}
+
+/// The Claude Code CLI needs no base URL.
+fn no_base() -> String {
+    String::new()
+}
+
+/// True (and prints why) when `model` is a `claude-cli` model and the CLI is not installed or
+/// not signed in, so the test skips instead of failing (e.g. in the pre-push hook).
+async fn claude_cli_unavailable(model: &str) -> bool {
+    if !claude_cli::is_claude_cli(model) {
+        return false;
+    }
+    match claude_cli::check().await {
+        Ok(()) => false,
+        Err(reason) => {
+            println!("skipped: {reason}");
+            true
+        }
+    }
 }
 
 fn coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder, Arc<Mutex<Vec<String>>>) {
@@ -180,7 +221,7 @@ fn coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder, Arc<Mutex<Ve
     let calls = ide.calls.clone();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name(&format!("openai/{model}"), Some("diff")),
+        ModelSettings::from_name(&full_model(model), Some("diff")),
         Box::new(backend(api_base)),
         None,
     );
@@ -197,7 +238,7 @@ fn edit_coder(model: &str, api_base: &str) -> (tempfile::TempDir, Coder) {
     let temp = tempfile::tempdir().unwrap();
     let mut coder = Coder::new(
         temp.path().to_path_buf(),
-        ModelSettings::from_name(&format!("openai/{model}"), Some("diff")),
+        ModelSettings::from_name(&full_model(model), Some("diff")),
         Box::new(backend(api_base)),
         None,
     );
@@ -219,10 +260,13 @@ fn max_repeats(calls: &[String]) -> usize {
 
 /// Plain request/response round trip without tools.
 async fn plain_chat(model: &str, api_base: &str) {
+    if claude_cli_unavailable(model).await {
+        return;
+    }
     for stream in [false, true] {
         let response = backend(api_base)
             .send(
-                &format!("openai/{model}"),
+                &full_model(model),
                 &[ChatMessage::new("user", "Reply with the single word: pong")],
                 &[],
                 stream,
@@ -242,6 +286,9 @@ async fn plain_chat(model: &str, api_base: &str) {
 /// Two chat turns with tool use: the tool must not be called in a loop and
 /// the follow-up question must be answered from the earlier tool result.
 async fn tool_conversation(model: &str, api_base: &str) {
+    if claude_cli_unavailable(model).await {
+        return;
+    }
     let (_temp, mut coder, calls) = coder(model, api_base);
     let first = coder
         .send("Use the IDE tool once to list the directory tree of the project at C:/Users/sir_v/RustroverProjects/persuader with maxDepth 2, then summarize the structure in one sentence.")
@@ -275,6 +322,9 @@ async fn tool_conversation(model: &str, api_base: &str) {
 /// With a tool budget of one call the model must still finish with a text
 /// answer instead of failing.
 async fn tool_limit(model: &str, api_base: &str) {
+    if claude_cli_unavailable(model).await {
+        return;
+    }
     let (_temp, mut coder, calls) = coder(model, api_base);
     coder.max_tool_calls = 1;
     let answer = coder
@@ -288,6 +338,9 @@ async fn tool_limit(model: &str, api_base: &str) {
 
 /// The model must create a new file with the requested content.
 async fn create_file(model: &str, api_base: &str) {
+    if claude_cli_unavailable(model).await {
+        return;
+    }
     let (temp, mut coder) = edit_coder(model, api_base);
     let path = temp.path().join("greeting.py");
     let answer = coder
@@ -303,6 +356,9 @@ async fn create_file(model: &str, api_base: &str) {
 
 /// The model must edit an existing file without losing its content.
 async fn edit_file(model: &str, api_base: &str) {
+    if claude_cli_unavailable(model).await {
+        return;
+    }
     let (temp, mut coder) = edit_coder(model, api_base);
     let path = temp.path().join("calc.py");
     fs::write(&path, "def add(a, b):\n    return a + b\n").unwrap();
@@ -326,6 +382,9 @@ async fn edit_file(model: &str, api_base: &str) {
 
 /// The model must answer a question using the real IntelliJ MCP tools.
 async fn intellij_tools(model: &str, api_base: &str) {
+    if claude_cli_unavailable(model).await {
+        return;
+    }
     let (_temp, mut coder, _) = coder(model, api_base);
     let calls = Arc::new(Mutex::new(Vec::new()));
     coder.tools.mcp = Some(Box::new(RealIde {
@@ -453,6 +512,7 @@ live_tests!(
     "qwen3.8-dflash2-27b-FLM",
     lemonade
 );
+live_tests!(claude_code_cli, claude_cli_model(), no_base);
 
 /// Edits `file` (relative to `root`) from `before` to `after` and returns the
 /// errors the installed language server reports as new. `None` when no
