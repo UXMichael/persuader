@@ -1,62 +1,38 @@
-//! OAuth for remote MCP servers, and the connection to the hosted Tableau MCP
-//! server at <https://mcp.tableau.com>.
+//! OAuth for remote MCP servers (`mcp_servers` entries with `oauth`).
 //!
 //! Authentication uses rmcp's OAuth support: protected-resource and
 //! authorization-server discovery, Client ID Metadata Documents, dynamic
 //! client registration, PKCE (S256), RFC 8707 resource binding and automatic
-//! token refresh. This crate only adds what rmcp leaves to the application:
+//! token refresh. This module only adds what rmcp leaves to the application:
 //!
-//! * a [`FileCredentialStore`] so the sign-in survives restarts,
+//! * a [`FileCredentialStore`] so the sign-in survives restarts
+//!   (`mcp-oauth/<server>.json` in `PERSUADER_STATE_DIR`, default `~/.persuader`),
 //! * the interactive part of the browser login: a loopback listener that
 //!   receives the redirect and opening the system browser, and
 //! * manual endpoints ([`OAuthSettings::authorization_endpoint`]) for plain
 //!   OAuth 2.0 servers that publish no discovery metadata.
 //!
-//! [`authorize`] works for any MCP server; Persuader uses it for `mcp_servers`
-//! entries with `oauth`. [`connect_transport`] is the Tableau preset on top of
-//! it, configured by environment variables:
-//!
-//! * `TABLEAU_MCP_URL`: MCP endpoint (default `https://mcp.tableau.com`)
-//! * `TABLEAU_MCP_CLIENT_METADATA_URL`: HTTPS URL of the Client ID Metadata
-//!   Document (CIMD) that identifies Persuader (default
-//!   [`DEFAULT_CLIENT_METADATA_URL`])
-//! * `TABLEAU_MCP_CLIENT_ID` / `TABLEAU_MCP_CLIENT_SECRET`: a pre-registered
-//!   OAuth client instead of CIMD or dynamic client registration
-//! * `TABLEAU_MCP_REDIRECT_PORT`: loopback port of the OAuth redirect
-//!   (default 33418, `0` picks a free port)
-//! * `TABLEAU_MCP_SCOPE`: space separated scopes (default: chosen by the server)
-//! * `PERSUADER_STATE_DIR`: directory of the credential cache (default `~/.persuader`)
-//!
-//! Tableau Cloud's authorization server (`sso.online.tableau.com`) does not
-//! offer dynamic client registration; it identifies clients by a Client ID
-//! Metadata Document: a JSON file on an HTTPS URL that is also the client id.
-//! `docs/oauth/client-metadata.json` in the repository is that document; it must be
-//! published at the URL it names (see the README). The document is not tied to
-//! Tableau, so other servers that accept CIMD use it too.
+//! Some authorization servers (Tableau Cloud's `sso.online.tableau.com`, for
+//! example) do not offer dynamic client registration; they identify clients
+//! by a Client ID Metadata Document: a JSON file on an HTTPS URL that is also
+//! the client id. `docs/oauth/client-metadata.json` in the repository is that
+//! document, published by GitHub Pages at [`DEFAULT_CLIENT_METADATA_URL`].
 
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
-use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::auth::{
     AuthClient, AuthError, AuthorizationManager, AuthorizationMetadata, AuthorizationRequest,
     AuthorizationSession, CredentialStore, OAuthState, StoredCredentials,
 };
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
-/// Endpoint of the hosted Tableau MCP service (all Tableau Cloud pods).
-pub const TABLEAU_MCP_URL: &str = "https://mcp.tableau.com";
-
 /// HTTP client that adds (and refreshes) the OAuth bearer token on every
 /// request.
 pub type OAuthClient = AuthClient<reqwest::Client>;
-
-/// Transport to the Tableau MCP server.
-pub type TableauTransport = StreamableHttpClientTransport<OAuthClient>;
 
 const CLIENT_NAME: &str = "Persuader";
 
@@ -69,14 +45,13 @@ pub const DEFAULT_REDIRECT_PORT: u16 = 33418;
 const CALLBACK_PATH: &str = "/callback";
 const REDIRECT_HOST: &str = "127.0.0.1";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
-const CREDENTIALS_FILE: &str = "tableau-oauth.json";
 /// Directory (under the state directory) of the caches of `mcp_servers` entries.
 const MCP_CREDENTIALS_DIR: &str = "mcp-oauth";
 
 /// How to sign in to one MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthSettings {
-    /// Name of the service in messages ("Tableau", "MCP server `docs`").
+    /// Name of the service in messages (e.g. "MCP server `docs`").
     pub display_name: String,
     /// The MCP endpoint (the protected resource).
     pub url: String,
@@ -147,36 +122,6 @@ impl OAuthSettings {
     }
 }
 
-/// The MCP endpoint, honouring `TABLEAU_MCP_URL`.
-pub fn server_url() -> String {
-    std::env::var("TABLEAU_MCP_URL")
-        .ok()
-        .filter(|url| !url.trim().is_empty())
-        .unwrap_or_else(|| TABLEAU_MCP_URL.to_string())
-}
-
-/// The Tableau preset of [`OAuthSettings`], from the `TABLEAU_MCP_*`
-/// environment variables.
-pub fn tableau_settings() -> Result<OAuthSettings> {
-    let mut settings =
-        OAuthSettings::new("Tableau", server_url(), state_dir()?.join(CREDENTIALS_FILE));
-    if let Some(url) = env_value("TABLEAU_MCP_CLIENT_METADATA_URL") {
-        settings.client_metadata_url = Some(url);
-    }
-    settings.client_id = env_value("TABLEAU_MCP_CLIENT_ID");
-    settings.client_secret = env_value("TABLEAU_MCP_CLIENT_SECRET");
-    if let Some(port) = env_value("TABLEAU_MCP_REDIRECT_PORT") {
-        settings.redirect_port = port
-            .trim()
-            .parse::<u16>()
-            .with_context(|| format!("TABLEAU_MCP_REDIRECT_PORT `{port}` is not a port number"))?;
-    }
-    if let Some(scope) = env_value("TABLEAU_MCP_SCOPE") {
-        settings.scopes = scope.split_whitespace().map(str::to_string).collect();
-    }
-    Ok(settings)
-}
-
 /// Cache file of the `mcp_servers` entry `server`: `mcp-oauth/<server>.json`
 /// in the state directory, with characters unsafe in file names replaced.
 pub fn mcp_credentials_path(server: &str) -> Result<PathBuf> {
@@ -195,20 +140,6 @@ pub fn mcp_credentials_path(server: &str) -> Result<PathBuf> {
         .join(format!("{file}.json")))
 }
 
-/// Returns an authorized transport to the Tableau MCP server.
-///
-/// Cached credentials are reused (and refreshed by rmcp when they expire).
-/// Without usable credentials the system browser is opened for the Tableau
-/// Cloud sign-in; `notify` receives the progress messages for the user.
-pub async fn connect_transport(notify: &dyn Fn(&str)) -> Result<TableauTransport> {
-    let settings = tableau_settings()?;
-    let client = authorize(&settings, notify).await?;
-    Ok(StreamableHttpClientTransport::with_client(
-        client,
-        StreamableHttpClientTransportConfig::with_uri(settings.url),
-    ))
-}
-
 /// Returns an HTTP client that is signed in to the server of `settings`.
 ///
 /// Cached credentials are reused (and refreshed by rmcp when they expire).
@@ -222,15 +153,6 @@ pub async fn authorize(settings: &OAuthSettings, notify: &dyn Fn(&str)) -> Resul
         None => browser_login(settings, &store, notify).await?,
     };
     Ok(AuthClient::new(reqwest::Client::default(), manager))
-}
-
-/// Forgets the cached Tableau sign-in, so the next start signs in again
-/// (for example to switch to another Tableau Cloud site).
-pub async fn sign_out() -> Result<()> {
-    FileCredentialStore::new(state_dir()?.join(CREDENTIALS_FILE))
-        .clear()
-        .await
-        .map_err(|error| anyhow!("{error}"))
 }
 
 async fn new_manager(
@@ -501,10 +423,6 @@ impl FileCredentialStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into() }
     }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
 }
 
 fn store_error(context: &str, path: &Path, error: impl std::fmt::Display) -> AuthError {
@@ -559,20 +477,19 @@ mod tests {
     fn error_chain_includes_the_sources() {
         let io = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connection refused");
         let error = AuthError::DiscoveryRequestFailed {
-            url: Url::parse("https://mcp.tableau.com").unwrap(),
+            url: Url::parse("https://mcp.example.com").unwrap(),
             source: Box::new(io),
         };
         assert_eq!(
             error_chain(&error),
-            "OAuth metadata discovery failed for https://mcp.tableau.com/: connection refused"
+            "OAuth metadata discovery failed for https://mcp.example.com/: connection refused"
         );
     }
 
     #[test]
     fn client_metadata_document_matches_the_defaults() {
         let document: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../docs/oauth/client-metadata.json"))
-                .unwrap();
+            serde_json::from_str(include_str!("../../docs/oauth/client-metadata.json")).unwrap();
         assert_eq!(document["client_id"], DEFAULT_CLIENT_METADATA_URL);
         let redirect = format!("http://{REDIRECT_HOST}:{DEFAULT_REDIRECT_PORT}{CALLBACK_PATH}");
         assert!(
@@ -588,7 +505,7 @@ mod tests {
     #[tokio::test]
     async fn file_store_round_trips_and_clears() {
         let dir = tempfile::tempdir().unwrap();
-        let store = FileCredentialStore::new(dir.path().join("nested").join(CREDENTIALS_FILE));
+        let store = FileCredentialStore::new(dir.path().join("nested").join("credentials.json"));
         assert!(store.load().await.unwrap().is_none());
 
         let credentials =
@@ -609,7 +526,7 @@ mod tests {
     #[tokio::test]
     async fn corrupt_cache_counts_as_signed_out() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(CREDENTIALS_FILE);
+        let path = dir.path().join("credentials.json");
         std::fs::write(&path, "{not json").unwrap();
         assert!(
             FileCredentialStore::new(path)

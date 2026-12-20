@@ -108,12 +108,6 @@ pub struct Args {
     pub git_commit_verify: bool,
     #[arg(long, env = "PERSUADER_MCP", default_value_t = true, action = ArgAction::Set)]
     pub mcp: bool,
-    /// Connect the hosted Tableau MCP server (https://mcp.tableau.com) at
-    /// startup; signs in through the browser on first use. Off by default.
-    /// Config: `"tableau": { "enabled": true }` (a top-level `"tableau": true`
-    /// still works).
-    #[arg(long, env = "PERSUADER_TABLEAU", default_value_t = false, action = ArgAction::Set)]
-    pub tableau: bool,
     /// Start the integrated SAP ADT MCP server (ABAP objects, SQL, ATC, unit
     /// tests, transports on an SAP system). Off by default. Config:
     /// `"sap_adt": { "enabled": true }`.
@@ -293,16 +287,6 @@ mod tests {
         // Only the exact flag is rewritten, not file names or values.
         let args = normalize_args(["persuader", "-m", "-acpx"].map(OsString::from));
         assert_eq!(args[2], OsString::from("-acpx"));
-    }
-
-    #[test]
-    fn tableau_is_off_unless_enabled() {
-        assert!(!Args::try_parse_from(["persuader"]).unwrap().tableau);
-        assert!(
-            Args::try_parse_from(["persuader", "--tableau", "true"])
-                .unwrap()
-                .tableau
-        );
     }
 
     #[test]

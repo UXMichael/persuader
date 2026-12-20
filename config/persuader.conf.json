@@ -87,11 +87,7 @@
         // },
     },
 
-    // --- Integrated MCP servers ----------------------------------------------
-
-    "tableau": {
-        "enabled": false,
-    },
+    // --- Integrated MCP server -----------------------------------------------
 
     "sap_adt": {
         "enabled": false,
@@ -137,7 +133,7 @@
     //         "url": "https://example.com/mcp",
     //         "headers": { "Authorization": "Bearer <token>" },
     //     },
-    //     "tableau-cloud": {
+    //     "tableau": {
     //         "url": "https://mcp.tableau.com",
     //         "oauth": true,
     //     },

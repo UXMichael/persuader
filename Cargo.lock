@@ -15,6 +15,7 @@ dependencies = [
  "gix",
  "http",
  "liter-llm",
+ "open",
  "pdf-extract",
  "regex",
  "reqwest 0.13.5",
@@ -23,7 +24,6 @@ dependencies = [
  "rustyline",
  "serde_json",
  "similar",
- "tableau",
  "tempfile",
  "tokio",
  "toml",
@@ -37,6 +37,7 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-tags",
  "tree-sitter-typescript",
+ "url",
  "which",
 ]
 
@@ -4456,21 +4457,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "tableau"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "open",
- "reqwest 0.13.5",
- "rmcp",
- "serde_json",
- "tempfile",
- "tokio",
- "url",
 ]
 
 [[package]]

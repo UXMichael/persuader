@@ -63,7 +63,7 @@ fn context_window_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> St
     }
     if coder.tools.mcp.is_some() {
         lines.push(
-            "- Ask for smaller MCP tool results or disable MCP servers with many tools (\"mcp\": false, \"tableau\": false)"
+            "- Ask for smaller MCP tool results or disable MCP servers with many tools (\"mcp\": false)"
                 .to_string(),
         );
     }

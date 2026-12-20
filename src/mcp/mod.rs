@@ -1,3 +1,4 @@
+pub mod oauth;
 pub mod sap_adt;
 pub mod sse;
 
@@ -18,8 +19,6 @@ use std::time::Duration;
 
 const MAX_TOOL_NAME: usize = 64;
 
-/// Name under which the Tableau MCP server is registered in the manager.
-pub const TABLEAU_SERVER_NAME: &str = "tableau";
 /// Name under which the integrated SAP ADT server is registered.
 pub const SAP_ADT_SERVER_NAME: &str = "sap_adt";
 
@@ -151,11 +150,11 @@ impl McpOAuthConfig {
     }
 
     /// The sign-in settings for the server `name` at `url`.
-    fn settings(&self, name: &str, url: &str) -> Result<tableau::OAuthSettings> {
-        let mut settings = tableau::OAuthSettings::new(
+    fn settings(&self, name: &str, url: &str) -> Result<oauth::OAuthSettings> {
+        let mut settings = oauth::OAuthSettings::new(
             format!("MCP server `{name}`"),
             url,
-            tableau::mcp_credentials_path(name)?,
+            oauth::mcp_credentials_path(name)?,
         );
         if let Some(metadata_url) = &self.client_metadata_url {
             settings.client_metadata_url = Some(metadata_url.clone());
@@ -488,28 +487,6 @@ impl McpManager {
     }
 }
 
-/// Connects the hosted Tableau MCP server (<https://mcp.tableau.com>) to the
-/// manager alongside the configured servers.
-///
-/// The OAuth 2.1 sign-in is handled by rmcp: cached credentials are reused and
-/// refreshed, otherwise the browser is opened for the Tableau Cloud login.
-/// The sign-in itself is not bound by the MCP timeout (the user may need a
-/// while in the browser), only the MCP handshake afterwards is.
-pub async fn connect_tableau(manager: &mut McpManager, notify: &dyn Fn(&str)) -> Result<()> {
-    let transport = tableau::connect_transport(notify)
-        .await
-        .context("Tableau sign-in failed")?;
-    let (client, tools) = tokio::time::timeout(manager.timeout, async {
-        let client = ().serve(transport).await.context("initialization failed")?;
-        let tools = list_tools(&client).await?;
-        anyhow::Ok((client, tools))
-    })
-    .await
-    .map_err(|_| anyhow!("timed out after {}s", manager.timeout.as_secs()))??;
-    manager.add_server(TABLEAU_SERVER_NAME, client, tools);
-    Ok(())
-}
-
 /// Starts the integrated SAP ADT MCP server ([`sap_adt`]) in-process and
 /// connects it to the manager. The logon is checked first, so a wrong URL or
 /// password is reported at startup instead of at the first tool call.
@@ -703,7 +680,7 @@ async fn connect_oauth(
     notify: &dyn Fn(&str),
 ) -> Result<(RunningService<RoleClient, ()>, Vec<Value>)> {
     let settings = oauth.settings(name, url)?;
-    let client = tableau::authorize(&settings, notify)
+    let client = oauth::authorize(&settings, notify)
         .await
         .context("OAuth sign-in failed")?;
     let config =
@@ -812,9 +789,9 @@ headers = { Authorization = "Bearer abc" }
             .unwrap();
         assert_eq!(
             simple.client_metadata_url.as_deref(),
-            Some(tableau::DEFAULT_CLIENT_METADATA_URL)
+            Some(oauth::DEFAULT_CLIENT_METADATA_URL)
         );
-        assert_eq!(simple.redirect_port, tableau::DEFAULT_REDIRECT_PORT);
+        assert_eq!(simple.redirect_port, oauth::DEFAULT_REDIRECT_PORT);
         assert!(simple.credentials_path.ends_with("simple.json"));
     }
 

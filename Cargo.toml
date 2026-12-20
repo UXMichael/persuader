@@ -11,9 +11,6 @@ autobins = false
 name = "persuader"
 path = "src/main.rs"
 
-[workspace]
-members = ["src/mcp/tableau"]
-
 [dependencies]
 anyhow = "1"
 base64 = "0.23.1"
@@ -27,14 +24,14 @@ http = "1"
 liter-llm = "3"
 # Text of PDF documents for the semantic search; optional, see [features].
 pdf-extract = { version = "0.12", optional = true }
+open = "5"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "rustls", "stream"] }
-rmcp = { version = "=3.16.0", default-features = false, features = ["client", "reqwest", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "which-command"] }
+rmcp = { version = "=3.16.0", default-features = false, features = ["auth", "client", "reqwest", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "which-command"] }
 roxmltree = "0.21"
 rustyline = "19"
 serde_json = "1"
 similar = "3"
-tableau = { path = "src/mcp/tableau" }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 toml = "1"
 tree-sitter = "0.27"
@@ -47,6 +44,7 @@ tree-sitter-javascript = { version = "0.25", optional = true }
 tree-sitter-python = { version = "0.25", optional = true }
 tree-sitter-rust = { version = "0.24", optional = true }
 tree-sitter-typescript = { version = "0.23", optional = true }
+url = "2"
 which = "8"
 
 [features]
