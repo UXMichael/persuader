@@ -614,6 +614,7 @@
         "env": { "description": "Environment variables for the stdio server.", "$ref": "#/$defs/string_map" },
         "url": { "description": "URL of a remote server.", "type": "string", "examples": ["https://example.com/mcp"] },
         "headers": { "description": "HTTP headers for the remote server, e.g. Authorization.", "$ref": "#/$defs/string_map" },
+        "oauth": { "$ref": "#/$defs/mcp_oauth" },
         "type": {
           "description": "Transport of a remote server: streamable HTTP (default) or the older SSE transport.",
           "enum": ["http", "streamable-http", "streamable_http", "streamablehttp", "sse"],
@@ -627,6 +628,27 @@
       "anyOf": [
         { "required": ["command"] },
         { "required": ["url"] }
+      ]
+    },
+
+    "mcp_oauth": {
+      "description": "Sign in to a remote streamable HTTP server with OAuth 2.0/2.1 (authorization code with PKCE, token refresh). true uses discovery and identifies persuader by its Client ID Metadata Document or by dynamic client registration. The first start opens the browser; the tokens are cached in ~/.persuader/mcp-oauth/<name>.json (PERSUADER_STATE_DIR). Not together with an Authorization header or the sse transport.",
+      "anyOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "client_id": { "description": "Pre-registered OAuth client id; skips the metadata document and dynamic registration.", "type": "string" },
+            "client_secret_env": { "description": "Name of the environment variable holding the client secret of client_id (secrets never go into the config).", "type": "string", "examples": ["MY_MCP_CLIENT_SECRET"] },
+            "client_metadata_url": { "description": "HTTPS URL of another Client ID Metadata Document (default: persuader's, https://uxmichael.github.io/persuader/oauth/client-metadata.json).", "type": "string" },
+            "scopes": { "description": "Scopes to request, as a list or a space-separated string (default: chosen from the server metadata).", "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/string_list" }] },
+            "redirect_port": { "description": "Loopback port of the redirect http://127.0.0.1:<port>/callback; 0 picks a free port.", "type": "integer", "minimum": 0, "maximum": 65535, "default": 33418 },
+            "authorization_endpoint": { "description": "Authorization endpoint of an OAuth 2.0 server that publishes no discovery metadata; needs token_endpoint and client_id.", "type": "string" },
+            "token_endpoint": { "description": "Token endpoint that goes with authorization_endpoint.", "type": "string" },
+            "allow_private_addresses": { "description": "Allow discovered OAuth endpoints on private network addresses (an identity provider in the LAN).", "type": "boolean", "default": false }
+          }
+        }
       ]
     },
 

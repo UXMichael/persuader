@@ -2,7 +2,7 @@
 name = "tableau"
 version = "0.2.0"
 edition = "2024"
-description = "Hosted Tableau MCP (https://mcp.tableau.com) with browser OAuth 2.1 login via rmcp"
+description = "OAuth 2.0/2.1 browser login for remote MCP servers via rmcp, with the hosted Tableau MCP (https://mcp.tableau.com) preset"
 license = "Apache-2.0"
 
 [dependencies]

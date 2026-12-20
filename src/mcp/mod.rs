@@ -33,11 +33,152 @@ pub enum McpServerConfig {
     Http {
         url: String,
         headers: BTreeMap<String, String>,
+        /// Sign in with OAuth 2.0/2.1 instead of (or before) static headers.
+        oauth: Option<McpOAuthConfig>,
     },
     Sse {
         url: String,
         headers: BTreeMap<String, String>,
     },
+}
+
+impl McpServerConfig {
+    fn oauth(&self) -> Option<&McpOAuthConfig> {
+        match self {
+            McpServerConfig::Http { oauth, .. } => oauth.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+/// The `oauth` setting of a remote `mcp_servers` entry: `true` for the
+/// defaults (discovery, then Persuader's Client ID Metadata Document or
+/// dynamic client registration), or an object with these keys.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpOAuthConfig {
+    /// Pre-registered OAuth client.
+    pub client_id: Option<String>,
+    /// Name of the environment variable that holds the client secret; the
+    /// secret itself never goes into a config file.
+    pub client_secret_env: Option<String>,
+    /// Client ID Metadata Document instead of Persuader's published one.
+    pub client_metadata_url: Option<String>,
+    pub scopes: Vec<String>,
+    /// Loopback port of the OAuth redirect (default 33418, 0 = free port).
+    pub redirect_port: Option<u16>,
+    /// Endpoints of an OAuth 2.0 server without discovery metadata.
+    pub authorization_endpoint: Option<String>,
+    pub token_endpoint: Option<String>,
+    /// Allow OAuth endpoints on private network addresses.
+    pub allow_private_addresses: bool,
+}
+
+const OAUTH_KEYS: [&str; 8] = [
+    "client_id",
+    "client_secret_env",
+    "client_metadata_url",
+    "scopes",
+    "redirect_port",
+    "authorization_endpoint",
+    "token_endpoint",
+    "allow_private_addresses",
+];
+
+impl McpOAuthConfig {
+    fn parse(value: Option<&Value>, server: &str) -> Result<Option<Self>> {
+        let map = match value {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => return Ok(None),
+            Some(Value::Bool(true)) => return Ok(Some(Self::default())),
+            Some(Value::Object(map)) => map,
+            Some(_) => bail!("mcp server `{server}`: `oauth` must be true, false or a mapping"),
+        };
+        if let Some(key) = map.keys().find(|key| !OAUTH_KEYS.contains(&key.as_str())) {
+            bail!("mcp server `{server}`: unknown oauth key `{key}`");
+        }
+        let text = |key: &str| -> Result<Option<String>> {
+            match map.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(value) => config_scalar(value)
+                    .filter(|text| !text.trim().is_empty())
+                    .map(Some)
+                    .ok_or_else(|| {
+                        anyhow!("mcp server `{server}`: oauth `{key}` must be a string")
+                    }),
+            }
+        };
+        let scopes = match map.get("scopes") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::String(text)) => text.split_whitespace().map(str::to_string).collect(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    item.as_str().map(str::to_string).ok_or_else(|| {
+                        anyhow!("mcp server `{server}`: oauth `scopes` must be strings")
+                    })
+                })
+                .collect::<Result<_>>()?,
+            Some(_) => bail!("mcp server `{server}`: oauth `scopes` must be a list or a string"),
+        };
+        let redirect_port = match map.get("redirect_port") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                config_scalar(value)
+                    .and_then(|port| port.trim().parse::<u16>().ok())
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "mcp server `{server}`: oauth `redirect_port` must be a port number"
+                        )
+                    })?,
+            ),
+        };
+        let allow_private_addresses = match map.get("allow_private_addresses") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => {
+                bail!("mcp server `{server}`: oauth `allow_private_addresses` must be a boolean")
+            }
+        };
+        Ok(Some(Self {
+            client_id: text("client_id")?,
+            client_secret_env: text("client_secret_env")?,
+            client_metadata_url: text("client_metadata_url")?,
+            scopes,
+            redirect_port,
+            authorization_endpoint: text("authorization_endpoint")?,
+            token_endpoint: text("token_endpoint")?,
+            allow_private_addresses,
+        }))
+    }
+
+    /// The sign-in settings for the server `name` at `url`.
+    fn settings(&self, name: &str, url: &str) -> Result<tableau::OAuthSettings> {
+        let mut settings = tableau::OAuthSettings::new(
+            format!("MCP server `{name}`"),
+            url,
+            tableau::mcp_credentials_path(name)?,
+        );
+        if let Some(metadata_url) = &self.client_metadata_url {
+            settings.client_metadata_url = Some(metadata_url.clone());
+        }
+        settings.client_id = self.client_id.clone();
+        if let Some(variable) = &self.client_secret_env {
+            let secret = std::env::var(variable)
+                .ok()
+                .filter(|secret| !secret.is_empty())
+                .with_context(|| {
+                    format!("the OAuth client secret variable `{variable}` is not set")
+                })?;
+            settings.client_secret = Some(secret);
+        }
+        settings.scopes = self.scopes.clone();
+        if let Some(port) = self.redirect_port {
+            settings.redirect_port = port;
+        }
+        settings.authorization_endpoint = self.authorization_endpoint.clone();
+        settings.token_endpoint = self.token_endpoint.clone();
+        settings.allow_private_addresses = self.allow_private_addresses;
+        Ok(settings)
+    }
 }
 
 pub fn parse_mcp_config(value: &Value) -> Result<BTreeMap<String, McpServerConfig>> {
@@ -86,9 +227,24 @@ pub fn parse_mcp_config(value: &Value) -> Result<BTreeMap<String, McpServerConfi
             let url = config_scalar(url)
                 .ok_or_else(|| anyhow!("mcp server `{name}`: `url` must be a string"))?;
             let headers = string_map(field("headers"), &name, "headers")?;
+            let oauth = McpOAuthConfig::parse(field("oauth"), &name)?;
+            if oauth.is_some()
+                && headers
+                    .keys()
+                    .any(|header| header.eq_ignore_ascii_case("authorization"))
+            {
+                bail!("mcp server `{name}`: use either `oauth` or an Authorization header");
+            }
             match kind.as_deref() {
+                Some("sse") if oauth.is_some() => {
+                    bail!("mcp server `{name}`: `oauth` needs the streamable HTTP transport")
+                }
                 Some("sse") => McpServerConfig::Sse { url, headers },
-                None | Some("http" | "streamablehttp") => McpServerConfig::Http { url, headers },
+                None | Some("http" | "streamablehttp") => McpServerConfig::Http {
+                    url,
+                    headers,
+                    oauth,
+                },
                 Some(other) => {
                     bail!("mcp server `{name}`: unknown type `{other}` (expected `http` or `sse`)")
                 }
@@ -234,11 +390,19 @@ pub struct McpManager {
 }
 
 impl McpManager {
+    /// Connects all servers. Servers without OAuth connect in parallel;
+    /// OAuth servers follow one by one, because a sign-in may open the
+    /// browser (`notify` tells the user) and wait for the user, which the
+    /// MCP timeout does not cover.
     pub async fn connect_all(
         config: BTreeMap<String, McpServerConfig>,
         timeout: Duration,
+        notify: &dyn Fn(&str),
     ) -> (Self, Vec<String>) {
-        let attempts = config.into_iter().map(|(name, server)| async move {
+        let (oauth, plain): (Vec<_>, Vec<_>) = config
+            .into_iter()
+            .partition(|(_, server)| server.oauth().is_some());
+        let attempts = plain.into_iter().map(|(name, server)| async move {
             let result = tokio::time::timeout(timeout, connect(&server))
                 .await
                 .map_err(|_| anyhow!("timed out after {}s", timeout.as_secs()))
@@ -252,6 +416,20 @@ impl McpManager {
         let mut warnings = Vec::new();
         for (name, result) in futures::future::join_all(attempts).await {
             match result {
+                Ok((client, tools)) => manager.add_server(&name, client, tools),
+                Err(error) => warnings.push(format!("MCP server `{name}` unavailable: {error:#}")),
+            }
+        }
+        for (name, server) in oauth {
+            let McpServerConfig::Http {
+                url,
+                headers,
+                oauth: Some(oauth),
+            } = &server
+            else {
+                continue;
+            };
+            match connect_oauth(&name, url, headers, oauth, timeout, notify).await {
                 Ok((client, tools)) => manager.add_server(&name, client, tools),
                 Err(error) => warnings.push(format!("MCP server `{name}` unavailable: {error:#}")),
             }
@@ -458,27 +636,22 @@ async fn connect(config: &McpServerConfig) -> Result<(RunningService<RoleClient,
                 .with_context(|| format!("could not start `{command}`"))?;
             ().serve(transport).await.context("initialization failed")?
         }
-        McpServerConfig::Http { url, headers } => {
-            let mut custom = HashMap::new();
+        McpServerConfig::Http { url, headers, .. } => {
             let mut config = StreamableHttpClientTransportConfig::with_uri(url.as_str());
-            for (name, value) in headers {
-                if name.eq_ignore_ascii_case("authorization") {
-                    let token = value
-                        .strip_prefix("Bearer ")
-                        .or_else(|| value.strip_prefix("bearer "))
-                        .unwrap_or(value);
-                    config = config.auth_header(token);
-                    continue;
-                }
-                custom.insert(
-                    http::HeaderName::from_bytes(name.as_bytes())
-                        .with_context(|| format!("invalid header name `{name}`"))?,
-                    http::HeaderValue::from_str(value)
-                        .with_context(|| format!("invalid value for header `{name}`"))?,
-                );
+            if let Some(value) = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                .map(|(_, value)| value)
+            {
+                let token = value
+                    .strip_prefix("Bearer ")
+                    .or_else(|| value.strip_prefix("bearer "))
+                    .unwrap_or(value);
+                config = config.auth_header(token);
             }
-            let transport =
-                StreamableHttpClientTransport::from_config(config.custom_headers(custom));
+            let transport = StreamableHttpClientTransport::from_config(
+                config.custom_headers(custom_headers(headers)?),
+            );
             ().serve(transport).await.context("initialization failed")?
         }
         McpServerConfig::Sse { url, headers } => {
@@ -497,6 +670,52 @@ async fn connect(config: &McpServerConfig) -> Result<(RunningService<RoleClient,
     };
     let tools = list_tools(&client).await?;
     Ok((client, tools))
+}
+
+/// The headers of a streamable HTTP entry except `Authorization`, which
+/// rmcp sets itself (from the static token or the OAuth sign-in).
+fn custom_headers(
+    headers: &BTreeMap<String, String>,
+) -> Result<HashMap<http::HeaderName, http::HeaderValue>> {
+    let mut custom = HashMap::new();
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("authorization") {
+            continue;
+        }
+        custom.insert(
+            http::HeaderName::from_bytes(name.as_bytes())
+                .with_context(|| format!("invalid header name `{name}`"))?,
+            http::HeaderValue::from_str(value)
+                .with_context(|| format!("invalid value for header `{name}`"))?,
+        );
+    }
+    Ok(custom)
+}
+
+/// Signs in to a streamable HTTP server with OAuth (cached tokens or the
+/// browser, not bound by `timeout`) and connects it (bound by `timeout`).
+async fn connect_oauth(
+    name: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    oauth: &McpOAuthConfig,
+    timeout: Duration,
+    notify: &dyn Fn(&str),
+) -> Result<(RunningService<RoleClient, ()>, Vec<Value>)> {
+    let settings = oauth.settings(name, url)?;
+    let client = tableau::authorize(&settings, notify)
+        .await
+        .context("OAuth sign-in failed")?;
+    let config =
+        StreamableHttpClientTransportConfig::with_uri(url).custom_headers(custom_headers(headers)?);
+    let transport = StreamableHttpClientTransport::with_client(client, config);
+    tokio::time::timeout(timeout, async {
+        let client = ().serve(transport).await.context("initialization failed")?;
+        let tools = list_tools(&client).await?;
+        anyhow::Ok((client, tools))
+    })
+    .await
+    .map_err(|_| anyhow!("timed out after {}s", timeout.as_secs()))?
 }
 
 async fn list_tools(client: &RunningService<RoleClient, ()>) -> Result<Vec<Value>> {
@@ -547,8 +766,98 @@ headers = { Authorization = "Bearer abc" }
             McpServerConfig::Http {
                 url: "https://example.com/mcp".into(),
                 headers: BTreeMap::from([("Authorization".into(), "Bearer abc".into())]),
+                oauth: None,
             }
         );
+    }
+
+    #[test]
+    fn parses_oauth_settings() {
+        let config = json!({
+            "simple": { "url": "https://mcp.example.com", "oauth": true },
+            "off": { "url": "https://mcp.example.com", "oauth": false },
+            "full": {
+                "url": "https://mcp.example.com/mcp",
+                "headers": { "X-Site": "a" },
+                "oauth": {
+                    "client_id": "persuader",
+                    "client_secret_env": "MY_SECRET",
+                    "scopes": "read write",
+                    "redirect_port": 0,
+                    "authorization_endpoint": "https://idp.example.com/authorize",
+                    "token_endpoint": "https://idp.example.com/token",
+                    "allow_private_addresses": true
+                }
+            }
+        });
+        let servers = parse_mcp_config(&config).unwrap();
+        assert_eq!(servers["simple"].oauth(), Some(&McpOAuthConfig::default()));
+        assert_eq!(servers["off"].oauth(), None);
+        let full = servers["full"].oauth().unwrap();
+        assert_eq!(full.client_id.as_deref(), Some("persuader"));
+        assert_eq!(full.client_secret_env.as_deref(), Some("MY_SECRET"));
+        assert_eq!(full.scopes, vec!["read".to_string(), "write".to_string()]);
+        assert_eq!(full.redirect_port, Some(0));
+        assert!(full.allow_private_addresses);
+
+        let settings = full.settings("full", "https://mcp.example.com/mcp");
+        // The secret comes only from the environment, which is unset here.
+        let error = settings.unwrap_err().to_string();
+        assert!(error.contains("MY_SECRET"), "{error}");
+
+        let simple = servers["simple"]
+            .oauth()
+            .unwrap()
+            .settings("simple", "https://mcp.example.com")
+            .unwrap();
+        assert_eq!(
+            simple.client_metadata_url.as_deref(),
+            Some(tableau::DEFAULT_CLIENT_METADATA_URL)
+        );
+        assert_eq!(simple.redirect_port, tableau::DEFAULT_REDIRECT_PORT);
+        assert!(simple.credentials_path.ends_with("simple.json"));
+    }
+
+    #[test]
+    fn rejects_invalid_oauth_settings() {
+        for (entry, expected) in [
+            (
+                json!({ "url": "https://x", "oauth": "yes" }),
+                "`oauth` must be",
+            ),
+            (
+                json!({ "url": "https://x", "oauth": { "secret": "x" } }),
+                "unknown oauth key",
+            ),
+            (
+                json!({ "url": "https://x", "oauth": { "redirect_port": 70000 } }),
+                "port number",
+            ),
+            (
+                json!({ "url": "https://x", "type": "sse", "oauth": true }),
+                "streamable HTTP",
+            ),
+            (
+                json!({ "url": "https://x", "oauth": true, "headers": { "authorization": "Bearer t" } }),
+                "either `oauth`",
+            ),
+        ] {
+            let error = parse_mcp_config(&json!({ "s": entry }))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn custom_headers_leave_out_authorization() {
+        let headers = BTreeMap::from([
+            ("Authorization".to_string(), "Bearer t".to_string()),
+            ("X-Site".to_string(), "a".to_string()),
+        ]);
+        let custom = custom_headers(&headers).unwrap();
+        assert_eq!(custom.len(), 1);
+        assert_eq!(custom[&http::HeaderName::from_static("x-site")], "a");
     }
 
     #[test]

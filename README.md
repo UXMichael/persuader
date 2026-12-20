@@ -449,6 +449,10 @@ project `.persuader.conf.json` (project entries override user entries with the s
             "type": "sse",
             "url": "http://localhost:3001/sse",
         },
+        "tableau-cloud": {              // streamable-HTTP server with OAuth sign-in
+            "url": "https://mcp.tableau.com",
+            "oauth": true,
+        },
     },
 }
 ```
@@ -465,11 +469,46 @@ project `.persuader.conf.json` (project entries override user entries with the s
 - `--max-tool-calls` (default 10) limits tool calls per request; after that the model must answer
   without tools.
 - `--mcp false` disables MCP entirely. Use `/mcp` to list connected servers and their tools.
-- Only tools are supported (no MCP resources, prompts or sampling). OAuth is used for the built-in
-  Tableau server below.
+- Only tools are supported (no MCP resources, prompts or sampling).
+- OAuth: see [OAuth sign-in](#oauth-sign-in-for-mcp-servers) below.
 - Two MCP servers are built in: [Tableau](#tableau-hosted-tableau-mcp) and
   [SAP ADT](#sap-adt-abap-systems). Both are off by default and have their own section in the
   config file (`tableau`, `sap_adt`); an `mcp_servers` entry with the same name replaces them.
+
+### OAuth sign-in for MCP servers
+
+A streamable-HTTP entry with `"oauth": true` signs in with OAuth 2.1 (or OAuth 2.0 with PKCE)
+instead of a static `Authorization` header:
+
+- persuader discovers the authorization server (RFC 9728 protected resource metadata, RFC 8414 /
+  OpenID Connect metadata), opens the browser for the sign-in and waits up to five minutes. The
+  redirect goes to `http://127.0.0.1:33418/callback`.
+- The client is identified by a pre-registered `client_id`, otherwise by persuader's
+  [Client ID Metadata Document](#tableau-hosted-tableau-mcp) when the server supports it, otherwise by
+  dynamic client registration.
+- Tokens are cached in `~/.persuader/mcp-oauth/<name>.json` (`PERSUADER_STATE_DIR`) and refreshed
+  automatically. Delete the file to sign in again.
+- OAuth servers connect one by one once the other servers are up; the sign-in in the browser is
+  not limited by `--timeout`, the MCP handshake afterwards is.
+
+Instead of `true`, `oauth` takes an object for servers that need more:
+
+```jsonc
+"oauth": {
+    "client_id": "my-client",                 // pre-registered client
+    "client_secret_env": "MY_CLIENT_SECRET",  // env var with its secret (never the secret itself)
+    "scopes": ["read", "write"],              // or "read write"; default: from the server metadata
+    "redirect_port": 33418,                   // 0 picks a free port
+    "client_metadata_url": "https://...",     // another Client ID Metadata Document
+    // plain OAuth 2.0 server without discovery metadata (needs client_id):
+    "authorization_endpoint": "https://idp.example.com/authorize",
+    "token_endpoint": "https://idp.example.com/token",
+    "allow_private_addresses": false,         // true: OAuth endpoints in the LAN are allowed
+}
+```
+
+`oauth` works only with the streamable HTTP transport and not together with an `Authorization`
+header. MCP tool calls still ask for approval as usual.
 
 ### Tableau (hosted Tableau MCP)
 
@@ -500,6 +539,8 @@ The older top-level spelling `"tableau": true` still works.
   (and the `redirect_uris` in the document) if that port is taken.
 - To switch to another Tableau Cloud site, delete `tableau-oauth.json` and start persuader again.
 - `--mcp false` disables it together with all other servers. An `mcp_servers.tableau` entry replaces the built-in server.
+- Equivalent `mcp_servers` entry: `"tableau": { "url": "https://mcp.tableau.com", "oauth": true }`
+  (its sign-in is cached in `mcp-oauth/tableau.json` instead).
 - Optional environment variables: `TABLEAU_MCP_URL` (other endpoint), `TABLEAU_MCP_CLIENT_ID` and
   `TABLEAU_MCP_CLIENT_SECRET` (pre-registered OAuth client instead of dynamic registration),
   `TABLEAU_MCP_SCOPE` (space-separated scopes).
@@ -976,7 +1017,7 @@ src/
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
-    tableau/       workspace crate `tableau`: hosted Tableau MCP with OAuth 2.1
+    tableau/       workspace crate `tableau`: OAuth login for MCP servers, hosted Tableau MCP
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction
     embeddings.rs  local embeddings (fastembed) and vector cache of the memory search
