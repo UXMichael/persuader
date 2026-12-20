@@ -67,6 +67,9 @@ src/context/          OffloadStore: large tool output offloaded to files, histor
                       memory.rs: notes across sessions (.persuader/memory/, user memory/);
                       embeddings.rs: fastembed model (feature `embeddings`, default on) + vector
                       cache for memory_search; unit tests use a fake `Embedder`, never the model
+                      rag.rs: semantic search (minimal RAG) over code definitions, repo docs and
+                      documents (.persuader/docs/, user docs/; `/docs`); per-turn excerpts and
+                      repo map boost, `semantic_search` tool; vectors in the state dir
 src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
                       the lead's MCP tools/approver/observer, the `team_ask` tool (no approval)
 src/tools/            Toolbox = built-in tools (no approval) + memory_write (approval) + external

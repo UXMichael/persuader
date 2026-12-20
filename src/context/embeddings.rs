@@ -1,5 +1,6 @@
 //! Local text embeddings for the semantic memory search
-//! ([`crate::context::memory::MemoryStore::search`]).
+//! ([`crate::context::memory::MemoryStore::search`]) and the search over code
+//! and documents ([`crate::context::rag`]).
 //!
 //! The model runs in-process with fastembed (ONNX Runtime), so no embedding
 //! server is needed. It is loaded on the first search, not at startup; on
@@ -17,9 +18,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
-#[cfg(feature = "embeddings")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Vector cache in each memory directory (ignored by Git, see [`save_cache`]).
 pub const CACHE_FILE: &str = ".embeddings.json";
@@ -35,20 +34,24 @@ pub trait Embedder: Send + Sync {
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>>;
 }
 
-/// Directory for downloaded models.
-#[cfg(feature = "embeddings")]
-pub fn models_dir() -> Option<PathBuf> {
+/// persuader's state directory: `PERSUADER_STATE_DIR`, else `~/.persuader`.
+pub fn state_dir() -> Option<PathBuf> {
     let env = |name: &str| {
         std::env::var(name)
             .ok()
             .filter(|value| !value.trim().is_empty())
     };
-    let state = env("PERSUADER_STATE_DIR").map(PathBuf::from).or_else(|| {
+    env("PERSUADER_STATE_DIR").map(PathBuf::from).or_else(|| {
         env("HOME")
             .or_else(|| env("USERPROFILE"))
             .map(|home| PathBuf::from(home).join(".persuader"))
-    })?;
-    Some(state.join("models"))
+    })
+}
+
+/// Directory for downloaded models.
+#[cfg(feature = "embeddings")]
+pub fn models_dir() -> Option<PathBuf> {
+    Some(state_dir()?.join("models"))
 }
 
 /// The fastembed model `name` (a fastembed `EmbeddingModel` variant such as
@@ -128,12 +131,17 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
 /// Stable 64-bit FNV-1a hash of a note's text (the std hasher may change
 /// between Rust versions, which would invalidate every cache).
 pub fn text_hash(text: &str) -> String {
+    format!("{:016x}", hash64(text))
+}
+
+/// The FNV-1a hash behind [`text_hash`].
+pub fn hash64(text: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    format!("{hash:016x}")
+    hash
 }
 
 /// Cached vectors of one memory directory: note name -> (hash, vector).

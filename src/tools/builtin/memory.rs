@@ -196,6 +196,7 @@ mod tests {
             lsp: None,
             root: temp.path(),
             memory: Some(&store),
+            rag: None,
         };
         assert!(ReadMemory.available(&context));
         let saved = write(

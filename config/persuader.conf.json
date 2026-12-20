@@ -36,6 +36,8 @@
     "mcp": true,
     "memory": true,
     "memory-embedding-model": "ParaphraseMLMiniLML12V2Q",
+    "rag": true,
+    "rag-context-tokens": 1024,
     "project-instructions": true,
     "lsp": true,
     "lsp-timeout": 30,

@@ -646,6 +646,29 @@ pub fn mentioned_words(text: &str) -> HashSet<String> {
     words
 }
 
+/// Source files without a tags query that the regex fallback still reads well enough for the
+/// semantic search index ([`crate::context::rag`]).
+const REGEX_SOURCE_EXTENSIONS: &[&str] = &[
+    "cs", "kt", "kts", "swift", "rb", "php", "scala", "lua", "dart", "ex", "exs", "vb", "fs",
+];
+
+/// Whether `file` is source code whose definitions can be extracted (by extension).
+pub fn is_source_file(file: &Path) -> bool {
+    abap::is_abap(file)
+        || Lang::from_path(file).is_some()
+        || file
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                REGEX_SOURCE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+            })
+}
+
+/// The definitions in the file at `path` (`file` is its name as listed, used to pick the parser).
+pub fn definitions(path: &Path, file: &Path) -> Vec<Tag> {
+    extract(path, file).definitions
+}
+
 fn paths(root: &Path, file: &Path) -> (PathBuf, PathBuf) {
     let path = if file.is_absolute() {
         file.to_path_buf()

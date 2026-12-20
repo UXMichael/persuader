@@ -155,10 +155,21 @@ pub struct Args {
     /// `memory_write` saves one after approval.
     #[arg(long, env = "PERSUADER_MEMORY", default_value_t = true, action = ArgAction::Set)]
     pub memory: bool,
-    /// Local embedding model of `memory_search` (a fastembed model name, e.g.
-    /// `AllMiniLML6V2`); downloaded on first use. `none` ranks by keywords.
+    /// Local embedding model of `memory_search` and the semantic search (a
+    /// fastembed model name, e.g. `AllMiniLML6V2`); downloaded on first use.
+    /// `none` ranks by keywords.
     #[arg(long, env = "PERSUADER_MEMORY_EMBEDDING_MODEL", default_value = crate::context::embeddings::DEFAULT_MODEL)]
     pub memory_embedding_model: String,
+    /// Semantic search over code, repository docs and documents
+    /// (`.persuader/docs/`, global `docs/`): each message is searched once to
+    /// rank the repo map and add document excerpts; `semantic_search` searches
+    /// on request. Uses the embedding model of `--memory-embedding-model`.
+    #[arg(long, env = "PERSUADER_RAG", default_value_t = true, action = ArgAction::Set)]
+    pub rag: bool,
+    /// Most tokens of document excerpts added to a request by the semantic
+    /// search (0: none, the model can still call `semantic_search`).
+    #[arg(long, env = "PERSUADER_RAG_CONTEXT_TOKENS", default_value_t = 1024)]
+    pub rag_context_tokens: usize,
     /// Add AGENTS.md, CONVENTIONS.md and CLAUDE.md from the Git root to the
     /// chat as read-only files.
     #[arg(long, env = "PERSUADER_PROJECT_INSTRUCTIONS", default_value_t = true, action = ArgAction::Set)]

@@ -1,0 +1,4 @@
+Here are excerpts from the project's documentation and my documents that a semantic search found for my next request.
+They may be incomplete or unrelated; use them only where they help, and say where an answer comes from them.
+Find more with the `semantic_search` tool.
+{excerpts}

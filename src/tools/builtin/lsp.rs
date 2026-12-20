@@ -365,6 +365,7 @@ mod tests {
             lsp: Some(&manager),
             root,
             memory: None,
+            rag: None,
         };
         assert!(Definition.available(&context));
         let found = Definition
@@ -426,6 +427,7 @@ mod tests {
             lsp: None,
             root,
             memory: None,
+            rag: None,
         };
         assert!(!Definition.available(&disabled));
         manager.shutdown().await;

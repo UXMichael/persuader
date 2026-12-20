@@ -1157,3 +1157,59 @@ async fn failed_edits_that_come_with_tool_calls_are_reported_to_the_model() {
         "{result}"
     );
 }
+
+#[tokio::test]
+async fn matching_document_excerpts_are_sent_with_the_turn() {
+    let backend = Arc::new(MockBackend::new(["Monthly.", "Ok."]));
+    let temp = tempfile::tempdir().unwrap();
+    let docs = temp.path().join(crate::context::rag::PROJECT_DOCS_DIR);
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(
+        docs.join("billing.md"),
+        "# Billing\n\nEvery invoice is sent monthly.\n",
+    )
+    .unwrap();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", Some("diff")),
+        Box::new(backend.clone()),
+        None,
+    );
+    coder.auto_commits = false;
+    coder.stream = false;
+    coder.rag = Some(Arc::new(crate::context::rag::RagIndex::new(
+        temp.path().to_path_buf(),
+        Some(docs),
+        None,
+        None,
+    )));
+    coder
+        .send("when is an invoice sent? monthly?")
+        .await
+        .unwrap();
+    coder.send("thanks").await.unwrap();
+
+    let requests = backend.requests.lock().unwrap();
+    let excerpt_index = requests[0]
+        .iter()
+        .position(|message| message.content.contains("Every invoice is sent monthly."))
+        .expect("the excerpt is sent");
+    let excerpt = &requests[0][excerpt_index];
+    assert_eq!(excerpt.role, "user");
+    assert!(excerpt.content.contains("semantic search"));
+    assert!(
+        excerpt
+            .content
+            .contains("### .persuader/docs/billing.md:1 (project document, Billing)")
+    );
+    assert_eq!(
+        requests[0][excerpt_index + 1].content,
+        prompts::RAG_CONTEXT_REPLY.text()
+    );
+    // The next turn does not match the document, so it carries no excerpt.
+    assert!(
+        requests[1]
+            .iter()
+            .all(|message| !message.content.contains("### .persuader/docs/billing.md"))
+    );
+}

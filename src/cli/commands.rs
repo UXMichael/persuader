@@ -77,7 +77,7 @@ pub fn handle_command(
 ) -> Result<bool> {
     match name {
         "exit" | "quit" => return Ok(true),
-        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /lsp /memory /remember /forget /brave /help /exit"),
+        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /lsp /memory /remember /forget /docs /brave /help /exit"),
         "add" | "read-only" => {
             let paths = expand_paths(&coder.root, arguments);
             if paths.is_empty() { io.tool_warning("No matching files were found."); }
@@ -134,6 +134,7 @@ pub fn handle_command(
                 }
             }
         },
+        "docs" => docs_command(arguments, coder, io),
         "remember" => match &coder.memory {
             None => io.tool_warning("Memory is disabled (--memory false)."),
             Some(store) => {
@@ -250,6 +251,125 @@ pub fn handle_command(
         other => io.tool_warning(&format!("Unknown command /{other}. Use /help for available commands.")),
     }
     Ok(false)
+}
+
+/// `/docs`: lists, adds, removes and searches the documents of the semantic
+/// search (project: `.persuader/docs/`, global: `docs/` next to the user config).
+fn docs_command(arguments: &str, coder: &Coder, io: &mut InputOutput) {
+    use crate::context::rag::{Filter, Source, supported_formats};
+    let Some(rag) = &coder.rag else {
+        io.tool_warning("The semantic search is disabled (--rag false).");
+        return;
+    };
+    let (action, rest) = arguments
+        .trim()
+        .split_once(char::is_whitespace)
+        .unwrap_or((arguments.trim(), ""));
+    let (global, rest) = match rest
+        .trim()
+        .strip_prefix("--global")
+        .or_else(|| rest.trim().strip_prefix("--user"))
+    {
+        Some(rest) => (true, rest.trim()),
+        None => (false, rest.trim()),
+    };
+    let source = if global {
+        Source::UserDoc
+    } else {
+        Source::ProjectDoc
+    };
+    match action {
+        "" | "list" | "ls" => {
+            for source in [Source::ProjectDoc, Source::UserDoc] {
+                if let Some(dir) = rag.docs_dir(source) {
+                    io.tool_output(&format!(
+                        "{}s in {}:",
+                        capitalize(source.name()),
+                        dir.display()
+                    ));
+                }
+                let documents: Vec<_> = rag
+                    .documents()
+                    .into_iter()
+                    .filter(|document| document.source == source)
+                    .collect();
+                if documents.is_empty() {
+                    io.tool_output("  (none)");
+                }
+                for document in documents {
+                    io.tool_output(&format!(
+                        "  {} ({} KB)",
+                        document.name,
+                        document.bytes.div_ceil(1024)
+                    ));
+                }
+            }
+            io.tool_output(&format!(
+                "Add documents with /docs add [--global] <file or folder> ({}).",
+                supported_formats()
+            ));
+        }
+        "add" => {
+            if rest.is_empty() {
+                io.tool_warning("Usage: /docs add [--global] <file or folder> ...");
+                return;
+            }
+            // A path with spaces works when it is the only argument.
+            let whole = crate::utils::resolve_path(&coder.root, rest.trim_matches('"'));
+            let paths: Vec<PathBuf> = if whole.exists() {
+                vec![whole]
+            } else {
+                rest.split_whitespace()
+                    .map(|path| crate::utils::resolve_path(&coder.root, path.trim_matches('"')))
+                    .collect()
+            };
+            for path in paths {
+                match rag.add_documents(source, &path) {
+                    Ok(copied) => io.tool_output(&format!(
+                        "Added {} {}(s) from {}; they are indexed with the next message.",
+                        copied.len(),
+                        source.name(),
+                        path.display()
+                    )),
+                    Err(error) => io.tool_warning(&format!("{error:#}")),
+                }
+            }
+        }
+        "remove" | "rm" => {
+            if rest.is_empty() {
+                io.tool_warning("Usage: /docs remove [--global] <name> (see /docs)");
+                return;
+            }
+            match rag.remove_document(rest, global.then_some(source)) {
+                Ok(path) => io.tool_output(&format!("Deleted {}.", path.display())),
+                Err(error) => io.tool_warning(&format!("{error:#}")),
+            }
+        }
+        "search" => {
+            if rest.is_empty() {
+                io.tool_warning("Usage: /docs search <query>");
+                return;
+            }
+            rag.set_files(coder.repo_files());
+            let result = rag.search(rest, Filter::All, 10);
+            io.tool_output(&match (result.semantic, rag.embedder_id()) {
+                (true, Some(model)) => format!("Ranked by {model} ({} chunks):", result.chunks),
+                _ => format!("Ranked by keywords ({} chunks):", result.chunks),
+            });
+            io.tool_output(&crate::tools::builtin::rag::format_search(rest, &result));
+        }
+        other => io.tool_warning(&format!(
+            "Unknown /docs action `{other}`; use /docs, /docs add, /docs remove or /docs search."
+        )),
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 fn walk_files(root: &Path) -> Vec<PathBuf> {

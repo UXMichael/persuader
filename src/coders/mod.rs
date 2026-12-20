@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::cli::spinner::{Spinner, ThinkFilter};
 use crate::context::history::ChatSummary;
 use crate::context::memory::{self, MemoryStore};
+use crate::context::rag::{RagIndex, TurnContext};
 use crate::context::{
     self, DEFAULT_COMPACTION_THRESHOLD, DEFAULT_OFFLOAD_TOKENS, OffloadStore, PREVIEW_TOKENS,
     READ_TOOL, evict_stale_tool_context, offload_reference,
@@ -224,6 +225,17 @@ pub struct Coder {
     skip_repo_map: bool,
     /// Notes kept across sessions; `None` when memory is disabled.
     pub memory: Option<MemoryStore>,
+    /// Semantic search over code and documents; `None` when disabled.
+    pub rag: Option<std::sync::Arc<RagIndex>>,
+    /// Most tokens of document excerpts added per turn (0: none).
+    pub rag_context_tokens: usize,
+    /// What the semantic search found for the current turn.
+    rag_turn: TurnContext,
+    /// The document excerpts are left out of the current turn to fit the
+    /// context window.
+    skip_rag_context: bool,
+    /// A failed embedding search was reported (once per session).
+    rag_warned: bool,
     /// The agent's role in team mode (rendered `TEAM_LEAD` or `TEAM_MEMBER`
     /// prompt), appended to the system prompt; empty outside team mode.
     pub team_prompt: String,
@@ -280,6 +292,11 @@ impl Coder {
             turn_files: HashSet::new(),
             skip_repo_map: false,
             memory: None,
+            rag: None,
+            rag_context_tokens: 1024,
+            rag_turn: TurnContext::default(),
+            skip_rag_context: false,
+            rag_warned: false,
             team_prompt: String::new(),
         }
     }
@@ -319,27 +336,32 @@ impl Coder {
         context
     }
 
+    /// The files of the repository (tracked by Git), relative to the root.
+    pub fn repo_files(&self) -> Vec<PathBuf> {
+        self.repo
+            .as_ref()
+            .and_then(|repo| repo.tracked_files().ok())
+            .unwrap_or_default()
+    }
+
     fn repo_map_text(&self) -> String {
         if !self.model.use_repo_map || self.map_tokens == 0 || self.skip_repo_map {
             return String::new();
         }
-        let file_list = self
-            .repo
-            .as_ref()
-            .and_then(|repo| repo.tracked_files().ok())
-            .unwrap_or_default();
+        let file_list = self.repo_files();
         let chat_files: Vec<PathBuf> = self
             .files
             .iter()
             .map(|file| file.strip_prefix(&self.root).unwrap_or(file).to_path_buf())
             .collect();
-        let mentioned = self
+        let mut mentioned = self
             .messages
             .iter()
             .rev()
             .find(|message| message.role == "user")
             .map(|message| mentioned_words(&message.content))
             .unwrap_or_default();
+        mentioned.extend(self.rag_turn.mentioned.iter().cloned());
         let mut cache = self
             .repo_map_cache
             .lock()
@@ -351,6 +373,49 @@ impl Coder {
             &mentioned,
             self.map_tokens,
         )
+    }
+
+    /// Document excerpts of the current turn, unless left out to fit.
+    fn rag_excerpts(&self) -> &str {
+        if self.skip_rag_context {
+            ""
+        } else {
+            &self.rag_turn.excerpts
+        }
+    }
+
+    /// Searches code and documents for the user's message: code hits rank
+    /// higher in the repo map, document hits become excerpts.
+    async fn search_turn(&mut self, user_text: &str) {
+        self.rag_turn = TurnContext::default();
+        let Some(rag) = self.rag.clone() else {
+            return;
+        };
+        // Also for `semantic_search` calls of this turn.
+        rag.set_files(self.repo_files());
+        if user_text.trim().chars().count() < 3 {
+            return;
+        }
+        let (query, tokens) = (user_text.to_string(), self.rag_context_tokens);
+        // Reading files, loading the model and embedding block.
+        let search = tokio::task::spawn_blocking(move || rag.turn_context(&query, tokens)).await;
+        let Ok((context, result)) = search else {
+            return;
+        };
+        if result.embedded >= 50 {
+            self.notices.push(format!(
+                "Semantic search: indexed {} new or changed chunks ({} in total).",
+                result.embedded, result.chunks
+            ));
+        }
+        if let Some(warning) = &result.warning
+            && !self.rag_warned
+        {
+            self.rag_warned = true;
+            self.notices
+                .push(format!("The semantic search ranks by keywords: {warning}"));
+        }
+        self.rag_turn = context;
     }
 
     fn files_content(&self, read_only: Option<bool>) -> String {
@@ -449,6 +514,21 @@ impl Coder {
             ));
         }
 
+        let excerpts = self.rag_excerpts();
+        if !excerpts.is_empty() {
+            messages.push(ChatMessage::new(
+                "user",
+                prompts::RAG_CONTEXT_PREFIX
+                    .text()
+                    .trim_end()
+                    .replace("{excerpts}", excerpts.trim_end()),
+            ));
+            messages.push(ChatMessage::new(
+                "assistant",
+                prompts::RAG_CONTEXT_REPLY.text(),
+            ));
+        }
+
         let read_only = self.files_content(Some(true));
         if !read_only.is_empty() {
             messages.push(ChatMessage::new(
@@ -518,8 +598,10 @@ impl Coder {
         self.last_diff.clear();
         self.turn_files = std::mem::take(&mut self.new_files);
         self.skip_repo_map = false;
+        self.skip_rag_context = false;
         let mut turn_start = self.messages.len();
         self.messages.push(ChatMessage::new("user", user_text));
+        self.search_turn(user_text).await;
         let mut last_error = None;
         let mut compacted = false;
         if turn_start > 0 && self.exceeds_compaction_limit() {
@@ -764,6 +846,13 @@ impl Coder {
                 return true;
             }
         }
+        if !self.skip_rag_context && !self.rag_excerpts().is_empty() {
+            self.skip_rag_context = true;
+            self.notices.push(format!(
+                "The request did not fit the context window ({window} tokens); the document excerpts were left out of this request."
+            ));
+            return true;
+        }
         if !self.skip_repo_map && !self.repo_map_text().is_empty() {
             self.skip_repo_map = true;
             self.notices.push(format!(
@@ -901,6 +990,7 @@ impl Coder {
             lsp: self.lsp.as_deref(),
             root: &self.root,
             memory: self.memory.as_ref(),
+            rag: self.rag.as_ref(),
         });
         if self.compact_tool_specs {
             specs.iter().map(ToolSpec::compacted).collect()
@@ -1128,6 +1218,7 @@ impl Coder {
                         lsp: self.lsp.as_deref(),
                         root: &self.root,
                         memory: self.memory.as_ref(),
+                        rag: self.rag.as_ref(),
                     };
                     if let Some(observer) = &self.observer {
                         observer.tool_call(call, &self.tools.display_name(&call.name));

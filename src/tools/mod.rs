@@ -38,6 +38,8 @@ pub struct ToolContext<'a> {
     pub root: &'a std::path::Path,
     /// Notes kept across sessions, when memory is enabled.
     pub memory: Option<&'a MemoryStore>,
+    /// The semantic search over code and documents, when enabled.
+    pub rag: Option<&'a std::sync::Arc<crate::context::rag::RagIndex>>,
 }
 
 /// A provider of external tools, such as the connected MCP servers.
