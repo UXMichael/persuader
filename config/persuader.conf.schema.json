@@ -242,10 +242,21 @@
       "default": true
     },
     "memory-embedding-model": {
-      "description": "Local embedding model of memory_search: a fastembed text model name such as ParaphraseMLMiniLML12V2Q (multilingual, about 120 MB), AllMiniLML6V2 or BGESmallENV15Q. Downloaded on first use into ~/.persuader/models. \"none\" ranks notes by keywords. --memory-embedding-model / PERSUADER_MEMORY_EMBEDDING_MODEL.",
+      "description": "Local embedding model of memory_search and the semantic search (rag): a fastembed text model name such as ParaphraseMLMiniLML12V2Q (multilingual, about 120 MB), AllMiniLML6V2 or BGESmallENV15Q. Downloaded on first use into ~/.persuader/models. \"none\" ranks by keywords. --memory-embedding-model / PERSUADER_MEMORY_EMBEDDING_MODEL.",
       "type": "string",
       "default": "ParaphraseMLMiniLML12V2Q",
       "examples": ["ParaphraseMLMiniLML12V2Q", "AllMiniLML6V2", "none"]
+    },
+    "rag": {
+      "description": "Semantic search (minimal RAG) over the code, the repository's Markdown/text files and your documents: project documents in .persuader/docs/ at the Git root, global documents in docs/ next to the user config (add them with /docs add). Each message is searched once: matching code ranks higher in the repo map, matching document sections are added as excerpts (see rag-context-tokens). The model can search further with the built-in semantic_search tool. Uses the model of memory-embedding-model; vectors are cached in ~/.persuader/rag/. --rag / PERSUADER_RAG.",
+      "type": "boolean",
+      "default": true
+    },
+    "rag-context-tokens": {
+      "description": "Most tokens of document excerpts the semantic search adds to a request. 0 adds none; the model can still call semantic_search. --rag-context-tokens / PERSUADER_RAG_CONTEXT_TOKENS.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 1024
     },
     "project-instructions": {
       "description": "Add AGENTS.md, CONVENTIONS.md and CLAUDE.md from the Git root to the chat as read-only files. --project-instructions / PERSUADER_PROJECT_INSTRUCTIONS.",

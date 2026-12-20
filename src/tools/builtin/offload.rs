@@ -76,6 +76,7 @@ mod tests {
             lsp: None,
             root: std::path::Path::new("."),
             memory: None,
+            rag: None,
         }
     }
 

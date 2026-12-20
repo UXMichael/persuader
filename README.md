@@ -23,6 +23,8 @@ What it does:
   [Tableau](#tableau-hosted-tableau-mcp) and [SAP ADT](#sap-adt-abap-systems) servers, and
   [language servers](#language-servers-lsp) that check every edit and answer code questions.
 - **Memory**: [notes across sessions](#memory), found by meaning with local embeddings.
+- **Semantic search**: a [minimal RAG](#semantic-search-and-documents) over code, docs and your
+  own documents (Markdown, text, PDF), project-wide or global.
 - **Long sessions**: large tool output is offloaded to files and the chat history is trimmed and
   summarized before it outgrows the [context window](#model-metadata-and-context-window).
 - **Team mode**: a [team lead coordinates several agents](#team-mode), each with its own role and
@@ -406,7 +408,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
-(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
+(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
 (`TEAM_LEAD`, `TEAM_MEMBER`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
 (`EDITS_APPLIED_BEFORE_TOOLS`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
@@ -735,6 +737,40 @@ chat as read-only files at startup, so their rules apply without `--read`.
 Settings: `"memory": false` turns the memory off, `"project-instructions": false` stops adding the
 instruction files.
 
+## Semantic search and documents
+
+The repository map ranks code by the names a message mentions. A question such as "where are
+failed requests retried?" names no identifier, and the documentation is not part of the map at
+all. The semantic search (a minimal RAG) fills that gap with the local embedding model of the
+[memory](#memory):
+
+- **What is indexed**: every definition the repository map extracts (signature and the comment
+  above it, plus a file's leading doc comment), the repository's tracked Markdown and text files
+  (split into sections at headings), and your documents.
+- **Documents**: project documents live in `.persuader/docs/` at the Git root, global documents
+  (shared by all projects) in `docs/` next to the user config file. Add files or whole folders with
+  `/docs add <path>` (project) or `/docs add --global <path>` (global), or copy them there
+  yourself. Supported formats: Markdown, text, reStructuredText, AsciiDoc, Org, TeX and PDF (text
+  is extracted; scanned PDFs without a text layer give nothing). `/docs` lists them,
+  `/docs remove [--global] <name>` deletes one, `/docs search <query>` shows what the search finds.
+- **Every message** is searched once before it is sent. Matching code ranks higher in the
+  repository map (its files and names count as mentioned), matching document sections are added
+  as excerpts with their source (`RAG_CONTEXT_PREFIX` prompt), at most `rag-context-tokens` tokens
+  (default 1024). Small local models get the relevant context this way without having to call a
+  tool. The excerpts are the first thing left out when a request does not fit the context window.
+- The model can search further with the built-in `semantic_search` tool (scope `all`, `code` or
+  `docs`), which needs no approval.
+- The first message in a project embeds everything, which takes a while on the CPU for a large
+  repository (persuader says how many chunks it indexed); later only new or changed text is
+  embedded. Vectors are cached per project in `~/.persuader/rag/` (`PERSUADER_STATE_DIR`), not in
+  the repository.
+- Without an embedding model (`"memory-embedding-model": "none"`, offline, or a build without the
+  `embeddings` feature) the search ranks by keywords, and excerpts are only added for close
+  matches. PDF support is the `pdf` cargo feature (on by default).
+
+Settings: `"rag": false` turns the semantic search off, `"rag-context-tokens": 0` keeps the
+search as a tool only.
+
 ## In-chat commands
 
 | Command                       | Description                                                         |
@@ -762,6 +798,7 @@ instruction files.
 | `/memory [query]`             | List the memory notes, or search them by meaning                    |
 | `/remember [--user] <text>`   | Save a memory note (project, or user with `--user`)                 |
 | `/forget <name>`              | Delete a memory note                                                |
+| `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents |
 | `/help`                       | List the commands                                                   |
 | `/exit`, `/quit`              | Leave (Ctrl-C and Ctrl-D also work)                                 |
 
@@ -963,6 +1000,8 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
 | `--memory <BOOL>`                          | `PERSUADER_MEMORY`                          | `true`                         |
 | `--memory-embedding-model <MODEL>`         | `PERSUADER_MEMORY_EMBEDDING_MODEL`          | `ParaphraseMLMiniLML12V2Q`     |
+| `--rag <BOOL>`                             | `PERSUADER_RAG`                             | `true`                         |
+| `--rag-context-tokens <N>`                 | `PERSUADER_RAG_CONTEXT_TOKENS`              | `1024` (`0`: tool only)        |
 | `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
 | `--context-compaction-threshold <F>`       | `PERSUADER_CONTEXT_COMPACTION_THRESHOLD`    | `0.85` (of the context window) |
@@ -981,6 +1020,8 @@ accepted but does not currently alter behavior. Run `persuader --help` for the f
 - The per-user `.persuader.conf.json` described above, created on the first run.
 - The prompt files, only when you run `persuader --init-prompts`.
 - Memory notes in `.persuader/memory/` (project) and `memory/` next to the user config, see Memory.
+- Documents you add with `/docs add` in `.persuader/docs/` (project) and `docs/` next to the user
+  config (global), and the vectors of the semantic search in `~/.persuader/rag/`.
 - The LiteLLM model metadata cache in `caches/` next to the user config.
 - Offloaded tool output and chat transcripts in a `persuader-context-*` folder in the system temp
   directory, for the length of the session.
@@ -1013,7 +1054,8 @@ src/
     claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)
   team/            team mode: config, team lead and members, the `team_ask` tool
   tools/           Toolbox: one entry point to offer and run tools, approval policy
-    builtin/       built-in tools (read_offloaded_context, memory_read/search, lsp_*), no approval
+    builtin/       built-in tools (read_offloaded_context, memory_read/search, semantic_search,
+                   lsp_*), no approval
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
@@ -1021,6 +1063,7 @@ src/
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction
     embeddings.rs  local embeddings (fastembed) and vector cache of the memory search
+    rag.rs         semantic search over code, docs and documents (minimal RAG)
     history.rs     chat history summarization
     trim.rs        removes reasoning and old edits from earlier replies
     memory.rs      memory notes across sessions (index, read, search, write)

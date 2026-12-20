@@ -143,23 +143,41 @@ fn configure_coder(coder: &mut Coder, args: &Args) {
     coder.tool_offload_tokens = args.tool_offload_tokens;
 }
 
-/// Sets up the memory and adds the project instruction files, as configured.
+/// Sets up the memory and the semantic search (sharing one embedding model)
+/// and adds the project instruction files, as configured.
 fn setup_memory(args: &Args, coder: &mut Coder) {
     let root = coder
         .repo
         .as_ref()
         .map(|repo| repo.root.clone())
         .unwrap_or_else(|| coder.root.clone());
+    let embedder = if args.memory || args.rag {
+        match embedder(&args.memory_embedding_model) {
+            Ok(embedder) => embedder,
+            Err(error) => {
+                coder.notices.push(format!(
+                    "The memory and semantic search rank by keywords: {error:#}"
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
     if args.memory {
         let mut store = MemoryStore::for_project(&root);
-        match embedder(&args.memory_embedding_model) {
-            Ok(Some(embedder)) => store = store.with_embedder(embedder),
-            Ok(None) => {}
-            Err(error) => coder
-                .notices
-                .push(format!("The memory search ranks by keywords: {error:#}")),
+        if let Some(embedder) = &embedder {
+            store = store.with_embedder(embedder.clone());
         }
         coder.memory = Some(store);
+    }
+    if args.rag {
+        let mut index = context::rag::RagIndex::for_project(&root);
+        if let Some(embedder) = &embedder {
+            index = index.with_embedder(embedder.clone());
+        }
+        coder.rag = Some(std::sync::Arc::new(index));
+        coder.rag_context_tokens = args.rag_context_tokens;
     }
     if args.project_instructions {
         for name in PROJECT_INSTRUCTION_FILES {
@@ -171,7 +189,8 @@ fn setup_memory(args: &Args, coder: &mut Coder) {
     }
 }
 
-/// The embedding model of the memory search; `None` for keyword search.
+/// The embedding model of the memory and semantic search; `None` for keyword
+/// search.
 fn embedder(name: &str) -> Result<Option<std::sync::Arc<dyn context::embeddings::Embedder>>> {
     let name = name.trim();
     if name.is_empty() || name.eq_ignore_ascii_case("none") {

@@ -648,6 +648,8 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         coder.observer = lead.observer.as_ref().map(member_observer);
         coder.lsp = lead.lsp.clone();
         coder.memory = lead.memory.clone();
+        coder.rag = lead.rag.clone();
+        coder.rag_context_tokens = lead.rag_context_tokens;
         coder.tools.mcp = shared_tools
             .clone()
             .map(|tools| Box::new(SharedTools(tools)) as Box<dyn ToolExecutor>);
