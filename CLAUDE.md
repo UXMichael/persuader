@@ -6,8 +6,10 @@ Guidance for Claude Code when working in this repository.
 
 `persuader` is a Rust port of [aider](https://github.com/aider-AI/aider): a terminal AI pair
 programmer. The user adds files to a chat, the LLM answers with edits, persuader applies them and
-(inside a git repo) auto-commits each change. It also calls MCP tools, including the hosted Tableau
-MCP server, which it connects at startup.
+(inside a git repo) auto-commits each change. Beyond aider it calls MCP tools (configured
+`mcp_servers`, optionally with OAuth, plus the integrated Tableau and SAP ADT servers, both opt-in),
+runs as an ACP agent for editors, uses language servers, keeps memory notes across sessions, searches
+code and documents semantically (RAG) and has a team mode with several agents.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
 - Workspace: root crate (binary only, **no lib target**) plus the `tableau` crate in
@@ -19,6 +21,9 @@ MCP server, which it connects at startup.
   i.e. `~/.cargo/registry/src/*/liter-llm-<version>/schemas/providers.json` for the version in
   `Cargo.lock` (online: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json). Check it before claiming a
   provider is (un)supported; don't add per-provider options that liter-llm already handles.
+- Cargo features: `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
+  it both rank by keywords), `pdf` (PDF documents in the search) and `lang-*` (tree-sitter grammars
+  for the repo map). All are on by default.
 - The author develops on Windows (RustRover) and runs local models (LM Studio, Lemonade). Keep paths
   and shell handling cross-platform.
 
@@ -26,7 +31,7 @@ MCP server, which it connects at startup.
 
 ```sh
 cargo build                      # debug build -> target/debug/persuader(.exe)
-cargo test                       # all unit tests (~140, live tests are #[ignore]d)
+cargo test                       # all unit tests of the root crate (~250, live tests are #[ignore]d)
 cargo test editblock             # filter by name
 cargo test -p tableau            # tableau crate only
 cargo clippy                     # lint
@@ -35,6 +40,10 @@ cargo run -- -m "say hi" --dry-run true --no-git true   # one-shot smoke test
 cargo live-test                  # live tests against local LLMs + IntelliJ MCP (alias in .cargo/config.toml)
 ```
 
+- **Cloud container / restricted network:** the `embeddings` feature downloads the prebuilt ONNX
+  Runtime from `cdn.pyke.io` at build time, which the proxy may block. Then use
+  `cargo build --no-default-features` (same for `test`/`clippy`); code behind
+  `#[cfg(feature = "embeddings")]` is not compiled there, so say so when you could not build it.
 - `cargo test --lib` and `cargo test --test <x>` do not apply (no lib, no `tests/` dir).
 - `cargo live-test` also runs `live_lsp_*` (rust-analyzer, TypeScript, pyright; skipped when a server
   is not installed).
@@ -55,15 +64,19 @@ src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs
                       their own Coder, editor approval, `CoderObserver` updates; tests in tests.rs
 src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs + jsonc.rs (JSONC
                       loading/merging), commands.rs (/slash commands), io.rs (rustyline, output),
-                      shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs
+                      shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs,
+                      spinner.rs ("thinking" indicator on stderr, hides <think> output),
+                      config_schema_tests.rs (schema/default config/options stay in sync)
 src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats editblock.rs (diff,
                       SEARCH/REPLACE), udiff.rs, wholefile.rs; shell.rs; Coder tests in tests.rs
 src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
-                      metadata download/cache + server context probing (model_info.rs)
+                      metadata download/cache + server context probing (model_info.rs);
+                      connection.rs: startup check that the LLM is reachable
                       claude_cli.rs: `claude-cli/<model>` provider outside liter-llm (runs
                       `claude -p`, uses the user's Claude subscription); ProviderBackend routes
-src/context/          OffloadStore: large tool output offloaded to files, history summarization;
+src/context/          OffloadStore: large tool output offloaded to files (mod.rs); trim.rs drops
+                      <think> and old edit blocks before history.rs summarizes the history;
                       memory.rs: notes across sessions (.persuader/memory/, user memory/);
                       embeddings.rs: fastembed model (feature `embeddings`, default on) + vector
                       cache for memory_search; unit tests use a fake `Embedder`, never the model
@@ -71,18 +84,23 @@ src/context/          OffloadStore: large tool output offloaded to files, histor
                       documents (.persuader/docs/, user docs/; `/docs`); per-turn excerpts and
                       repo map boost, `semantic_search` tool; vectors in the state dir
 src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
-                      the lead's MCP tools/approver/observer, the `team_ask` tool (no approval)
-src/tools/            Toolbox = built-in tools (no approval) + memory_write (approval) + external
-                      ToolExecutor (MCP, approval)
-src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(); lsp.rs = lsp_* tools
+                      the lead's MCP tools/approver/observer, the `team_ask` tool (no approval);
+                      tests in tests.rs
+src/tools/            Toolbox (toolbox.rs) = built-in tools (no approval) + memory_write (approval)
+                      + team_ask (team mode, no approval) + external ToolExecutor (MCP, approval)
+src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(): offload.rs
+                      (read_offloaded_context), memory.rs (memory_read/memory_search), rag.rs
+                      (semantic_search), lsp.rs (lsp_* tools)
 src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull diagnostics, fake server
                       for tests), config.rs (built-in server list, [lsp_servers]), LspManager (mod.rs):
-                      lazy start per language+root, baseline/new_errors around each edit
+                      lazy start per language+root, baseline/new_errors around each edit;
+                      uri.rs: path <-> file:// URI for Unix and Windows
 src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsing, tool naming
-                      `<server>__<tool>`, Tableau hookup; sse.rs
+                      `<server>__<tool>`, Tableau hookup; sse.rs (legacy HTTP+SSE transport)
 src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over a duplex pipe):
                       client.rs (ADT HTTP: basic auth, CSRF, cookies, stateful locks), tools.rs
-                      (tool schemas + implementations, ported from vscode_abap_remote_fs), xml.rs
+                      (tool schemas + implementations, ported from vscode_abap_remote_fs), xml.rs,
+                      sql_syntax.md (ABAP SQL notes returned by the get_sql_syntax tool)
 src/mcp/tableau/      workspace crate `tableau` (own Cargo.toml): OAuth 2.0/2.1 via rmcp for any
                       remote MCP server (`authorize`, used by `mcp_servers` entries with `oauth`),
                       FileCredentialStore, loopback login, Tableau preset; used by src/mcp/mod.rs
@@ -90,6 +108,7 @@ src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags +
                       ABAP via a statement scanner (map/abap.rs)
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
+src/utils.rs          small helpers (token estimate, fences, paths)
 src/live_tests.rs     #[ignore]d integration tests against real servers
 config/persuader.conf.json
                       default user config (copied on first run); key descriptions live only
@@ -100,7 +119,23 @@ config/persuader.conf.schema.json
 .persuader.conf.json  the author's local project config (Lemonade + IntelliJ MCP); not in the repo,
                       so no test may read it
 docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Pages from /docs
+dist-workspace.toml   cargo-dist release config (targets, installers, runners for ONNX Runtime)
+.github/workflows/release.yml
+                      generated by cargo-dist; the only workflow
+DEVELOP.md            longer build/run/debug guide for humans
+.cargo/config.toml    `live-test` alias
 ```
+
+## CI and releases
+
+- There is no CI job that runs `cargo build`/`cargo test`/`clippy`: pull requests only get the
+  cargo-dist plan and CodeQL. Run the checks yourself before pushing.
+- A release is a `chore: release X.Y.Z` commit that bumps `version` in `Cargo.toml` (and
+  `Cargo.lock`), then a pushed `X.Y.Z` tag (no `v` prefix), which makes release.yml build the targets in
+  `dist-workspace.toml` and publish a GitHub release. Pre-releases use `X.Y.Z-beta.N`.
+- Don't hand-edit release.yml; change `dist-workspace.toml` and regenerate with `dist init`/`dist
+  generate`. Release builds link the prebuilt ONNX Runtime (see build.rs and the comments in
+  dist-workspace.toml); dropping a target or runner there can break the link step.
 
 ## Conventions
 
