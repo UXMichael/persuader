@@ -7,15 +7,13 @@ Guidance for Claude Code when working in this repository.
 `persuader` is a Rust port of [aider](https://github.com/aider-AI/aider): a terminal AI pair
 programmer. The user adds files to a chat, the LLM answers with edits, persuader applies them and
 (inside a git repo) auto-commits each change. Beyond aider it calls MCP tools (configured
-`mcp_servers`, optionally with OAuth, plus the integrated Tableau and SAP ADT servers, both opt-in),
+`mcp_servers`, optionally with OAuth, plus the integrated SAP ADT server, opt-in),
 runs as an ACP agent for editors, uses language servers, keeps memory notes across sessions, searches
 code and documents semantically (RAG) and has a team mode with several agents.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
-- Workspace: root crate (binary only, **no lib target**) plus the `tableau` crate in
-  `src/mcp/tableau/` (Tableau MCP OAuth client; its own Cargo package, not a module of the root crate).
-- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0` in **both** crates.
-  Bump them together.
+- A single crate (binary only, **no lib target**, no workspace members).
+- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
 - Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
   URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
   i.e. `~/.cargo/registry/src/*/liter-llm-<version>/schemas/providers.json` for the version in
@@ -33,7 +31,6 @@ code and documents semantically (RAG) and has a team mode with several agents.
 cargo build                      # debug build -> target/debug/persuader(.exe)
 cargo test                       # all unit tests of the root crate (~250, live tests are #[ignore]d)
 cargo test editblock             # filter by name
-cargo test -p tableau            # tableau crate only
 cargo clippy                     # lint
 cargo fmt                        # format
 cargo run -- -m "say hi" --dry-run true --no-git true   # one-shot smoke test
@@ -50,9 +47,8 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 - `cargo live-test` needs the author's LAN servers (LM Studio `192.168.178.22:1234`, Lemonade
   `192.168.178.29:13305`, IntelliJ MCP `127.0.0.1:64522`). It cannot run in CI or a cloud container;
   don't expect it to pass there. Overrides: `PERSUADER_LIVE_*` env vars, see `src/live_tests.rs`.
-- `src/mcp/tableau` is not `cargo fmt`-clean and clippy reports some warnings today. Don't add
-  new warnings, and keep formatting-only churn out of feature commits (separate `style:` commit if
-  needed). Format only the files you touched (`rustfmt --edition 2024 <files>`).
+- Don't add new clippy warnings, and keep formatting-only churn out of feature commits (separate
+  `style:` commit if needed). Format only the files you touched (`rustfmt --edition 2024 <files>`).
 - Before committing: `cargo build && cargo test`, plus `cargo clippy` on the files you touched.
 
 ## Layout
@@ -96,14 +92,13 @@ src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull dia
                       lazy start per language+root, baseline/new_errors around each edit;
                       uri.rs: path <-> file:// URI for Unix and Windows
 src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsing, tool naming
-                      `<server>__<tool>`, Tableau hookup; sse.rs (legacy HTTP+SSE transport)
+                      `<server>__<tool>`; sse.rs (legacy HTTP+SSE transport);
+                      oauth.rs: OAuth 2.0/2.1 via rmcp for `mcp_servers` entries with `oauth`
+                      (FileCredentialStore, loopback browser login, manual endpoints)
 src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over a duplex pipe):
                       client.rs (ADT HTTP: basic auth, CSRF, cookies, stateful locks), tools.rs
                       (tool schemas + implementations, ported from vscode_abap_remote_fs), xml.rs,
                       sql_syntax.md (ABAP SQL notes returned by the get_sql_syntax tool)
-src/mcp/tableau/      workspace crate `tableau` (own Cargo.toml): OAuth 2.0/2.1 via rmcp for any
-                      remote MCP server (`authorize`, used by `mcp_servers` entries with `oauth`),
-                      FileCredentialStore, loopback login, Tableau preset; used by src/mcp/mod.rs
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs),
                       ABAP via a statement scanner (map/abap.rs)
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
@@ -118,7 +113,7 @@ config/persuader.conf.schema.json
                       with the options by src/cli/config_schema_tests.rs
 .persuader.conf.json  the author's local project config (Lemonade + IntelliJ MCP); not in the repo,
                       so no test may read it
-docs/oauth/           Tableau Client ID Metadata Document, served by GitHub Pages from /docs
+docs/oauth/           persuader's OAuth Client ID Metadata Document, served by GitHub Pages from /docs
 dist-workspace.toml   cargo-dist release config (targets, installers, runners for ONNX Runtime)
 .github/workflows/release.yml
                       generated by cargo-dist; the only workflow
@@ -155,7 +150,7 @@ DEVELOP.md            longer build/run/debug guide for humans
   matching top-level config key works through `config_to_args` in `src/cli/config.rs`, document it in
   `config/persuader.conf.json`, `config/persuader.conf.schema.json` (property with `description`)
   and the options table in `README.md`. The schema tests fail when an option has no schema entry.
-- **Integrated MCP servers** (`tableau`, `sap_adt`) have their own config sections; keys map to
+- **Integrated MCP servers** (`sap_adt`) have their own config sections; keys map to
   `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
   `sap_adt.password` come only from the environment.
 - **Config precedence:** CLI > env vars > project `.persuader.conf.json` (cwd beats git root, or
@@ -184,11 +179,11 @@ DEVELOP.md            longer build/run/debug guide for humans
 - Auto-commits must commit only the paths persuader changed and preserve the user's other staged
   changes (covered by `repo::tests::commits_only_requested_paths_and_preserves_other_staged_changes`).
 - Never commit secrets. API keys come from env vars (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or
-  `--api-key`. Tableau OAuth tokens live in `~/.persuader/tableau-oauth.json`
+  `--api-key`. OAuth tokens of MCP servers live in `~/.persuader/mcp-oauth/`
   (`PERSUADER_STATE_DIR`), never in the repo.
 - `.persuader.conf.json` contains the author's local LAN addresses and Windows paths on purpose; don't
   "fix" them unless asked.
-- Changing `docs/oauth/client-metadata.json` changes the live Tableau OAuth client (GitHub Pages).
+- Changing `docs/oauth/client-metadata.json` changes persuader's live OAuth client (GitHub Pages).
   Only touch it on request.
 
 ## Known doc drift

@@ -226,7 +226,7 @@
       "minimum": 1
     },
     "mcp": {
-      "description": "Connect the MCP servers (mcp_servers and the integrated tableau and sap_adt servers). --mcp / PERSUADER_MCP.",
+      "description": "Connect the MCP servers (mcp_servers and the integrated sap_adt server). --mcp / PERSUADER_MCP.",
       "type": "boolean",
       "default": true
     },
@@ -276,23 +276,6 @@
     },
 
     "llm": { "$ref": "#/$defs/llm" },
-    "tableau": {
-      "description": "Hosted Tableau MCP server (https://mcp.tableau.com), connected at startup. Its tools appear as tableau__<tool>; every call asks for approval. An mcp_servers.tableau entry replaces it. The older form \"tableau\": true still works.",
-      "anyOf": [
-        { "type": "boolean" },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "description": "Connect the server at startup. The first start opens the browser for the Tableau Cloud sign-in. --tableau / PERSUADER_TABLEAU.",
-              "type": "boolean",
-              "default": false
-            }
-          }
-        }
-      ]
-    },
     "sap_adt": { "$ref": "#/$defs/sap_adt" },
     "team": {
       "description": "Team mode: a team lead (the agent you talk to) coordinates the members in agents. It hands them tasks with the team_ask tool; members can ask each other the same way. Each agent has its own prompt and may have its own model and llm provider settings, otherwise it uses the default ones. Members share the MCP tools and ask for approval like the lead. Needs lead and at least one agent.",

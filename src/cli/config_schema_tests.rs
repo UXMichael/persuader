@@ -257,7 +257,9 @@ fn the_validator_reports_unknown_keys_and_wrong_types() {
             "{expected} not in {errors:#?}"
         );
     }
-    assert!(violations(&json!({ "tableau": true, "file": "src/main.rs" })).is_empty());
+    assert!(
+        violations(&json!({ "sap_adt": { "enabled": true }, "file": "src/main.rs" })).is_empty()
+    );
     let team = json!({ "team": {
         "enabled": true,
         "lead": { "prompt": "Coordinate.", "model": "sonnet" },

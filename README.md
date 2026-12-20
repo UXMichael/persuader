@@ -20,7 +20,7 @@ What it does:
 - **Repository map**: a tree-sitter and PageRank summary of the code base, so the model finds
   relevant code without having every file in the chat.
 - **Tools**: [MCP servers](#mcp-tools) (stdio, streamable HTTP, SSE), the built-in
-  [Tableau](#tableau-hosted-tableau-mcp) and [SAP ADT](#sap-adt-abap-systems) servers, and
+  [SAP ADT](#sap-adt-abap-systems) server, and
   [language servers](#language-servers-lsp) that check every edit and answer code questions.
 - **Memory**: [notes across sessions](#memory), found by meaning with local embeddings.
 - **Semantic search**: a [minimal RAG](#semantic-search-and-documents) over code, docs and your
@@ -451,7 +451,7 @@ project `.persuader.conf.json` (project entries override user entries with the s
             "type": "sse",
             "url": "http://localhost:3001/sse",
         },
-        "tableau-cloud": {              // streamable-HTTP server with OAuth sign-in
+        "tableau": {                    // streamable-HTTP server with OAuth sign-in
             "url": "https://mcp.tableau.com",
             "oauth": true,
         },
@@ -473,9 +473,8 @@ project `.persuader.conf.json` (project entries override user entries with the s
 - `--mcp false` disables MCP entirely. Use `/mcp` to list connected servers and their tools.
 - Only tools are supported (no MCP resources, prompts or sampling).
 - OAuth: see [OAuth sign-in](#oauth-sign-in-for-mcp-servers) below.
-- Two MCP servers are built in: [Tableau](#tableau-hosted-tableau-mcp) and
-  [SAP ADT](#sap-adt-abap-systems). Both are off by default and have their own section in the
-  config file (`tableau`, `sap_adt`); an `mcp_servers` entry with the same name replaces them.
+- One MCP server is built in: [SAP ADT](#sap-adt-abap-systems). It is off by default and has its
+  own section in the config file (`sap_adt`); an `mcp_servers` entry with the same name replaces it.
 
 ### OAuth sign-in for MCP servers
 
@@ -486,8 +485,13 @@ instead of a static `Authorization` header:
   OpenID Connect metadata), opens the browser for the sign-in and waits up to five minutes. The
   redirect goes to `http://127.0.0.1:33418/callback`.
 - The client is identified by a pre-registered `client_id`, otherwise by persuader's
-  [Client ID Metadata Document](#tableau-hosted-tableau-mcp) when the server supports it, otherwise by
-  dynamic client registration.
+  Client ID Metadata Document when the server supports it, otherwise by dynamic client registration.
+- A [Client ID Metadata Document](https://client.dev/) is a JSON file on a public HTTPS URL that is
+  also the client id; servers without dynamic client registration, such as Tableau Cloud, need it.
+  [`docs/oauth/client-metadata.json`](docs/oauth/client-metadata.json) is persuader's, published by
+  GitHub Pages (Settings → Pages: deploy from branch `main`, folder `/docs`) at
+  `https://uxmichael.github.io/persuader/oauth/client-metadata.json`. To host it elsewhere, change
+  `client_id` in the file and set `client_metadata_url` (below) to the same URL.
 - Tokens are cached in `~/.persuader/mcp-oauth/<name>.json` (`PERSUADER_STATE_DIR`) and refreshed
   automatically. Delete the file to sign in again.
 - OAuth servers connect one by one once the other servers are up; the sign-in in the browser is
@@ -512,40 +516,19 @@ Instead of `true`, `oauth` takes an object for servers that need more:
 `oauth` works only with the streamable HTTP transport and not together with an `Authorization`
 header. MCP tool calls still ask for approval as usual.
 
-### Tableau (hosted Tableau MCP)
+#### Example: Tableau Cloud
 
 The [hosted Tableau MCP server](https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp)
-(`https://mcp.tableau.com`) is built in but off by default. Enable it in the config (or with
-`--tableau true` / `PERSUADER_TABLEAU=true`); it is then connected at startup and its tools are
-available as `tableau__<tool>`:
+is an ordinary `mcp_servers` entry with OAuth; its tools appear as `tableau__<tool>`:
 
 ```jsonc
-{
-    "tableau": { "enabled": true },
-}
+"mcp_servers": {
+    "tableau": { "url": "https://mcp.tableau.com", "oauth": true },
+},
 ```
 
-The older top-level spelling `"tableau": true` still works.
-
-- Sign-in uses OAuth 2.1 through rmcp (discovery, dynamic client registration, PKCE, token refresh).
-  On the first start persuader opens the browser for the Tableau Cloud sign-in and waits up to five
-  minutes for it. The credentials are cached in `~/.persuader/tableau-oauth.json` (or
-  `$PERSUADER_STATE_DIR`) and refreshed silently afterwards.
-- Tableau Cloud does not offer dynamic client registration. It identifies OAuth clients by a
-  [Client ID Metadata Document](https://client.dev/): a JSON file on a public HTTPS URL that is also
-  the client id. [`docs/oauth/client-metadata.json`](docs/oauth/client-metadata.json) is that document,
-  published by GitHub Pages (Settings → Pages: deploy from branch `main`, folder `/docs`) at
-  `https://uxmichael.github.io/persuader/oauth/client-metadata.json`. To host it elsewhere, change
-  `client_id` in the file and set `TABLEAU_MCP_CLIENT_METADATA_URL` to the same URL.
-- The browser redirect goes to `http://127.0.0.1:33418/callback`; set `TABLEAU_MCP_REDIRECT_PORT`
-  (and the `redirect_uris` in the document) if that port is taken.
-- To switch to another Tableau Cloud site, delete `tableau-oauth.json` and start persuader again.
-- `--mcp false` disables it together with all other servers. An `mcp_servers.tableau` entry replaces the built-in server.
-- Equivalent `mcp_servers` entry: `"tableau": { "url": "https://mcp.tableau.com", "oauth": true }`
-  (its sign-in is cached in `mcp-oauth/tableau.json` instead).
-- Optional environment variables: `TABLEAU_MCP_URL` (other endpoint), `TABLEAU_MCP_CLIENT_ID` and
-  `TABLEAU_MCP_CLIENT_SECRET` (pre-registered OAuth client instead of dynamic registration),
-  `TABLEAU_MCP_SCOPE` (space-separated scopes).
+On the first start the browser opens for the Tableau Cloud sign-in. To switch to another site,
+delete `~/.persuader/mcp-oauth/tableau.json` and start persuader again.
 
 ### SAP ADT (ABAP systems)
 
@@ -986,7 +969,6 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--git-commit-verify <BOOL>`               | `PERSUADER_GIT_COMMIT_VERIFY`               | `true`                         |
 | `--timeout <SECONDS>`                      | `PERSUADER_TIMEOUT`                         | `llm.timeout_secs`; MCP 120    |
 | `--mcp <BOOL>`                             | `PERSUADER_MCP`                             | `true`                         |
-| `--tableau <BOOL>`                         | `PERSUADER_TABLEAU`                         | `false` (`tableau.enabled`)    |
 | `--sap-adt <BOOL>`                         | `PERSUADER_SAP_ADT`                         | `false` (`sap_adt.enabled`)    |
 | `--sap-adt-url <URL>`                      | `PERSUADER_SAP_ADT_URL`                     | – (`sap_adt.url`)              |
 | `--sap-adt-user <USER>`                    | `PERSUADER_SAP_ADT_USER`                    | – (`sap_adt.user`)             |
@@ -1025,8 +1007,8 @@ accepted but does not currently alter behavior. Run `persuader --help` for the f
 - The LiteLLM model metadata cache in `caches/` next to the user config.
 - Offloaded tool output and chat transcripts in a `persuader-context-*` folder in the system temp
   directory, for the length of the session.
-- The embedding model of the memory search in `~/.persuader/models` and the Tableau sign-in in
-  `~/.persuader/tableau-oauth.json` (both under `PERSUADER_STATE_DIR` when it is set).
+- The embedding model of the memory search in `~/.persuader/models` and the OAuth sign-ins of MCP
+  servers in `~/.persuader/mcp-oauth/` (both under `PERSUADER_STATE_DIR` when it is set).
 
 You may want to add `.persuader.chat.history.md` to your `.gitignore`; `.persuader/memory/` is meant
 to be committed if you want to share the notes.
@@ -1059,7 +1041,7 @@ src/
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
-    tableau/       workspace crate `tableau`: OAuth login for MCP servers, hosted Tableau MCP
+    oauth.rs       OAuth sign-in for `mcp_servers` entries (browser login, token cache)
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction
     embeddings.rs  local embeddings (fastembed) and vector cache of the memory search
@@ -1078,5 +1060,5 @@ src/
 config/
   persuader.conf.json         default user config (copied on first run)
   persuader.conf.schema.json  JSON Schema of the config
-docs/oauth/        Tableau client metadata document (GitHub Pages)
+docs/oauth/        OAuth Client ID Metadata Document of persuader (GitHub Pages)
 ```

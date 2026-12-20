@@ -250,9 +250,9 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
 
 /// Config sections of the integrated MCP servers. Their keys map to the
 /// options `--<section>` (`enabled`) and `--<section>-<key>`, so
-/// `"sap_adt": { "url": "..." }` is `--sap-adt-url ...`. A plain boolean (the
-/// older `"tableau": true`) maps to `--<section>`.
-const INTEGRATED_TOOL_SECTIONS: [&str; 2] = ["tableau", "sap_adt"];
+/// `"sap_adt": { "url": "..." }` is `--sap-adt-url ...`. A plain boolean
+/// (`"sap_adt": true`) maps to `--<section>`.
+const INTEGRATED_TOOL_SECTIONS: [&str; 1] = ["sap_adt"];
 
 /// Keys that must not come from a config file (a project config could be
 /// committed); they are only read from the environment.
@@ -462,8 +462,6 @@ mod tests {
     fn integrated_tool_sections_map_to_their_options() {
         let config: Value = toml::from_str(
             r#"
-[tableau]
-enabled = true
 [sap_adt]
 enabled = true
 url = "https://sap.example.com:44300"
@@ -488,7 +486,6 @@ unknown_key = 1
         let mut argv = vec![OsString::from("persuader")];
         argv.extend(tokens.into_iter().map(OsString::from));
         let args = Args::try_parse_from(argv).unwrap();
-        assert!(args.tableau);
         assert!(args.sap_adt);
         assert_eq!(
             args.sap_adt_url.as_deref(),
@@ -499,11 +496,11 @@ unknown_key = 1
         assert!(args.sap_adt_insecure_tls);
         assert!(!args.sap_adt_edit);
 
-        // The older top-level spelling still works.
-        let config: Value = toml::from_str("tableau = true\n").unwrap();
+        // A plain boolean enables the section.
+        let config: Value = toml::from_str("sap_adt = true\n").unwrap();
         let (tokens, unknown) = config_to_args(&config, &matches);
         assert!(unknown.is_empty());
-        assert_eq!(tokens, vec!["--tableau", "true"]);
+        assert_eq!(tokens, vec!["--sap-adt", "true"]);
     }
 
     #[test]

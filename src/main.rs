@@ -38,9 +38,9 @@ use repo::GitRepo;
 const MCP_TIMEOUT_SECS: u64 = 120;
 
 /// Connects the configured MCP servers and the enabled integrated ones
-/// (Tableau, SAP ADT) to `coder`. `servers` is the `[mcp_servers]` table.
-/// `warn` receives connection problems, `notify` progress such as the
-/// Tableau sign-in.
+/// (SAP ADT) to `coder`. `servers` is the `[mcp_servers]` table.
+/// `warn` receives connection problems, `notify` progress such as an OAuth
+/// sign-in.
 async fn connect_mcp(
     args: &Args,
     servers: &serde_json::Value,
@@ -63,17 +63,8 @@ async fn connect_mcp(
     for warning in warnings {
         warn(&warning);
     }
-    // The integrated servers are off by default; an entry with the same name
-    // in `[mcp_servers]` replaces them.
-    if args.tableau
-        && !manager.has_server(mcp::TABLEAU_SERVER_NAME)
-        && let Err(error) = mcp::connect_tableau(&mut manager, notify).await
-    {
-        warn(&format!(
-            "MCP server `{}` unavailable: {error:#}",
-            mcp::TABLEAU_SERVER_NAME
-        ));
-    }
+    // The integrated server is off by default; an entry with the same name
+    // in `[mcp_servers]` replaces it.
     if !manager.has_server(mcp::SAP_ADT_SERVER_NAME) {
         let result = match mcp::sap_adt::SapAdtConfig::from_args(args) {
             Ok(Some(config)) => mcp::connect_sap_adt(&mut manager, config).await,
