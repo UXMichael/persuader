@@ -292,6 +292,7 @@ fn editor_mcp_servers_use_the_config_format() {
         crate::mcp::McpServerConfig::Http {
             url: "http://127.0.0.1:64522/stream".into(),
             headers: [("Authorization".to_string(), "Bearer x".to_string())].into(),
+            oauth: None,
         }
     );
     assert!(matches!(

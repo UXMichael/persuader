@@ -59,7 +59,7 @@ async fn connect_mcp(
             Default::default()
         }
     };
-    let (mut manager, warnings) = mcp::McpManager::connect_all(servers, timeout).await;
+    let (mut manager, warnings) = mcp::McpManager::connect_all(servers, timeout, notify).await;
     for warning in warnings {
         warn(&warning);
     }

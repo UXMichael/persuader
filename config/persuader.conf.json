@@ -135,6 +135,10 @@
     //         "url": "https://example.com/mcp",
     //         "headers": { "Authorization": "Bearer <token>" },
     //     },
+    //     "tableau-cloud": {
+    //         "url": "https://mcp.tableau.com",
+    //         "oauth": true,
+    //     },
     // },
 
     // --- Language servers ----------------------------------------------------

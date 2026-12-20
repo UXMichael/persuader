@@ -12,7 +12,7 @@ MCP server, which it connects at startup.
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
 - Workspace: root crate (binary only, **no lib target**) plus the `tableau` crate in
   `src/mcp/tableau/` (Tableau MCP OAuth client; its own Cargo package, not a module of the root crate).
-- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.15.0` in **both** crates.
+- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0` in **both** crates.
   Bump them together.
 - Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
   URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
@@ -80,8 +80,9 @@ src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsin
 src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over a duplex pipe):
                       client.rs (ADT HTTP: basic auth, CSRF, cookies, stateful locks), tools.rs
                       (tool schemas + implementations, ported from vscode_abap_remote_fs), xml.rs
-src/mcp/tableau/      workspace crate `tableau` (own Cargo.toml): hosted Tableau MCP, OAuth 2.1 via
-                      rmcp, FileCredentialStore, loopback login; used by src/mcp/mod.rs
+src/mcp/tableau/      workspace crate `tableau` (own Cargo.toml): OAuth 2.0/2.1 via rmcp for any
+                      remote MCP server (`authorize`, used by `mcp_servers` entries with `oauth`),
+                      FileCredentialStore, loopback login, Tableau preset; used by src/mcp/mod.rs
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs),
                       ABAP via a statement scanner (map/abap.rs)
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
