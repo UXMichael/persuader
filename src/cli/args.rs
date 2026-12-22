@@ -64,6 +64,11 @@ pub struct Args {
     /// editors such as Zed, JetBrains IDEs or VS Code. `-acp` works as well.
     #[arg(long, env = "PERSUADER_ACP", action = ArgAction::SetTrue)]
     pub acp: bool,
+    /// Show the session in an egui GUI window (experimental, requires the
+    /// optional `gui` cargo feature; without it persuader prints a build hint
+    /// and keeps working on the terminal).
+    #[arg(long, env = "PERSUADER_GUI", action = ArgAction::SetTrue)]
+    pub gui: bool,
     #[arg(long, short, env = "PERSUADER_MESSAGE")]
     pub message: Option<String>,
     #[arg(value_name = "FILE")]
@@ -287,6 +292,14 @@ mod tests {
         // Only the exact flag is rewritten, not file names or values.
         let args = normalize_args(["persuader", "-m", "-acpx"].map(OsString::from));
         assert_eq!(args[2], OsString::from("-acpx"));
+    }
+
+    #[test]
+    fn gui_flag_defaults_off_and_enables_with_the_flag() {
+        let args = Args::try_parse_from(["persuader"]).unwrap();
+        assert!(!args.gui, "the gui option needs the --gui flag or PERSUADER_GUI");
+        let args = Args::try_parse_from(["persuader", "--gui"]).unwrap();
+        assert!(args.gui);
     }
 
     #[test]

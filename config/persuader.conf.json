@@ -21,6 +21,7 @@
     "yes-always": false,
     "brave": false,
     "acp": false,
+    "gui": false,
     "stream": true,
     "pretty": true,
     "max-reflections": 3,

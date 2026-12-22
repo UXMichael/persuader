@@ -949,6 +949,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--brave <BOOL>`                           | `PERSUADER_BRAVE`                           | `false`                        |
 | `-m, --message <TEXT>`                     | `PERSUADER_MESSAGE`                         | –                              |
 | `--acp` (also `-acp`)                      | `PERSUADER_ACP`                             | `false` (ACP agent on stdio)   |
+| `--gui`                                    | `PERSUADER_GUI`                             | `false` (needs `--features gui`) |
 | `--read <FILE>` (repeatable)               | –                                           | –                              |
 | `--input-history-file <PATH>`              | `PERSUADER_INPUT_HISTORY_FILE`              | `~/.persuader.input.history`   |
 | `--chat-history-file <PATH>`               | `PERSUADER_CHAT_HISTORY_FILE`               | `.persuader.chat.history.md`   |
@@ -1020,6 +1021,9 @@ src/
   main.rs          entry point: startup wiring, interactive loop, follow-ups
   acp/             Agent Client Protocol mode (`--acp`) for editors
     rpc.rs         newline-delimited JSON-RPC transport on stdin/stdout
+  gui/             egui GUI mode (`--gui`), behind the optional `gui` cargo feature
+    state.rs       GUI event stream and shared state
+    observer.rs    session events pushed into the GUI channel
   cli/             terminal front end
     args.rs        command-line options (clap)
     config.rs      config loading and merging (also legacy TOML), liter-llm `llm` table, precedence

@@ -122,6 +122,11 @@
       "type": "boolean",
       "default": false
     },
+    "gui": {
+      "description": "Show the session in an egui GUI window. Experimental and off by default; the binary must be built with `--features gui`, otherwise persuader prints a build hint and keeps working on the terminal. --gui / PERSUADER_GUI.",
+      "type": "boolean",
+      "default": false
+    },
     "message": {
       "description": "Send this message, apply the reply and exit (one-shot mode). Rarely useful in a config file. --message / PERSUADER_MESSAGE.",
       "type": "string"

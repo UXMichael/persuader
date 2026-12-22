@@ -560,6 +560,27 @@ unknown_key = 1
     }
 
     #[test]
+    fn gui_boolean_maps_to_the_flag_and_an_explicit_cli_value_wins() {
+        let config: Value = toml::from_str("gui = true\n").unwrap();
+        let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert!(unknown.is_empty(), "unexpected unknown keys: {unknown:?}");
+        assert!(tokens.contains(&"--gui".to_string()));
+
+        // An explicit --gui on the command line wins: config_to_args skips
+        // the key entirely (the CLI flag stays in argv instead).
+        let raw = [
+            OsString::from("persuader"),
+            OsString::from("--gui"),
+        ];
+        let matches = Args::command()
+            .try_get_matches_from(raw.iter().cloned())
+            .unwrap();
+        let (tokens, _) = config_to_args(&config, &matches);
+        assert!(!tokens.contains(&"--gui".to_string()), "the CLI value wins");
+    }
+
+    #[test]
     fn cli_model_overrides_model_config() {
         let config: Value = toml::from_str("model = \"sonnet\"\n").unwrap();
         let raw = [

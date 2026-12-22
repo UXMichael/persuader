@@ -2,6 +2,7 @@ mod acp;
 mod cli;
 mod coders;
 mod context;
+mod gui;
 #[cfg(test)]
 mod live_tests;
 mod llm;
@@ -331,6 +332,19 @@ async fn run() -> Result<()> {
             eprintln!("Warning: {warning}");
         }
         return acp::serve_stdio(acp::AgentSetup {
+            args,
+            settings,
+            llm_config,
+            api_key_configured,
+            team,
+        })
+        .await;
+    }
+    if args.gui {
+        // The GUI owns the display; stdout stays free for its own output. It
+        // builds its Coder through the same AgentSetup the ACP branch uses, so
+        // MCP, LSP, memory and team wiring stay identical across frontends.
+        return gui::handle_dispatch(acp::AgentSetup {
             args,
             settings,
             llm_config,
