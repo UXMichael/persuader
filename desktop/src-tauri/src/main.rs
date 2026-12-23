@@ -32,8 +32,12 @@ fn main() {
         .plugin(stay_in_app())
         .manage(agent::AgentState::default())
         .invoke_handler(tauri::generate_handler![
+            agent::add_files,
             agent::answer_permission,
             agent::cancel_prompt,
+            agent::chat_files,
+            agent::drop_files,
+            agent::project_files,
             agent::send_prompt,
             agent::set_mode,
             agent::start_agent,

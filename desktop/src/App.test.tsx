@@ -14,6 +14,11 @@ vi.mock("./api", () => ({
   cancelPrompt: vi.fn(() => Promise.resolve()),
   answerPermission: vi.fn(() => Promise.resolve()),
   setMode: vi.fn(() => Promise.resolve()),
+  chatFiles: vi.fn(() => Promise.resolve([])),
+  addFiles: vi.fn(() => Promise.resolve([])),
+  dropFiles: vi.fn(() => Promise.resolve([])),
+  projectFiles: vi.fn(() => Promise.resolve([])),
+  chooseFiles: vi.fn(),
   openLink: vi.fn(),
   chooseFolder: vi.fn(),
   confirmDiscard: vi.fn(),
@@ -34,6 +39,7 @@ const user = userEvent.setup();
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  vi.mocked(api.chatFiles).mockResolvedValue([]);
 });
 afterEach(cleanup);
 
@@ -49,6 +55,7 @@ async function open(layers: api.Layer[], environment: string[] = []) {
 
 const info: api.AgentInfo = {
   version: "0.8.1",
+  files: true,
   modes: {
     currentModeId: "code",
     availableModes: [
@@ -64,7 +71,7 @@ async function chat() {
   await go("Chat");
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("Start agent");
-  await screen.findByText(/Agent running/);
+  await screen.findByText("running");
   const onEvent = vi.mocked(api.startAgent).mock.lastCall![1];
   return (...events: api.AgentEvent[]) => act(() => events.forEach(onEvent));
 }
@@ -177,7 +184,7 @@ test("a failed save keeps the changes and shows the reason", async () => {
   vi.mocked(api.saveConfig).mockRejectedValue("disk full");
   await user.type(field("model").getByRole("textbox"), "x");
   await go("Save");
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("disk full"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("disk full"));
   expect(screen.getByText("1 unsaved change")).toBeTruthy();
 });
 
@@ -197,7 +204,7 @@ test("the agent starts on request and offers a restart after a config change", a
   expect(api.startAgent).not.toHaveBeenCalled();
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("Start agent");
-  expect(await screen.findByText("Agent running (persuader 0.8.1)")).toBeTruthy();
+  expect(await screen.findByText("persuader 0.8.1")).toBeTruthy();
   await user.type(field("model").getByRole("textbox"), "x");
   await go("Save");
   await go("Restart agent");
@@ -208,7 +215,7 @@ test("the agent starts on request and offers a restart after a config change", a
 test("a crash shows the output of the agent", async () => {
   const report = await chat();
   report({ type: "exited", message: "ended", log: ["panicked"] });
-  expect(screen.getByText("Agent failed: ended")).toBeTruthy();
+  expect(screen.getByText("ended")).toBeTruthy();
   expect(screen.getByText("panicked")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Start agent" })).toBeTruthy();
 });
@@ -217,7 +224,7 @@ test("a stopped agent has nothing more to say", async () => {
   const report = await chat();
   await go("Stop agent");
   report(say("late"), ended, { type: "exited", message: "ended", log: [] });
-  expect(screen.getByText("Agent not running")).toBeTruthy();
+  expect(screen.getByText("stopped")).toBeTruthy();
   expect(screen.queryByText("late")).toBeNull();
 });
 
@@ -269,7 +276,7 @@ test("an agent stopped while starting stays stopped", async () => {
   await go("Start agent");
   await go("Stop agent");
   await act(async () => fail({ message: "closed", log: [] }));
-  expect(screen.getByText("Agent not running")).toBeTruthy();
+  expect(screen.getByText("stopped")).toBeTruthy();
 });
 
 const permission = (id: number, title = "Tool call: fs/write"): api.AgentEvent => ({
@@ -357,4 +364,62 @@ test("tool calls show their arguments and output, edits their diff", async () =>
   const changes = within(screen.getByRole("group", { name: "Changes: Edit a.txt" }));
   expect(changes.getByText("one").parentElement!.className).toBe("removed");
   expect(changes.getByText("two").parentElement!.className).toBe("added");
+});
+
+const file = (path: string, readOnly = false): api.ChatFile => ({ path, readOnly, tokens: 1200 });
+
+test("files are searched, added, protected and removed", async () => {
+  vi.mocked(api.chatFiles).mockResolvedValue([file("README.md")]);
+  vi.mocked(api.projectFiles).mockResolvedValue(["README.md", "docs/main.md", "src/main.rs"]);
+  await chat();
+  await screen.findByText("README.md");
+  await go("Add files");
+  // What is in the chat already is not offered.
+  await screen.findByRole("button", { name: "Add src/main.rs" });
+  expect(screen.queryByRole("button", { name: "Add README.md" })).toBeNull();
+  vi.mocked(api.addFiles).mockResolvedValue([file("README.md"), file("src/main.rs")]);
+  await user.type(screen.getByRole("searchbox", { name: "Project files" }), "MAIN src{Enter}");
+  expect(api.addFiles).toHaveBeenLastCalledWith(["src/main.rs"], false);
+  expect(await screen.findByText("About 2,400 tokens per request.")).toBeTruthy();
+
+  vi.mocked(api.addFiles).mockResolvedValue([file("README.md", true), file("src/main.rs")]);
+  const readOnly = () =>
+    screen.getByRole<HTMLInputElement>("checkbox", { name: "README.md is read-only" });
+  await user.click(readOnly());
+  expect(api.addFiles).toHaveBeenLastCalledWith(["README.md"], true);
+  expect(readOnly().checked).toBe(true);
+
+  vi.mocked(api.dropFiles).mockResolvedValue([file("README.md", true)]);
+  await go("Remove src/main.rs");
+  expect(api.dropFiles).toHaveBeenLastCalledWith(["src/main.rs"]);
+  expect(screen.getByRole("button", { name: "Add src/main.rs" })).toBeTruthy();
+});
+
+test("files wait for the answer and are read again after it", async () => {
+  vi.mocked(api.chatFiles).mockResolvedValue([file("a.txt"), file("b.txt")]);
+  const report = await chat();
+  await screen.findByText("b.txt");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "go{Enter}");
+  const remove = screen.getByRole<HTMLButtonElement>("button", { name: "Remove a.txt" });
+  expect(remove.disabled).toBe(true);
+  // The agent dropped a file to fit the context window.
+  vi.mocked(api.chatFiles).mockResolvedValue([file("a.txt")]);
+  report(ended);
+  await waitFor(() => expect(screen.queryByText("b.txt")).toBeNull());
+  expect(remove.disabled).toBe(false);
+});
+
+test("a file that cannot be added is explained and an old CLI is named", async () => {
+  await chat();
+  vi.mocked(api.chooseFiles).mockResolvedValue(["/x.png"]);
+  vi.mocked(api.addFiles).mockRejectedValue("/x.png is not a UTF-8 text file");
+  await go("Add files");
+  await go("Browse…");
+  expect(await screen.findByText("/x.png is not a UTF-8 text file")).toBeTruthy();
+  await go("Stop agent");
+  vi.mocked(api.chatFiles).mockClear();
+  vi.mocked(api.startAgent).mockResolvedValue({ ...info, files: false });
+  await go("Start agent");
+  expect(await screen.findByText(/cannot manage them here/)).toBeTruthy();
+  expect(api.chatFiles).not.toHaveBeenCalled();
 });

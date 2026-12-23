@@ -57,6 +57,8 @@ pub struct AgentInfo {
     version: String,
     /// The ACP `SessionModeState`: the current and the available chat modes.
     modes: Value,
+    /// Whether this version can manage the files in the chat.
+    files: bool,
 }
 
 /// What a started agent reports to the frontend, in order.
@@ -385,6 +387,7 @@ impl Agent {
         Ok(AgentInfo {
             version,
             modes: session["modes"].clone(),
+            files: result["agentCapabilities"]["_meta"]["persuader"]["files"] == true,
         })
     }
 
@@ -436,6 +439,19 @@ impl Agent {
         let params = json!({"sessionId": self.session()?, "modeId": mode});
         self.client.request("session/set_mode", params).await?;
         Ok(())
+    }
+
+    /// Calls `_persuader/files/<action>`, persuader's extension for the files
+    /// in the chat.
+    async fn files(&self, action: &str, mut params: Value) -> Result<Value, String> {
+        params["sessionId"] = json!(self.session()?);
+        // The agent would answer only after the turn.
+        if self.busy.load(Ordering::SeqCst) {
+            return Err("the agent is still working on the last message".to_string());
+        }
+        self.client
+            .request(&format!("_persuader/files/{action}"), params)
+            .await
     }
 
     /// Explains a failed handshake: when the process died, that is the reason.
@@ -638,6 +654,44 @@ pub async fn set_mode(state: tauri::State<'_, AgentState>, mode: String) -> Resu
     state.running().await?.set_mode(&mode).await
 }
 
+/// The files in the chat.
+#[tauri::command]
+pub async fn chat_files(state: tauri::State<'_, AgentState>) -> Result<Value, String> {
+    let result = state.running().await?.files("list", json!({})).await?;
+    Ok(result["files"].clone())
+}
+
+/// Adds files to the chat, or changes whether the model may edit them;
+/// returns the files then in the chat.
+#[tauri::command]
+pub async fn add_files(
+    state: tauri::State<'_, AgentState>,
+    paths: Vec<String>,
+    read_only: bool,
+) -> Result<Value, String> {
+    let params = json!({"paths": paths, "readOnly": read_only});
+    let result = state.running().await?.files("add", params).await?;
+    Ok(result["files"].clone())
+}
+
+/// Takes files out of the chat; returns the files left in it.
+#[tauri::command]
+pub async fn drop_files(
+    state: tauri::State<'_, AgentState>,
+    paths: Vec<String>,
+) -> Result<Value, String> {
+    let params = json!({"paths": paths});
+    let result = state.running().await?.files("drop", params).await?;
+    Ok(result["files"].clone())
+}
+
+/// The paths of the project's files.
+#[tauri::command]
+pub async fn project_files(state: tauri::State<'_, AgentState>) -> Result<Value, String> {
+    let result = state.running().await?.files("project", json!({})).await?;
+    Ok(result["paths"].clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,7 +775,9 @@ mod tests {
                 "initialize" => json!({
                     "protocolVersion": 1,
                     "agentInfo": {"name": "persuader", "version": version},
+                    "agentCapabilities": {"_meta": {"persuader": {"files": true}}},
                 }),
+                "_persuader/files/add" => json!({"files": request["params"]}),
                 // Never answers, and does not notice the end of stdin either.
                 "session/new" if behavior == "hang" => {
                     std::thread::sleep(Duration::from_secs(60));
@@ -785,6 +841,7 @@ mod tests {
         let first = first.unwrap();
         assert_eq!(first.version, "9.0.0");
         assert_eq!(first.modes["currentModeId"], "code");
+        assert!(first.files);
         let old = state.running().await.unwrap();
         let (second, mut second_events) = start(&state, fake("ok")).await;
         second.unwrap();
@@ -809,6 +866,7 @@ mod tests {
         let agent = state.running().await.unwrap();
         agent.prompt("wait").unwrap();
         assert!(agent.prompt("too early").is_err());
+        assert!(agent.files("list", json!({})).await.is_err());
         agent.cancel();
         let turn = until(&mut events, "turnEnded").await;
         assert_eq!(turn[0]["update"]["content"]["text"], "Hello");
@@ -816,6 +874,8 @@ mod tests {
 
         agent.set_mode("ask").await.unwrap();
         assert_eq!(agent.set_mode("x").await.unwrap_err(), "unknown mode");
+        let added = agent.files("add", json!({"paths": ["a"]})).await.unwrap();
+        assert_eq!(added["files"], json!({"paths": ["a"], "sessionId": "1"}));
     }
 
     #[tokio::test]

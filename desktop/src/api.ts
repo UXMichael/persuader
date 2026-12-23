@@ -44,6 +44,16 @@ export interface Mode {
 export interface AgentInfo {
   version: string;
   modes: { currentModeId: string; availableModes: Mode[] };
+  /** Whether this version can manage the files in the chat. */
+  files: boolean;
+}
+
+export interface ChatFile {
+  /** Relative to the project, absolute outside of it. */
+  path: string;
+  readOnly: boolean;
+  /** Estimated size; null when the file is missing or no text. */
+  tokens: number | null;
 }
 
 /** The ACP `session/update` kinds the app shows; others are ignored. */
@@ -102,6 +112,18 @@ export const cancelPrompt = () => invoke<void>("cancel_prompt");
 
 export const setMode = (mode: string) => invoke<void>("set_mode", { mode });
 
+// The next four work only between two answers of the agent. The first three
+// return the files then in the chat.
+export const chatFiles = () => invoke<ChatFile[]>("chat_files");
+
+/** Adds files, or changes whether the model may edit them. */
+export const addFiles = (paths: string[], readOnly: boolean) =>
+  invoke<ChatFile[]>("add_files", { paths, readOnly });
+
+export const dropFiles = (paths: string[]) => invoke<ChatFile[]>("drop_files", { paths });
+
+export const projectFiles = () => invoke<string[]>("project_files");
+
 /** Answers a permission request; without an option it is rejected. */
 export const answerPermission = (id: number, option: string | null) =>
   invoke<void>("answer_permission", { id, option });
@@ -110,6 +132,9 @@ export const answerPermission = (id: number, option: string | null) =>
 export const openLink = (url: string) => openUrl(url);
 
 export const chooseFolder = () => open({ directory: true, title: "Open project folder" });
+
+export const chooseFiles = (project: string) =>
+  open({ multiple: true, defaultPath: project, title: "Add files to the chat" });
 
 export const confirmDiscard = () =>
   ask("Unsaved changes will be lost.", {

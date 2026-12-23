@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
+  // Small fonts stay files: the CSP allows no fonts in data: addresses.
+  build: { assetsInlineLimit: 0 },
   server: {
     // Fixed: tauri.conf.json names this address.
     port: 1420,

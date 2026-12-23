@@ -6,6 +6,8 @@ import { openLink, type Permission } from "./api";
 import { visible, type Item, type ToolItem } from "./chat";
 import type { Json } from "./config";
 import { DiffView } from "./DiffView";
+import { FilesPanel } from "./FilesPanel";
+import { Button } from "./ui";
 
 const plugins = [remarkGfm];
 
@@ -33,6 +35,13 @@ const TOOL_STATUS: Record<string, string> = {
   failed: "failed",
 };
 
+const TOOL_BADGE: Record<string, string> = {
+  pending: "g-badge--info",
+  in_progress: "g-badge--info",
+  completed: "g-badge--ok",
+  failed: "g-badge--danger",
+};
+
 /** Arguments as text; see `visible` for why some characters are escaped. */
 const showInput = (input: Json) =>
   visible(typeof input === "string" ? input : JSON.stringify(input, null, 2));
@@ -43,7 +52,7 @@ function ToolCall({ item }: { item: ToolItem }) {
     return diffs.map((file) => <DiffView key={file.path} title={visible(title)} file={file} />);
   }
   const state = (
-    <span className={status === "failed" ? "error" : "origin"}>{TOOL_STATUS[status] ?? status}</span>
+    <span className={`g-badge ${TOOL_BADGE[status] ?? ""}`}>{TOOL_STATUS[status] ?? status}</span>
   );
   const hasInput = input !== undefined && input !== null;
   if (!hasInput && output === "") {
@@ -54,22 +63,24 @@ function ToolCall({ item }: { item: ToolItem }) {
     );
   }
   return (
-    <details className="tool">
+    <details className="g-disclosure tool">
       <summary>
         {visible(title)} {state}
       </summary>
-      {hasInput && (
-        <>
-          <h4>Arguments</h4>
-          <pre>{showInput(input)}</pre>
-        </>
-      )}
-      {output !== "" && (
-        <>
-          <h4>Output</h4>
-          <pre>{output}</pre>
-        </>
-      )}
+      <div className="g-disclosure__body">
+        {hasInput && (
+          <>
+            <h4>Arguments</h4>
+            <pre className="g-codeblock g-codeblock--wrap">{showInput(input)}</pre>
+          </>
+        )}
+        {output !== "" && (
+          <>
+            <h4>Output</h4>
+            <pre className="g-codeblock g-codeblock--wrap">{output}</pre>
+          </>
+        )}
+      </div>
     </details>
   );
 }
@@ -79,13 +90,13 @@ const Message = memo(function Message({ item }: { item: Item }) {
   switch (item.kind) {
     case "user":
       return (
-        <article className="message user" aria-label="You">
+        <article className="g-message g-message--user" aria-label="You">
           {item.text}
         </article>
       );
     case "agent":
       return (
-        <article className="message" aria-label="persuader">
+        <article className="g-message" aria-label="persuader">
           <Markdown remarkPlugins={plugins} components={components}>
             {item.text}
           </Markdown>
@@ -93,9 +104,9 @@ const Message = memo(function Message({ item }: { item: Item }) {
       );
     case "thought":
       return (
-        <details className="thought">
+        <details className="g-disclosure">
           <summary>Thoughts</summary>
-          {item.text}
+          <div className="g-disclosure__body thought">{item.text}</div>
         </details>
       );
     case "tool":
@@ -125,10 +136,10 @@ function Approval({ permission, onDecide }: { permission: Permission; onDecide: 
   return (
     <section className="approval" aria-label="Approval needed">
       <div role="alert">
-        <h3>{visible(title)}</h3>
+        <h3 className="title-3">{visible(title)}</h3>
       </div>
       {input !== null && (
-        <pre tabIndex={0} aria-label="Arguments">
+        <pre className="g-codeblock g-codeblock--wrap" tabIndex={0} aria-label="Arguments">
           {showInput(input)}
         </pre>
       )}
@@ -140,19 +151,20 @@ function Approval({ permission, onDecide }: { permission: Permission; onDecide: 
       )}
       <div className="row">
         {allow.map((option) => (
-          <button type="button" key={option.optionId} disabled={!armed} onClick={() => void onDecide(permission, option)}>
+          <Button key={option.optionId} disabled={!armed} onClick={() => void onDecide(permission, option)}>
             {option.name}
-          </button>
+          </Button>
         ))}
-        <button type="button" disabled={!armed} onClick={() => void onDecide(permission, reject)}>
+        <Button disabled={!armed} onClick={() => void onDecide(permission, reject)}>
           {reject?.name ?? "Reject"}
-        </button>
+        </Button>
       </div>
     </section>
   );
 }
 
-export function ChatView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
+export function ChatView(props: { agent: Agent; project: string; hidden: boolean }) {
+  const { agent, project, hidden } = props;
   const { status, items, busy, permissions, decide, send, cancel, changeMode } = agent;
   const [text, setText] = useState("");
   const log = useRef<HTMLDivElement>(null);
@@ -173,6 +185,7 @@ export function ChatView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
 
   return (
     <div className="chat" hidden={hidden}>
+      <div className="conversation">
       <div
         className="messages"
         ref={log}
@@ -211,6 +224,7 @@ export function ChatView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
         }}
       >
         <textarea
+          className="g-input g-textarea"
           aria-label="Message"
           placeholder="Message (Enter sends, Shift+Enter starts a new line)"
           rows={Math.min(10, Math.max(3, text.split("\n").length))}
@@ -224,9 +238,10 @@ export function ChatView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
         />
         <div className="row">
           {ready && (
-            <label className="row">
+            <label className="row mode">
               Mode
               <select
+                className="g-select"
                 value={status.modes.currentModeId}
                 disabled={busy}
                 onChange={(event) => void changeMode(event.target.value)}
@@ -240,16 +255,18 @@ export function ChatView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
             </label>
           )}
           {busy ? (
-            <button type="button" className="send" onClick={cancel}>
+            <Button className="send" onClick={cancel}>
               Stop
-            </button>
+            </Button>
           ) : (
-            <button type="submit" className="primary send" disabled={!ready || text.trim() === ""}>
+            <Button type="submit" variant="primary" className="send" disabled={!ready || text.trim() === ""}>
               Send
-            </button>
+            </Button>
           )}
         </div>
       </form>
+      </div>
+      <FilesPanel agent={agent} project={project} />
     </div>
   );
 }

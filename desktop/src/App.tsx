@@ -26,6 +26,7 @@ import {
 import { ChatView } from "./ChatView";
 import { Field, Form } from "./fields";
 import { sections } from "./sections";
+import { Button, Notice } from "./ui";
 
 const LABELS: Record<LayerId, string> = {
   user: "User config",
@@ -43,7 +44,7 @@ export function App() {
   const [layerId, setLayerId] = useState<LayerId>("user");
   const [section, setSection] = useState(0);
   const [query, setQuery] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [invalid, setInvalid] = useState<Record<string, string>>({});
   // Remounts the fields when their text has to follow the file again.
@@ -75,7 +76,7 @@ export function App() {
       setError(null);
       return true;
     } catch (reason) {
-      setError(String(reason));
+      setError({ title: "Could not read the config", text: String(reason) });
       return false;
     }
   }, []);
@@ -137,7 +138,7 @@ export function App() {
       agent.configChanged();
       setError(null);
     } catch (reason) {
-      setError(String(reason));
+      setError({ title: "Could not save the config", text: String(reason) });
     } finally {
       setSaving(false);
     }
@@ -150,34 +151,45 @@ export function App() {
   };
 
   return (
-    <div className="app">
-      <header>
+    <div className="app g-root">
+      <header className="g-nav">
+        <span className="g-nav__brand">persuader</span>
+        {project && (
+          <nav className="g-nav__links" aria-label="Main">
+            <button
+              type="button"
+              className="g-nav__link"
+              aria-current={chatting ? "page" : undefined}
+              onClick={() => setView("chat")}
+            >
+              Chat
+            </button>
+            <button
+              type="button"
+              className="g-nav__link"
+              aria-current={chatting ? undefined : "page"}
+              onClick={() => setView("settings")}
+            >
+              Settings{dirty && " (unsaved)"}
+            </button>
+          </nav>
+        )}
         <div className="project">
           <span className="project-path" title={project ?? undefined}>
-            {project ?? "No project open"}
+            {project ? <bdi>{project}</bdi> : "No project open"}
           </span>
-          <button type="button" onClick={async () => {
+          <Button small onClick={async () => {
             const folder = await chooseFolder();
             if (folder) await openProject(folder);
           }}>
             Open project
-          </button>
+          </Button>
           {project && (
-            <button type="button" onClick={() => openProject(null)}>
+            <Button small variant="ghost" onClick={() => openProject(null)}>
               Close project
-            </button>
+            </Button>
           )}
         </div>
-        {project && (
-          <div className="layers" role="group" aria-label="View">
-            <button type="button" aria-pressed={chatting} onClick={() => setView("chat")}>
-              Chat
-            </button>
-            <button type="button" aria-pressed={!chatting} onClick={() => setView("settings")}>
-              Settings{dirty && " (unsaved)"}
-            </button>
-          </div>
-        )}
       </header>
       {project && (
         <AgentBar
@@ -187,13 +199,16 @@ export function App() {
         />
       )}
       {error && (
-        <p className="banner error" role="alert">
-          {error}
-        </p>
+        <div className="notices">
+          <Notice kind="danger" title={error.title}>
+            {error.text}
+          </Notice>
+        </div>
       )}
-      {project && <ChatView key={project} agent={agent} hidden={!chatting} />}
+      {project && <ChatView key={project} agent={agent} project={project} hidden={!chatting} />}
       {!chatting && (
-        <div className="layers files" role="group" aria-label="Config file">
+        <div className="layers">
+          <div className="g-segment" role="group" aria-label="Config file">
           {layers.map((other) => (
             <button
               type="button"
@@ -202,9 +217,10 @@ export function App() {
               onClick={() => setLayerId(other.id)}
             >
               {LABELS[other.id]}
-              {changesOf(other, drafts).length > 0 && <span className="dot"> (unsaved)</span>}
+              {changesOf(other, drafts).length > 0 && " (unsaved)"}
             </button>
           ))}
+          </div>
         </div>
       )}
       {!chatting && layer && snapshot && (
@@ -295,16 +311,17 @@ function Editor(props: {
 
   return (
     <>
-      <div className="body">
+      <div className="settings">
         <nav aria-label="Settings">
           <input
             type="search"
+            className="g-input"
             aria-label="Search settings"
             placeholder="Search settings"
             value={query}
             onChange={(event) => props.onQuery(event.target.value)}
           />
-          <ul>
+          <ul className="g-sidenav">
             {sections.map(({ title }, position) => (
               <li key={title}>
                 <button
@@ -322,17 +339,21 @@ function Editor(props: {
           </ul>
         </nav>
         <main key={query === "" ? section : "search"}>
-          <h2>{query === "" ? sections[section]?.title : "Search results"}</h2>
+          <h2 className="title-2">{query === "" ? sections[section]?.title : "Search results"}</h2>
           <p className="path">
             {layer.path}
             {!layer.exists && " (created when you save)"}
           </p>
-          {layer.error && <p className="banner error">This file cannot be read: {layer.error}</p>}
+          {layer.error && (
+            <Notice kind="danger" title="This file cannot be read">
+              {layer.error}
+            </Notice>
+          )}
           {layer.legacy && (
-            <p className="banner">
-              This is an old TOML config. persuader still reads it, but it can only be edited after
-              converting it to .persuader.conf.json.
-            </p>
+            <Notice kind="warn" title="This is an old TOML config">
+              persuader still reads it, but it can only be edited after converting it to
+              .persuader.conf.json.
+            </Notice>
           )}
           <Form.Provider value={context}>
             <fieldset disabled={readOnly || props.saving}>
@@ -377,21 +398,19 @@ function Editor(props: {
             ? "No unsaved changes"
             : `${changeCount} unsaved ${changeCount === 1 ? "change" : "changes"}`}
         </span>
-        <button
-          type="button"
+        <Button
           disabled={(changeCount === 0 && invalidInputs.length === 0) || props.saving}
           onClick={props.onDiscard}
         >
           Discard
-        </button>
-        <button
-          type="button"
-          className="primary"
+        </Button>
+        <Button
+          variant="primary"
           disabled={changeCount === 0 || blocked || readOnly || props.saving}
           onClick={props.onSave}
         >
           Save
-        </button>
+        </Button>
       </footer>
     </>
   );

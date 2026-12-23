@@ -2,8 +2,11 @@
 // and the controls for it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  addFiles as addToChat,
   answerPermission,
   cancelPrompt,
+  chatFiles,
+  dropFiles as dropFromChat,
   sendPrompt,
   setMode,
   startAgent,
@@ -11,9 +14,11 @@ import {
   type AgentError,
   type AgentEvent,
   type AgentInfo,
+  type ChatFile,
   type Permission,
 } from "./api";
 import { applyEvents, visible, type Item } from "./chat";
+import { Button } from "./ui";
 
 export type AgentStatus =
   | { state: "stopped" }
@@ -30,6 +35,7 @@ export function useAgent() {
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [files, setFiles] = useState<ChatFile[]>([]);
   // What a stopped or replaced agent still reports is ignored.
   const attempt = useRef(0);
   const queue = useRef<AgentEvent[]>([]);
@@ -57,13 +63,29 @@ export function useAgent() {
     return () => window.clearTimeout(timer.current);
   }, []);
 
+  /** Shows the files a request returns, unless the agent changed meanwhile. */
+  const updateFiles = useCallback(
+    async (request: Promise<ChatFile[]>) => {
+      const mine = attempt.current;
+      try {
+        const next = await request;
+        if (attempt.current === mine) setFiles(next);
+      } catch (reason) {
+        if (attempt.current === mine) note(String(reason), true);
+      }
+    },
+    [note],
+  );
+
   const start = useCallback(
     async (project: string) => {
       const mine = ++attempt.current;
       let crash: AgentError | undefined;
+      let managesFiles = false;
       flush();
       setBusy(false);
       setPermissions([]);
+      setFiles([]);
       setStatus({ state: "starting" });
       setOutdated(false);
       const onEvent = (event: AgentEvent) => {
@@ -84,6 +106,8 @@ export function useAgent() {
           flush();
           setBusy(false);
           setPermissions([]);
+          // A full context window makes the agent drop files; edits change sizes.
+          if (managesFiles) void updateFiles(chatFiles());
         } else {
           timer.current ??= window.setTimeout(flush, FLUSH_INTERVAL);
         }
@@ -99,6 +123,9 @@ export function useAgent() {
       if (attempt.current !== mine) return;
       setStatus(next);
       if (next.state !== "ready") return;
+      managesFiles = next.files;
+      // The config can name files, too.
+      if (managesFiles) void updateFiles(chatFiles());
       setItems((current) =>
         current.length === 0
           ? current
@@ -108,7 +135,7 @@ export function useAgent() {
             ],
       );
     },
-    [flush],
+    [flush, updateFiles],
   );
 
   const stop = useCallback(async () => {
@@ -116,6 +143,7 @@ export function useAgent() {
     flush();
     setBusy(false);
     setPermissions([]);
+    setFiles([]);
     setStatus({ state: "stopped" });
     await stopAgent();
   }, [flush]);
@@ -170,6 +198,16 @@ export function useAgent() {
     [note],
   );
 
+  const addFiles = useCallback(
+    (paths: string[], readOnly: boolean) => updateFiles(addToChat(paths, readOnly)),
+    [updateFiles],
+  );
+
+  const dropFiles = useCallback(
+    (paths: string[]) => updateFiles(dropFromChat(paths)),
+    [updateFiles],
+  );
+
   /** Forgets the conversation, for another project. */
   const clear = useCallback(() => setItems([]), []);
 
@@ -182,6 +220,9 @@ export function useAgent() {
     items,
     busy,
     permissions,
+    files,
+    addFiles,
+    dropFiles,
     start,
     stop,
     send,
@@ -203,43 +244,55 @@ export function AgentBar(props: { agent: Agent; project: string; onReview?: () =
   return (
     <section className="agent" aria-label="Agent">
       <div className="row">
-        <span role="status">
-          {status.state === "stopped" && "Agent not running"}
-          {status.state === "starting" && "Agent is starting…"}
-          {status.state === "ready" && `Agent running (persuader ${status.version})`}
+        <span className="row" role="status">
+          Agent
+          {status.state === "stopped" && <span className="g-badge">stopped</span>}
+          {status.state === "starting" && <span className="g-badge g-badge--info">starting</span>}
+          {status.state === "ready" && (
+            <>
+              <span className="g-badge g-badge--ok">running</span>
+              <span className="origin">persuader {status.version}</span>
+            </>
+          )}
           {status.state === "failed" && (
-            <span className="error">Agent failed: {status.error.message}</span>
+            <>
+              <span className="g-badge g-badge--danger">failed</span>
+              <span>{status.error.message}</span>
+            </>
           )}
         </span>
         {onReview && permissions.length > 0 && (
-          <button type="button" className="primary" onClick={onReview}>
+          <Button small variant="primary" onClick={onReview}>
             Review tool call
-          </button>
+          </Button>
         )}
         {restart && <span className="overridden">Restart it to use the changed settings.</span>}
         {restart && (
-          <button type="button" onClick={() => start(project)}>
+          <Button small onClick={() => start(project)}>
             Restart agent
-          </button>
+          </Button>
         )}
         {running ? (
-          <button type="button" onClick={stop}>
+          <Button small onClick={stop}>
             Stop agent
-          </button>
+          </Button>
         ) : (
-          <button
-            type="button"
+          <Button
+            small
+            variant="primary"
             title="Starts the MCP and language servers of this project's config, too"
             onClick={() => start(project)}
           >
             Start agent
-          </button>
+          </Button>
         )}
       </div>
       {status.state === "failed" && status.error.log.length > 0 && (
-        <details>
+        <details className="g-disclosure">
           <summary>Agent output</summary>
-          <pre>{status.error.log.join("\n")}</pre>
+          <div className="g-disclosure__body">
+            <pre className="g-codeblock g-codeblock--wrap">{status.error.log.join("\n")}</pre>
+          </div>
         </details>
       )}
     </section>

@@ -16,6 +16,8 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
   `lsp_servers`), so the agent starts only when the user asks for it.
 - **Model output is untrusted.** Markdown is rendered without raw HTML, links open in the browser,
   and the CSP allows no foreign scripts.
+- **Design system "Glut"**. `desktop/src/glut/` holds a
+  copy of its styles; missing components are added to the system first. The fonts are bundled.
 - **One project, one agent process.** The app has one project open at a time for now.
 - Tauri 2 until version 3 is stable. The egui window (`--gui`) is not developed further and goes
   away once the app can chat.
@@ -29,8 +31,10 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 4. **Approvals** (done): `session/request_permission` with tool name and arguments; allow once, always for
    this session, or reject.
 5. **Tool calls and diffs** (done): collapsible calls with their output, one diff per edited file.
-6. **ACP extensions** for what the protocol lacks: files in the chat, slash commands, undo, memory
-   notes, documents, repo map, team members. Each gets a method in `src/acp/` with tests.
+6. **ACP extensions** for what the protocol lacks: files in the chat (done: `_persuader/files/*`),
+   slash commands, undo, memory notes, documents, repo map, team members. Each gets methods named
+   `_persuader/...` in `src/acp/` with tests, and is announced in `agentCapabilities._meta.persuader`
+   so the app can tell what an older CLI lacks.
 7. **Sessions**: several at a time, reopening old ones (`session/load`, not supported yet).
 8. **Packaging**: the matching CLI bundled as a Tauri sidecar, installers, own release workflow
    (cargo-dist builds only the CLI), signing.

@@ -15,6 +15,10 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Starts the agent for the open project on request: the `persuader` next to the app, else the one on
   the `PATH`. If it fails, the app shows what it wrote to stderr.
 
+- Lists the files in the chat with their size in tokens. Add project files by a part of their path or
+  any text file with "Browse…"; the model cannot edit those marked read-only. The list can change only
+  between two answers and starts anew (with `file` and `read` of the config) when the agent restarts.
+
 - Asks before the agent calls an external tool. "Always allow" lasts until the agent stops; without a
   decision the tool does not run. `yes-always` and `brave` in the config switch the questions off.
 
@@ -30,6 +34,11 @@ pnpm build                     # type check and build the frontend into dist/
 cargo test -p persuader-desktop   # Rust side; needs dist/, so run `pnpm build` once before
 pnpm tauri build               # installers in target/release/bundle/
 ```
+
+The look comes from the design system "Glut": `src/glut/tokens.css` and `src/glut/components.css` are
+copies of its `tokens.css` and `components/bundle.css` (without the `@import` of Google Fonts, the CSP
+forbids it). Change them there first and copy them here; `src/styles.css` only arranges the parts.
+The bundled fonts are under the SIL Open Font License, see `public/licenses/`.
 
 In development the agent is `target/debug/persuader`; build it with `cargo build` in the root.
 

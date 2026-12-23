@@ -2,6 +2,7 @@
 // config file sets; `undefined` means the file does not set it and the value of
 // a lower layer or the default applies.
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { Button } from "./ui";
 import {
   describe,
   environmentVariable,
@@ -118,7 +119,7 @@ export function Field(props: FieldProps) {
     <div className={`field field-${kind}`} data-path={path}>
       <div className="field-head">
         {nested ? (
-          <h3 id={id}>{name}</h3>
+          <h3 className="title-3" id={id}>{name}</h3>
         ) : (
           <label htmlFor={id} id={`${id}-label`}>
             {name}
@@ -129,7 +130,7 @@ export function Field(props: FieldProps) {
           <span className="overridden">overridden by {overriding}</span>
         )}
         {!nested && value !== undefined && (
-          <button type="button" aria-label={`Reset ${name}`} className="link" onClick={() => onChange(undefined)}>Reset</button>
+          <Button aria-label={`Reset ${name}`} variant="ghost" small onClick={() => onChange(undefined)}>Reset</Button>
         )}
       </div>
       <p className="description" id={`${id}-description`}>
@@ -228,6 +229,7 @@ function Choice(props: {
   const inherited = fallback === undefined ? "Not set" : `Not set (${show(fallback)})`;
   return (
     <select
+      className="g-select"
       id={id}
       aria-describedby={`${id}-description`}
       value={value === undefined ? "" : selected}
@@ -266,7 +268,7 @@ function NumberInput(props: {
     <input
       id={id}
       aria-describedby={`${id}-description`}
-      className="number"
+      className="g-input number"
       inputMode="decimal"
       autoComplete="off"
       placeholder={hint}
@@ -298,6 +300,7 @@ function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & {
   const text = show(value);
   const common = {
     id,
+    className: "g-input",
     "aria-describedby": `${id}-description`,
     placeholder: hint,
     value: text,
@@ -307,6 +310,7 @@ function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & {
     return (
       <textarea
         {...common}
+        className="g-input g-textarea"
         rows={4}
         onChange={(event) => onChange(event.target.value || undefined)}
       />
@@ -321,9 +325,9 @@ function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & {
         onChange={(event) => onChange(event.target.value || undefined)}
       />
       {secret && (
-        <button type="button" onClick={() => setRevealed(!revealed)}>
+        <Button onClick={() => setRevealed(!revealed)}>
           {revealed ? "Hide" : "Show"}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -345,6 +349,7 @@ function ListInput(props: {
   const [text, setText] = useSyncedText(list, format, parse);
   return (
     <textarea
+      className="g-input g-textarea"
       id={id}
       aria-describedby={`${id}-description`}
       rows={Math.min(8, Math.max(2, text.split("\n").length))}
@@ -382,7 +387,7 @@ function JsonInput({ id, path, value, fallback, onChange }: ControlProps) {
         id={id}
         aria-describedby={`${id}-description`}
         aria-invalid={error !== null}
-        className="code"
+        className="g-input g-textarea g-code-input"
         rows={Math.min(14, Math.max(3, text.split("\n").length))}
         placeholder={format(fallback) || "JSON"}
         spellCheck={false}
@@ -446,6 +451,7 @@ function AddEntry({ taken, label, onAdd }: { taken: string[]; label: string; onA
   return (
     <div className="row add">
       <input
+        className="g-input"
         aria-label={label}
         placeholder={label}
         value={name}
@@ -453,9 +459,9 @@ function AddEntry({ taken, label, onAdd }: { taken: string[]; label: string; onA
         onChange={(event) => setName(event.target.value)}
         onKeyDown={(event) => event.key === "Enter" && add()}
       />
-      <button type="button" disabled={trimmed === "" || exists} onClick={add}>
+      <Button disabled={trimmed === "" || exists} onClick={add}>
         Add
-      </button>
+      </Button>
       {exists && <span className="error">{trimmed} already exists.</span>}
     </div>
   );
@@ -471,7 +477,7 @@ function Inherited({ names, onOverride }: { names: [string, string][]; onOverrid
             <strong>{name}</strong> from {label}
           </span>
           {onOverride && (
-            <button type="button" aria-label={`Override ${name}`} onClick={() => onOverride(name)}>Override</button>
+            <Button aria-label={`Override ${name}`} onClick={() => onOverride(name)}>Override</Button>
           )}
         </li>
       ))}
@@ -504,7 +510,7 @@ function ObjectMap({ path, node, value, lower, upper, onChange }: ControlProps) 
     <div className="entries">
       <Inherited names={inheritedNames(lower, entries)} onOverride={add} />
       {Object.entries(entries).map(([name, item]) => (
-        <details key={name} open={name === added || undefined}>
+        <details className="g-disclosure" key={name} open={name === added || undefined}>
           <summary>
             <strong>{name}</strong>
           </summary>
@@ -518,13 +524,12 @@ function ObjectMap({ path, node, value, lower, upper, onChange }: ControlProps) 
             upper={child(upper, name)}
             onChange={(next) => onChange(setKey(value, name, next ?? {}))}
           />
-          <button
-            type="button"
-            className="danger"
+          <Button
+            variant="danger"
             onClick={() => onChange(orUnset(setKey(value, name, undefined)))}
           >
             Remove {name}
-          </button>
+          </Button>
         </details>
       ))}
       <AddEntry label="New name" taken={Object.keys(entries)} onAdd={add} />
@@ -546,7 +551,7 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
       )}
       {items.map((item, index) => (
         // The entries have no identity but their position.
-        <details key={index} open>
+        <details className="g-disclosure" key={index} open>
           <summary>
             <strong>{(isObject(item) && show(item.name)) || `Entry ${index + 1}`}</strong>
           </summary>
@@ -560,18 +565,17 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
             upper={[]}
             onChange={(next) => update(items.with(index, next ?? {}))}
           />
-          <button
-            type="button"
-            className="danger"
+          <Button
+            variant="danger"
             onClick={() => update(items.toSpliced(index, 1))}
           >
             Remove entry {index + 1}
-          </button>
+          </Button>
         </details>
       ))}
-      <button type="button" onClick={() => update([...items, {}])}>
+      <Button onClick={() => update([...items, {}])}>
         Add entry
-      </button>
+      </Button>
     </div>
   );
 }
@@ -586,6 +590,7 @@ function StringMap({ value, lower, onChange }: ControlProps) {
         <div className="row pair" key={name}>
           <span className="pair-name">{name}</span>
           <input
+            className="g-input"
             aria-label={name}
             type={mayBeSecret(name) ? "password" : "text"}
             autoComplete="off"
@@ -593,7 +598,7 @@ function StringMap({ value, lower, onChange }: ControlProps) {
             value={show(item)}
             onChange={(event) => onChange(setKey(value, name, event.target.value))}
           />
-          <button type="button" aria-label={`Remove ${name}`} onClick={() => onChange(orUnset(setKey(value, name, undefined)))}>Remove</button>
+          <Button aria-label={`Remove ${name}`} onClick={() => onChange(orUnset(setKey(value, name, undefined)))}>Remove</Button>
         </div>
       ))}
       <AddEntry
@@ -614,6 +619,7 @@ function BooleanOrObject(props: ControlProps) {
   return (
     <>
       <select
+      className="g-select"
         id={id}
         aria-describedby={`${id}-description`}
         value={value === undefined ? "" : custom ? "custom" : String(value)}

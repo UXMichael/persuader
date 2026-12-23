@@ -61,22 +61,22 @@ export function DiffView({ title, file }: { title: string; file: FileDiff }) {
   const diff = useMemo(() => compare(file), [file]);
   const lines = diff?.hunks.reduce((sum, hunk) => sum + hunk.length, 0) ?? 0;
   return (
-    <details className="diff" open={lines <= OPEN_LINES}>
+    <details className="g-disclosure g-diff" open={lines <= OPEN_LINES}>
       <summary title={file.path}>
         {title}
         {diff && (
           <>
             {" "}
-            <span className="added">+{diff.added}</span>{" "}
-            <span className="removed">−{diff.removed}</span>
+            <span className="g-diff__count g-diff__count--added">+{diff.added}</span>{" "}
+            <span className="g-diff__count g-diff__count--removed">−{diff.removed}</span>
           </>
         )}
         {file.oldText == null && <span className="origin"> new file</span>}
       </summary>
-      {!diff && <p className="origin">Too many changes to compare.</p>}
-      {diff && lines === 0 && <p className="origin">No changes in the text.</p>}
+      {!diff && <p className="origin g-disclosure__body">Too many changes to compare.</p>}
+      {diff && lines === 0 && <p className="origin g-disclosure__body">No changes in the text.</p>}
       {diff && lines > 0 && (
-        <div className="diff-scroll" tabIndex={0} role="group" aria-label={`Changes: ${title}`}>
+        <div className="g-diff__scroll" tabIndex={0} role="group" aria-label={`Changes: ${title}`}>
           <table>
             {diff.hunks.map((hunk, index) => (
               <tbody key={index}>
