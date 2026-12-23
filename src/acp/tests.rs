@@ -71,6 +71,8 @@ struct TestSessions {
     knowledge: bool,
     /// Where sessions are stored.
     sessions: Option<PathBuf>,
+    /// State directory with the choices about `.mcp.json`, which is read when set.
+    project_choices: Option<PathBuf>,
 }
 
 impl TestSessions {
@@ -83,6 +85,7 @@ impl TestSessions {
             team_member: None,
             knowledge: false,
             sessions: None,
+            project_choices: None,
         }
     }
 }
@@ -91,6 +94,13 @@ impl TestSessions {
 impl SessionFactory for TestSessions {
     fn sessions_dir(&self) -> Option<PathBuf> {
         self.sessions.clone()
+    }
+
+    fn project_mcp(&self, cwd: &Path, editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
+        let Some(state) = &self.project_choices else {
+            return ProjectMcp::default();
+        };
+        ProjectMcp::find(&[cwd.to_path_buf()], editor_mcp_servers, Some(state)).0
     }
 
     async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
@@ -307,6 +317,7 @@ fn editor_mcp_servers_use_the_config_format() {
             command: "java".into(),
             args: vec!["-jar".into(), "mcp.jar".into()],
             env: [("PORT".to_string(), "64342".to_string())].into(),
+            cwd: None,
         }
     );
     assert_eq!(
@@ -1014,4 +1025,51 @@ async fn sessions_are_listed_continued_and_deleted() {
         last.iter()
             .any(|message| message.content == "Rename old\nplease")
     );
+}
+
+#[tokio::test]
+async fn project_mcp_servers_are_asked_for_once_with_the_first_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join(FILE),
+        r#"{"mcpServers": {"demo": {"command": "persuader-test-missing-program"}}}"#,
+    )
+    .unwrap();
+    let backend = Arc::new(MockBackend::new(["Hi", "Hi again", "New session"]));
+    let mut factory = TestSessions::new(Some(backend));
+    // Approved tool calls do not approve a server, and the team gets its tools.
+    factory.auto_approve = true;
+    factory.team_member = Some(Arc::new(MockBackend::new(Vec::<String>::new())));
+    factory.project_choices = Some(temp.path().join("state"));
+    let prompt = |session: &str| json!({"sessionId": session, "prompt": [{"type": "text", "text": "Hello"}]});
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client.request(2, "session/prompt", prompt(&session)).await;
+        let first = client.exchange(2, Some("reject_once")).await;
+        assert_eq!(first.permission_requests.len(), 1);
+        let call = &first.permission_requests[0]["toolCall"];
+        assert_eq!(
+            call["rawInput"]["command"],
+            "persuader-test-missing-program"
+        );
+        assert_eq!(first.message_text(), "Hi");
+        client.request(3, "session/prompt", prompt(&session)).await;
+        let second = client.exchange(3, None).await;
+        assert!(second.permission_requests.is_empty());
+
+        // Allowed in a new session: it is started, which fails here.
+        let session = client.new_session(4, temp.path()).await;
+        client.request(5, "session/prompt", prompt(&session)).await;
+        let third = client.exchange(5, Some("allow_always")).await;
+        assert_eq!(third.permission_requests.len(), 1);
+        let text = third.message_text();
+        assert!(text.contains("MCP server `demo` unavailable"), "{text}");
+
+        // The lasting choice is not asked for again.
+        let session = client.new_session(6, temp.path()).await;
+        client.request(7, "session/prompt", prompt(&session)).await;
+        let fourth = client.exchange(7, None).await;
+        assert!(fourth.permission_requests.is_empty());
+    })
+    .await;
 }

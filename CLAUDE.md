@@ -115,6 +115,8 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       memory.rs: notes across sessions (.persuader/memory/, user memory/);
                       embeddings.rs: fastembed model (feature `embeddings`, default on) + vector
                       cache for memory_search; unit tests use a fake `Embedder`, never the model
+                      skills.rs: Claude's skills in persuader projects (`project_dirs`): index in the
+                      system prompt, `skill` tool, `/<skill>`; never runs anything from a skill
                       rag.rs: semantic search (minimal RAG) over code definitions, repo docs and
                       documents (.persuader/docs/, user docs/; `/docs`); per-turn excerpts and
                       repo map boost, `semantic_search` tool; vectors in the state dir
@@ -125,13 +127,14 @@ src/tools/            Toolbox (toolbox.rs) = built-in tools (no approval) + memo
                       + team_ask (team mode, no approval) + external ToolExecutor (MCP, approval)
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(): offload.rs
                       (read_offloaded_context), memory.rs (memory_read/memory_search), rag.rs
-                      (semantic_search), lsp.rs (lsp_* tools)
+                      (semantic_search), skill.rs (skill), lsp.rs (lsp_* tools)
 src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull diagnostics, fake server
                       for tests), config.rs (built-in server list, [lsp_servers]), LspManager (mod.rs):
                       lazy start per language+root, baseline/new_errors around each edit;
                       uri.rs: path <-> file:// URI for Unix and Windows
 src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsing, tool naming
-                      `<server>__<tool>`; sse.rs (legacy HTTP+SSE transport);
+                      `<server>__<tool>`; project.rs (servers of Claude's `.mcp.json`, started only
+                      after the user allowed the definition; choices in the state dir); sse.rs (legacy HTTP+SSE transport);
                       oauth.rs: OAuth 2.0/2.1 via rmcp for `mcp_servers` entries with `oauth`
                       (FileCredentialStore, loopback browser login, manual endpoints)
 src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over a duplex pipe):
@@ -222,6 +225,8 @@ DEVELOP.md            longer build/run/debug guide for humans
   `--yes-always` or brave mode is on, and suggested shell commands always ask, even with
   `--yes-always`. Memory notes persist into every later session, so a write without approval
   would let injected text from tool results become a permanent instruction.
+- Servers of a project's `.mcp.json` start only after the user allowed their exact definition;
+  neither `--yes-always`, brave mode nor anything inside the project may answer that question.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
   report through `Coder::observer` or stderr.
 - Auto-commits must commit only the paths persuader changed and preserve the user's other staged

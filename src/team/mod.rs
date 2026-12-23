@@ -649,6 +649,7 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         coder.lsp = lead.lsp.clone();
         coder.undo_log = lead.undo_log.clone();
         coder.memory = lead.memory.clone();
+        coder.skills = lead.skills.clone();
         coder.rag = lead.rag.clone();
         coder.rag_context_tokens = lead.rag_context_tokens;
         coder.tools.mcp = shared_tools
