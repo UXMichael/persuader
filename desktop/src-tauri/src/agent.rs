@@ -1,4 +1,4 @@
-//! Runs `persuader --acp` for the open project and speaks the client side of
+//! Runs a `persuader --acp` for every task and speaks the client side of
 //! ACP (newline-delimited JSON-RPC 2.0 on the agent's stdin/stdout).
 //!
 //! The agent ends when its stdin closes and then shuts down its MCP servers.
@@ -304,10 +304,12 @@ struct Agent {
     session: OnceLock<String>,
     /// Whether a prompt is being answered.
     busy: Arc<AtomicBool>,
+    /// The folder it works in.
+    project: PathBuf,
 }
 
 impl Agent {
-    fn spawn(mut command: Command, on_event: OnEvent) -> std::io::Result<Self> {
+    fn spawn(mut command: Command, project: &Path, on_event: OnEvent) -> std::io::Result<Self> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -343,6 +345,7 @@ impl Agent {
             on_event: Arc::clone(&on_event),
             session: OnceLock::new(),
             busy: Arc::new(AtomicBool::new(false)),
+            project: project.to_path_buf(),
         };
         tokio::spawn(async move {
             let status = tokio::select! {
@@ -584,15 +587,62 @@ fn command(program: &Path, project: &Path) -> Command {
     command
 }
 
-/// The agent of the open project.
+/// The agents of all tasks, by the id the page gave the task. They do not wait
+/// for each other.
 #[derive(Default)]
-pub struct AgentState {
+pub struct AgentState(Mutex<HashMap<String, Arc<Slot>>>);
+
+impl AgentState {
+    fn slot(&self, task: &str) -> Arc<Slot> {
+        Arc::clone(lock(&self.0).entry(task.to_string()).or_default())
+    }
+
+    async fn running(&self, task: &str) -> Result<Arc<Agent>, String> {
+        let slot = lock(&self.0).get(task).cloned();
+        slot.ok_or("the agent is not running")?.running().await
+    }
+
+    async fn stop(&self, task: &str) {
+        let slot = lock(&self.0).get(task).cloned();
+        if let Some(slot) = slot {
+            slot.stop().await;
+        }
+    }
+
+    async fn stop_all(&self) {
+        let slots: Vec<_> = lock(&self.0).values().cloned().collect();
+        let stopping: Vec<_> = slots
+            .into_iter()
+            .map(|slot| tokio::spawn(async move { slot.stop().await }))
+            .collect();
+        for stopped in stopping {
+            let _ = stopped.await;
+        }
+    }
+
+    /// Whether an agent runs in `folder` or below it.
+    pub async fn works_in(&self, folder: &Path) -> bool {
+        let slots: Vec<_> = lock(&self.0).values().cloned().collect();
+        for slot in slots {
+            if let Some((_, agent)) = slot.current.lock().await.as_ref()
+                && agent.project.starts_with(folder)
+            {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// The agent of one task.
+#[derive(Default)]
+struct Slot {
     /// Changed only while held, so starting and stopping do not overlap.
     current: tokio::sync::Mutex<Option<(u64, Arc<Agent>)>>,
     next_id: AtomicU64,
 }
 
-impl AgentState {
+impl Slot {
     /// Starts an agent in place of the current one and waits until it is ready.
     async fn start(
         &self,
@@ -608,7 +658,7 @@ impl AgentState {
                 old.stop().await;
             }
             let program = command.as_std().get_program().to_os_string();
-            let agent = Agent::spawn(command, on_event).map_err(|error| {
+            let agent = Agent::spawn(command, project, on_event).map_err(|error| {
                 let program = program.to_string_lossy();
                 AgentError::new(match error.kind() {
                     std::io::ErrorKind::NotFound => format!(
@@ -658,6 +708,7 @@ impl AgentState {
 #[tauri::command]
 pub async fn start_agent(
     state: tauri::State<'_, AgentState>,
+    task: String,
     project: PathBuf,
     session: Option<String>,
     on_event: Channel<AgentEvent>,
@@ -670,24 +721,39 @@ pub async fn start_agent(
         let _ = on_event.send(event);
     });
     state
+        .slot(&task)
         .start(command, &project, session.as_deref(), on_event)
         .await
 }
 
 #[tauri::command]
-pub async fn stop_agent(state: tauri::State<'_, AgentState>) -> Result<(), ()> {
-    state.stop().await;
+pub async fn stop_agent(state: tauri::State<'_, AgentState>, task: String) -> Result<(), ()> {
+    state.stop(&task).await;
+    Ok(())
+}
+
+/// For a page that was loaded again and knows nothing of the agents before.
+#[tauri::command]
+pub async fn stop_agents(state: tauri::State<'_, AgentState>) -> Result<(), ()> {
+    state.stop_all().await;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn send_prompt(state: tauri::State<'_, AgentState>, text: String) -> Result<(), String> {
-    state.running().await?.prompt(&text)
+pub async fn send_prompt(
+    state: tauri::State<'_, AgentState>,
+    task: String,
+    text: String,
+) -> Result<(), String> {
+    state.running(&task).await?.prompt(&text)
 }
 
 #[tauri::command]
-pub async fn cancel_prompt(state: tauri::State<'_, AgentState>) -> Result<(), String> {
-    state.running().await?.cancel();
+pub async fn cancel_prompt(
+    state: tauri::State<'_, AgentState>,
+    task: String,
+) -> Result<(), String> {
+    state.running(&task).await?.cancel();
     Ok(())
 }
 
@@ -696,32 +762,41 @@ pub async fn cancel_prompt(state: tauri::State<'_, AgentState>) -> Result<(), St
 #[tauri::command]
 pub async fn answer_permission(
     state: tauri::State<'_, AgentState>,
+    task: String,
     id: u64,
     option: Option<String>,
 ) -> Result<(), String> {
-    let agent = state.running().await?;
+    let agent = state.running(&task).await?;
     agent.client.answer(id, option.as_deref())
 }
 
 #[tauri::command]
-pub async fn set_mode(state: tauri::State<'_, AgentState>, mode: String) -> Result<(), String> {
-    state.running().await?.set_mode(&mode).await
+pub async fn set_mode(
+    state: tauri::State<'_, AgentState>,
+    task: String,
+    mode: String,
+) -> Result<(), String> {
+    state.running(&task).await?.set_mode(&mode).await
 }
 
 /// Changes the model for the open chat only.
 #[tauri::command]
 pub async fn set_model(
     state: tauri::State<'_, AgentState>,
+    task: String,
     model: String,
 ) -> Result<String, String> {
-    state.running().await?.set_model(&model).await
+    state.running(&task).await?.set_model(&model).await
 }
 
 /// The files in the chat.
 #[tauri::command]
-pub async fn chat_files(state: tauri::State<'_, AgentState>) -> Result<Value, String> {
+pub async fn chat_files(
+    state: tauri::State<'_, AgentState>,
+    task: String,
+) -> Result<Value, String> {
     let result = state
-        .running()
+        .running(&task)
         .await?
         .extension("files/list", json!({}))
         .await?;
@@ -733,12 +808,13 @@ pub async fn chat_files(state: tauri::State<'_, AgentState>) -> Result<Value, St
 #[tauri::command]
 pub async fn add_files(
     state: tauri::State<'_, AgentState>,
+    task: String,
     paths: Vec<String>,
     read_only: bool,
 ) -> Result<Value, String> {
     let params = json!({"paths": paths, "readOnly": read_only});
     let result = state
-        .running()
+        .running(&task)
         .await?
         .extension("files/add", params)
         .await?;
@@ -749,11 +825,12 @@ pub async fn add_files(
 #[tauri::command]
 pub async fn drop_files(
     state: tauri::State<'_, AgentState>,
+    task: String,
     paths: Vec<String>,
 ) -> Result<Value, String> {
     let params = json!({"paths": paths});
     let result = state
-        .running()
+        .running(&task)
         .await?
         .extension("files/drop", params)
         .await?;
@@ -762,9 +839,12 @@ pub async fn drop_files(
 
 /// The paths of the project's files.
 #[tauri::command]
-pub async fn project_files(state: tauri::State<'_, AgentState>) -> Result<Value, String> {
+pub async fn project_files(
+    state: tauri::State<'_, AgentState>,
+    task: String,
+) -> Result<Value, String> {
     let result = state
-        .running()
+        .running(&task)
         .await?
         .extension("files/project", json!({}))
         .await?;
@@ -773,16 +853,23 @@ pub async fn project_files(state: tauri::State<'_, AgentState>) -> Result<Value,
 
 /// The latest change of the session that can be undone, or null.
 #[tauri::command]
-pub async fn last_change(state: tauri::State<'_, AgentState>) -> Result<Value, String> {
-    let agent = state.running().await?;
+pub async fn last_change(
+    state: tauri::State<'_, AgentState>,
+    task: String,
+) -> Result<Value, String> {
+    let agent = state.running(&task).await?;
     let result = agent.extension("undo/next", json!({})).await?;
     Ok(result["change"].clone())
 }
 
 /// Takes back the change with this id; returns the one before it, or null.
 #[tauri::command]
-pub async fn undo_change(state: tauri::State<'_, AgentState>, id: u64) -> Result<Value, String> {
-    let agent = state.running().await?;
+pub async fn undo_change(
+    state: tauri::State<'_, AgentState>,
+    task: String,
+    id: u64,
+) -> Result<Value, String> {
+    let agent = state.running(&task).await?;
     let result = agent.extension("undo/run", json!({"id": id})).await?;
     Ok(result["change"].clone())
 }
@@ -791,9 +878,10 @@ pub async fn undo_change(state: tauri::State<'_, AgentState>, id: u64) -> Result
 #[tauri::command]
 pub async fn list_sessions(
     state: tauri::State<'_, AgentState>,
+    task: String,
     project: String,
 ) -> Result<Value, String> {
-    let agent = state.running().await?;
+    let agent = state.running(&task).await?;
     let result = agent.call("session/list", json!({"cwd": project})).await?;
     Ok(result["sessions"].clone())
 }
@@ -801,9 +889,10 @@ pub async fn list_sessions(
 #[tauri::command]
 pub async fn delete_session(
     state: tauri::State<'_, AgentState>,
+    task: String,
     session: String,
 ) -> Result<(), String> {
-    let agent = state.running().await?;
+    let agent = state.running(&task).await?;
     let params = json!({"sessionId": session});
     agent.call("session/delete", params).await.map(|_| ())
 }
@@ -826,13 +915,14 @@ const KNOWLEDGE: [&str; 9] = [
 #[tauri::command]
 pub async fn knowledge(
     state: tauri::State<'_, AgentState>,
+    task: String,
     method: String,
     params: Value,
 ) -> Result<Value, String> {
     if !KNOWLEDGE.contains(&method.as_str()) || !params.is_object() {
         return Err(format!("`{method}` cannot be called"));
     }
-    let agent = state.running().await?;
+    let agent = state.running(&task).await?;
     agent.extension(&method, params).await
 }
 
@@ -965,10 +1055,7 @@ mod tests {
 
     type Events = mpsc::UnboundedReceiver<AgentEvent>;
 
-    async fn start(
-        state: &AgentState,
-        command: Command,
-    ) -> (Result<AgentInfo, AgentError>, Events) {
+    async fn start(state: &Slot, command: Command) -> (Result<AgentInfo, AgentError>, Events) {
         let (sender, events) = mpsc::unbounded_channel();
         let on_event = Arc::new(move |event| {
             let _ = sender.send(event);
@@ -1002,7 +1089,7 @@ mod tests {
 
     #[tokio::test]
     async fn starts_replaces_and_stops_without_reporting_a_crash() {
-        let state = AgentState::default();
+        let state = Slot::default();
         let (first, mut first_events) = start(&state, fake("ok")).await;
         let first = first.unwrap();
         assert_eq!(first.version, "9.0.0");
@@ -1025,8 +1112,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stored_session_is_continued_unless_the_version_cannot() {
+    async fn agents_of_different_tasks_run_at_the_same_time() {
         let state = AgentState::default();
+        let (first, second) = (state.slot("a"), state.slot("b"));
+        let ((a, mut a_events), (b, mut b_events)) =
+            tokio::join!(start(&first, fake("ok")), start(&second, fake("ok")));
+        a.unwrap();
+        b.unwrap();
+        state.running("a").await.unwrap().prompt("ask").unwrap();
+        state.running("b").await.unwrap().prompt("wait").unwrap();
+        let request = until(&mut a_events, "permission").await.pop().unwrap();
+        // Only the agent that asked can be answered.
+        let id = request["id"].as_u64().unwrap();
+        let other = state.running("b").await.unwrap();
+        assert!(other.client.answer(id, Some("allow_once")).is_err());
+        assert!(state.works_in(Path::new(".")).await);
+        assert!(!state.works_in(Path::new("elsewhere")).await);
+
+        state.stop("a").await;
+        assert!(state.running("a").await.is_err());
+        other.cancel();
+        let turn = until(&mut b_events, "turnEnded").await;
+        assert_eq!(turn.last().unwrap()["stopReason"], "cancelled");
+        state.stop_all().await;
+        assert!(state.running("b").await.is_err());
+        assert!(!state.works_in(Path::new(".")).await);
+    }
+
+    #[tokio::test]
+    async fn a_stored_session_is_continued_unless_the_version_cannot() {
+        let state = Slot::default();
         let (info, mut events) = start(&state, fake("stored")).await;
         let info = info.unwrap();
         assert_eq!(info.session_id, "old-1");
@@ -1043,7 +1158,7 @@ mod tests {
 
     #[tokio::test]
     async fn prompts_stream_in_order_and_can_be_cancelled() {
-        let state = AgentState::default();
+        let state = Slot::default();
         let (info, mut events) = start(&state, fake("ok")).await;
         info.unwrap();
         let agent = state.running().await.unwrap();
@@ -1067,7 +1182,7 @@ mod tests {
 
     #[tokio::test]
     async fn permissions_wait_for_the_user_and_are_answered_once() {
-        let state = AgentState::default();
+        let state = Slot::default();
         let (info, mut events) = start(&state, fake("ok")).await;
         info.unwrap();
         let agent = state.running().await.unwrap();
@@ -1096,7 +1211,7 @@ mod tests {
 
     #[tokio::test]
     async fn startup_errors_name_the_reason() {
-        let state = AgentState::default();
+        let state = Slot::default();
         let error = start(&state, fake("broken")).await.0.unwrap_err();
         assert!(error.message.contains('3'), "{error:?}");
         assert!(
@@ -1117,7 +1232,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_crash_after_startup_is_reported() {
-        let state = AgentState::default();
+        let state = Slot::default();
         let (info, mut events) = start(&state, fake("crash")).await;
         info.unwrap();
         let Some(AgentEvent::Exited(error)) = events.recv().await else {
@@ -1132,7 +1247,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_that_hangs_at_startup_can_be_stopped() {
-        let state = AgentState::default();
+        let state = Slot::default();
         let ((result, _), ()) = tokio::join!(start(&state, fake("hang")), async {
             tokio::time::sleep(Duration::from_millis(500)).await;
             state.stop().await;

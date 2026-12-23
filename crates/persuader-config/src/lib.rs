@@ -7,8 +7,10 @@
 
 mod edit;
 pub mod jsonc;
+mod worktree;
 
 pub use edit::{Change, apply_changes, update_file};
+pub use worktree::{main_checkout, project_config_file, project_path};
 
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Map, Value};
@@ -56,6 +58,21 @@ pub fn default_config_path() -> Result<PathBuf> {
         .join("persuader");
 
     Ok(config_file_in(&directory))
+}
+
+/// Directory for what persuader keeps between sessions: `PERSUADER_STATE_DIR`
+/// or `~/.persuader`.
+pub fn state_dir() -> Option<PathBuf> {
+    let env = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+    env("PERSUADER_STATE_DIR").map(PathBuf::from).or_else(|| {
+        env("HOME")
+            .or_else(|| env("USERPROFILE"))
+            .map(|home| PathBuf::from(home).join(".persuader"))
+    })
 }
 
 /// The config file in `directory`: [`CONFIG_FILE`], or the newest of
@@ -117,9 +134,9 @@ pub fn load_config(
         paths.push((explicit, true));
     } else {
         if let Some(root) = git_root {
-            paths.push((config_file_in(root), false));
+            paths.push((project_config_file(root), false));
         }
-        let cwd_config = config_file_in(cwd);
+        let cwd_config = project_config_file(cwd);
         if git_root != Some(cwd) {
             paths.push((cwd_config, false));
         }

@@ -1,4 +1,5 @@
-// The commands of src-tauri/src (config.rs, agent.rs) and the native dialogs.
+// The commands of src-tauri/src and the native dialogs. What concerns a running
+// agent names the task it belongs to first.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
@@ -47,11 +48,14 @@ export const listModels = (config: JsonObject, main: boolean) =>
 /** The app's own settings, `gui.json`; see src-tauri/src/settings.rs. */
 export interface Settings {
   theme: Theme;
+  /** The one in front. */
   project: string | null;
-  /** The one opened last first. */
+  openProjects: string[];
+  /** All known ones, the one opened last first. */
   projects: string[];
   setupSkipped: string[];
   sidePanelCollapsed: boolean;
+  taskListCollapsed: boolean;
   favoriteModels: string[];
   hiddenModels: string[];
 }
@@ -64,10 +68,12 @@ export interface LoadedSettings {
 
 export type SettingsChange =
   | { kind: "theme"; theme: Theme }
-  | { kind: "openProject"; path: string | null }
+  | { kind: "openProject"; path: string }
+  | { kind: "closeProject"; path: string }
   | { kind: "forgetProject"; path: string }
   | { kind: "skipSetup"; path: string; on: boolean }
   | { kind: "collapseSidePanel"; on: boolean }
+  | { kind: "collapseTaskList"; on: boolean }
   | { kind: "favoriteModel" | "hideModel"; model: string; on: boolean };
 
 export const loadSettings = () => invoke<LoadedSettings>("load_settings");
@@ -250,10 +256,11 @@ export type AgentEvent =
  * of a stored session its conversation arrives as events.
  */
 export const startAgent = (
+  task: string,
   project: string,
   session: string | null,
   onEvent: (event: AgentEvent) => void,
-) => invoke<AgentInfo>("start_agent", { project, session, onEvent: new Channel(onEvent) });
+) => invoke<AgentInfo>("start_agent", { task, project, session, onEvent: new Channel(onEvent) });
 
 /** A stored session. */
 export interface SessionInfo {
@@ -264,40 +271,48 @@ export interface SessionInfo {
 }
 
 /** The latest first. */
-export const listSessions = (project: string) =>
-  invoke<SessionInfo[]>("list_sessions", { project });
+export const listSessions = (task: string, project: string) =>
+  invoke<SessionInfo[]>("list_sessions", { task, project });
 
-export const deleteSession = (session: string) => invoke<void>("delete_session", { session });
+export const deleteSession = (task: string, session: string) =>
+  invoke<void>("delete_session", { task, session });
 
-export const stopAgent = () => invoke<void>("stop_agent");
+export const stopAgent = (task: string) => invoke<void>("stop_agent", { task });
+
+/** Stops the agents of all tasks. */
+export const stopAgents = () => invoke<void>("stop_agents");
 
 /** Resolves when the prompt is sent; the answer arrives as events. */
-export const sendPrompt = (text: string) => invoke<void>("send_prompt", { text });
+export const sendPrompt = (task: string, text: string) =>
+  invoke<void>("send_prompt", { task, text });
 
-export const cancelPrompt = () => invoke<void>("cancel_prompt");
+export const cancelPrompt = (task: string) => invoke<void>("cancel_prompt", { task });
 
-export const setMode = (mode: string) => invoke<void>("set_mode", { mode });
+export const setMode = (task: string, mode: string) => invoke<void>("set_mode", { task, mode });
 
 /** Changes the model of the open chat and returns the one then in use. */
-export const setModel = (model: string) => invoke<string>("set_model", { model });
+export const setModel = (task: string, model: string) =>
+  invoke<string>("set_model", { task, model });
 
 // The next six work only between two answers of the agent. The first three
 // return the files then in the chat.
-export const chatFiles = () => invoke<ChatFile[]>("chat_files");
+export const chatFiles = (task: string) => invoke<ChatFile[]>("chat_files", { task });
 
 /** Adds files, or changes whether the model may edit them. */
-export const addFiles = (paths: string[], readOnly: boolean) =>
-  invoke<ChatFile[]>("add_files", { paths, readOnly });
+export const addFiles = (task: string, paths: string[], readOnly: boolean) =>
+  invoke<ChatFile[]>("add_files", { task, paths, readOnly });
 
-export const dropFiles = (paths: string[]) => invoke<ChatFile[]>("drop_files", { paths });
+export const dropFiles = (task: string, paths: string[]) =>
+  invoke<ChatFile[]>("drop_files", { task, paths });
 
 /** The latest change of the session that can be undone. */
-export const lastChange = () => invoke<Change | null>("last_change");
+export const lastChange = (task: string) => invoke<Change | null>("last_change", { task });
 
 /** Restores the files and removes the commit; returns the change before. */
-export const undoChange = (id: number) => invoke<Change | null>("undo_change", { id });
+export const undoChange = (task: string, id: number) =>
+  invoke<Change | null>("undo_change", { task, id });
 
-export const projectFiles = () => invoke<string[]>("project_files");
+export const projectFiles = (task: string) => invoke<string[]>("project_files", { task });
 
 /** `user`: for all projects. */
 export type Scope = "project" | "user";
@@ -341,41 +356,89 @@ export interface Found {
 }
 
 // Notes and documents; like the files only between two answers.
-const knowledge = <T>(method: string, params: Record<string, unknown> = {}) =>
-  invoke<T>("knowledge", { method, params });
+const knowledge = <T>(task: string, method: string, params: Record<string, unknown> = {}) =>
+  invoke<T>("knowledge", { task, method, params });
 
 /** Null when the config switches the memory off. */
-export const listNotes = async () =>
-  (await knowledge<{ notes: Note[] | null }>("memory/list")).notes;
+export const listNotes = async (task: string) =>
+  (await knowledge<{ notes: Note[] | null }>(task, "memory/list")).notes;
 
-export const searchNotes = (query: string) =>
-  knowledge<Found & { notes: Note[] }>("memory/search", { query });
+export const searchNotes = (task: string, query: string) =>
+  knowledge<Found & { notes: Note[] }>(task, "memory/search", { query });
 
-export const readNote = ({ scope, name }: Note) =>
-  knowledge<NoteText>("memory/read", { scope, name });
+export const readNote = (task: string, { scope, name }: Note) =>
+  knowledge<NoteText>(task, "memory/read", { scope, name });
 
 /** Replaces the note `name`, or creates one when it is null. */
-export const writeNote = (scope: Scope, name: string | null, text: NoteText) =>
-  knowledge<unknown>("memory/write", { scope, ...(name !== null && { name }), ...text });
+export const writeNote = (task: string, scope: Scope, name: string | null, text: NoteText) =>
+  knowledge<unknown>(task, "memory/write", { scope, ...(name !== null && { name }), ...text });
 
-export const deleteNote = ({ scope, name }: Note) =>
-  knowledge<unknown>("memory/delete", { scope, name });
+export const deleteNote = (task: string, { scope, name }: Note) =>
+  knowledge<unknown>(task, "memory/delete", { scope, name });
 
-export const listDocuments = () => knowledge<Documents>("docs/list");
+export const listDocuments = (task: string) => knowledge<Documents>(task, "docs/list");
 
-export const searchDocuments = (query: string) =>
-  knowledge<Found & { excerpts: Excerpt[] }>("docs/search", { query });
+export const searchDocuments = (task: string, query: string) =>
+  knowledge<Found & { excerpts: Excerpt[] }>(task, "docs/search", { query });
 
 /** Copies files and folders to the documents. */
-export const addDocuments = (scope: Scope, paths: string[]) =>
-  knowledge<unknown>("docs/add", { scope, paths });
+export const addDocuments = (task: string, scope: Scope, paths: string[]) =>
+  knowledge<unknown>(task, "docs/add", { scope, paths });
 
-export const deleteDocument = ({ scope, name }: Document) =>
-  knowledge<unknown>("docs/delete", { scope, name });
+export const deleteDocument = (task: string, { scope, name }: Document) =>
+  knowledge<unknown>(task, "docs/delete", { scope, name });
 
 /** Answers a permission request; without an option it is rejected. */
-export const answerPermission = (id: number, option: string | null) =>
-  invoke<void>("answer_permission", { id, option });
+export const answerPermission = (task: string, id: number, option: string | null) =>
+  invoke<void>("answer_permission", { task, id, option });
+
+/** A Git worktree made for one task; see src-tauri/src/worktrees.rs. */
+export interface Worktree {
+  path: string;
+  /** The folder in it that matches the project. */
+  folder: string;
+  title: string;
+  /** Null when no branch is checked out. */
+  branch: string | null;
+}
+
+/** What a worktree holds that the project does not have. */
+export interface WorktreeState {
+  branch: string | null;
+  /** The branch of the project folder. */
+  target: string | null;
+  /** Commits the project folder's branch does not have. */
+  commits: number;
+  /** Commits of no branch: removing the worktree loses them. */
+  looseCommits: number;
+  /** The first files with changes that are not committed, and how many there are. */
+  files: string[];
+  fileCount: number;
+  ignored: string[];
+  ignoredCount: number;
+  token: string;
+}
+
+/** `problem`: why the project can have none. */
+export const listWorktrees = (project: string) =>
+  invoke<{ problem: string | null; worktrees: Worktree[] }>("list_worktrees", { project });
+
+export const createWorktree = (project: string, title: string) =>
+  invoke<Worktree>("create_worktree", { project, title });
+
+export const worktreeState = (project: string, path: string) =>
+  invoke<WorktreeState>("worktree_state", { project, path });
+
+/**
+ * Deletes the worktree unless it has changed since the state with this token.
+ * Returns the branch if it stays, because its commits are not merged.
+ */
+export const removeWorktree = (project: string, path: string, token: string) =>
+  invoke<string | null>("remove_worktree", { project, path, token });
+
+/** Merges into the branch of the project folder; returns how many commits. */
+export const mergeWorktree = (project: string, path: string) =>
+  invoke<number>("merge_worktree", { project, path });
 
 /** Opens a link in the browser. */
 export const openLink = (url: string) => openUrl(url);
@@ -404,8 +467,26 @@ export const confirmDiscard = () =>
     cancelLabel: "Keep editing",
   });
 
-/** Asks before the window closes while `hasChanges` returns true. */
-export const guardClose = (hasChanges: () => boolean) =>
+export const confirmStop = (count: number) =>
+  ask(
+    count === 1
+      ? "An agent is still working. It stops in the middle of its answer."
+      : `${count} agents are still working. They stop in the middle of their answers.`,
+    { title: "Stop working?", kind: "warning", okLabel: "Stop", cancelLabel: "Keep working" },
+  );
+
+/** `loses`: something is gone for good. */
+export const confirmRemove = (title: string, text: string, loses: boolean) =>
+  ask(text, {
+    title: `Remove “${title}”?`,
+    kind: "warning",
+    okLabel: loses ? "Remove and lose this" : "Remove",
+    cancelLabel: "Keep",
+  });
+
+/** Asks before the window closes over unsaved changes or working agents. */
+export const guardClose = (hasChanges: () => boolean, working: () => number) =>
   getCurrentWindow().onCloseRequested(async (event) => {
     if (hasChanges() && !(await confirmDiscard())) event.preventDefault();
+    else if (working() > 0 && !(await confirmStop(working()))) event.preventDefault();
   });

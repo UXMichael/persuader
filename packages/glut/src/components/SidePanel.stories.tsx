@@ -22,6 +22,14 @@ type Story = StoryObj<typeof meta>;
 
 export const Open: Story = {};
 export const Collapsed: Story = { args: { collapsed: true } };
+export const Left: Story = {
+  render: (args) => (
+    <div style={{ display: "flex", height: 240, border: "1px solid var(--line)" }}>
+      <SidePanel {...args} side="left" />
+      <main className="body-sm" style={{ flex: 1, padding: 16 }}>The content of the page</main>
+    </div>
+  ),
+};
 export const German: Story = {
   args: {
     title: "Projekt",

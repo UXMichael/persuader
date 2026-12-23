@@ -28,13 +28,16 @@ pub enum Theme {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
-    /// The project that opens with the app.
+    /// The project in front when the app opens.
     pub project: Option<String>,
+    /// All projects that open with the app; `project` is one of them.
+    pub open_projects: Vec<String>,
     /// All known projects, the one opened last first.
     pub projects: Vec<String>,
     /// Folders the user does not want to set up.
     pub setup_skipped: Vec<String>,
     pub side_panel_collapsed: bool,
+    pub task_list_collapsed: bool,
     pub favorite_models: Vec<String>,
     pub hidden_models: Vec<String>,
 }
@@ -54,9 +57,12 @@ pub enum Request {
     Theme {
         theme: Theme,
     },
-    /// Null closes the project.
+    /// Opens a project or brings it to the front.
     OpenProject {
-        path: Option<String>,
+        path: String,
+    },
+    CloseProject {
+        path: String,
     },
     ForgetProject {
         path: String,
@@ -66,6 +72,9 @@ pub enum Request {
         on: bool,
     },
     CollapseSidePanel {
+        on: bool,
+    },
+    CollapseTaskList {
         on: bool,
     },
     FavoriteModel {
@@ -129,7 +138,15 @@ pub fn forget_models(writing: &Writing, prefix: &str) -> Result<(), String> {
 fn read(path: &Path) -> Result<Settings, String> {
     let value =
         merge_config_files(&[(path.to_path_buf(), false)]).map_err(|error| format!("{error:#}"))?;
-    serde_json::from_value(value).map_err(|error| format!("{}: {error}", path.display()))
+    let mut settings: Settings =
+        serde_json::from_value(value).map_err(|error| format!("{}: {error}", path.display()))?;
+    // Files from before several projects could be open name only one.
+    if let Some(project) = &settings.project
+        && !settings.open_projects.contains(project)
+    {
+        settings.open_projects.push(project.clone());
+    }
+    Ok(settings)
 }
 
 /// Writes only the keys that differ, so comments and unknown keys stay.
@@ -155,26 +172,34 @@ fn change_file(path: &Path, change: impl FnOnce(&mut Settings)) -> Result<Settin
 }
 
 impl Settings {
+    fn close(&mut self, path: &str) {
+        self.open_projects.retain(|open| open != path);
+        if self.project.as_deref() == Some(path) {
+            self.project = self.open_projects.last().cloned();
+        }
+    }
+
     fn apply(&mut self, change: Request) {
         match change {
             Request::Theme { theme } => self.theme = theme,
             Request::OpenProject { path } => {
-                if let Some(path) = &path {
-                    self.projects.retain(|known| known != path);
-                    self.projects.insert(0, path.clone());
-                    self.projects.truncate(MAX_PROJECTS);
+                self.projects.retain(|known| *known != path);
+                self.projects.insert(0, path.clone());
+                self.projects.truncate(MAX_PROJECTS);
+                if !self.open_projects.contains(&path) {
+                    self.open_projects.push(path.clone());
                 }
-                self.project = path;
+                self.project = Some(path);
             }
+            Request::CloseProject { path } => self.close(&path),
             Request::ForgetProject { path } => {
                 self.projects.retain(|known| *known != path);
                 self.setup_skipped.retain(|known| *known != path);
-                if self.project.as_ref() == Some(&path) {
-                    self.project = None;
-                }
+                self.close(&path);
             }
             Request::SkipSetup { path, on } => toggle(&mut self.setup_skipped, path, on),
             Request::CollapseSidePanel { on } => self.side_panel_collapsed = on,
+            Request::CollapseTaskList { on } => self.task_list_collapsed = on,
             // A favorite is always shown.
             Request::FavoriteModel { model, on } => {
                 if on {
@@ -252,12 +277,26 @@ mod tests {
             &path,
             json!({"kind": "skipSetup", "path": "/a", "on": true}),
         );
-        let closed = change(&path, json!({"kind": "openProject", "path": null}));
+        let closed = change(&path, json!({"kind": "closeProject", "path": "/a"}));
+        assert_eq!(closed.open_projects, ["/b"]);
+        assert_eq!(closed.project.as_deref(), Some("/b"));
+        let closed = change(&path, json!({"kind": "closeProject", "path": "/b"}));
         assert_eq!((closed.project, closed.projects.len()), (None, 2));
         change(&path, json!({"kind": "openProject", "path": "/a"}));
         let settings = change(&path, json!({"kind": "forgetProject", "path": "/a"}));
         assert_eq!(settings.projects, ["/b"]);
         assert!(settings.project.is_none() && settings.setup_skipped.is_empty());
+    }
+
+    #[test]
+    fn the_one_project_of_an_older_file_is_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(SETTINGS_FILE);
+        fs::write(&path, r#"{"project": "/a"}"#).unwrap();
+        assert_eq!(read(&path).unwrap().open_projects, ["/a"]);
+        let both = change(&path, json!({"kind": "openProject", "path": "/b"}));
+        assert_eq!(both.open_projects, ["/a", "/b"]);
+        assert_eq!(read(&path).unwrap(), both);
     }
 
     #[test]

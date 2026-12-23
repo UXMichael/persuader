@@ -335,6 +335,7 @@
 
 /* ---------------------------------------------------------------- Seitenleiste */
 .g-sidepanel { display: flex; flex: none; flex-direction: column; width: 296px; border-left: 1px solid var(--line); background: var(--surface); }
+.g-sidepanel--left { width: 264px; border-right: 1px solid var(--line); border-left: 0; }
 .g-sidepanel--collapsed { width: 48px; }
 .g-sidepanel__head { display: flex; flex: none; align-items: center; padding: var(--space-2) 7px var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line); color: var(--ink-muted); font: 600 14px/20px var(--font-text); }
@@ -345,6 +346,32 @@
 .g-sidepanel__body { flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; font: 400 14px/21px var(--font-text); }
 .g-sidepanel__body > :first-child { margin-top: 0; }
 .g-sidepanel__body[hidden] { display: none; }
+
+/* ---------------------------------------------------------------- Aufgabenliste
+   Der Zustand steht immer als Wort da, der Punkt wiederholt ihn nur in Farbe. */
+.g-tasks { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.g-tasks ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; list-style: none; margin: 0 calc(-1 * var(--space-2)); padding: 0; }
+.g-tasks__head { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-sm); margin-right: calc(-1 * var(--space-2)); }
+.g-tasks__title { overflow: hidden; margin: 0 auto 0 0; font: 600 14px/20px var(--font-text); color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.g-tasks .g-btn { flex: none; padding: 0 var(--space-2); }
+.g-tasks__item { display: flex; align-items: center; border-radius: var(--radius-md); }
+.g-tasks__item:hover { background: var(--surface-sunken); }
+.g-tasks__item:has(> [aria-current]) { background: var(--brand-tint); }
+.g-tasks__task { display: block; flex: 1; min-width: 0; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-md); background: none;
+  color: var(--ink); font: 400 14px/20px var(--font-text); text-align: left; cursor: pointer; }
+.g-tasks__task:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: -2px; }
+.g-tasks__name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-tasks__task[aria-current] > .g-tasks__name { color: var(--brand-text); font-weight: 600; }
+.g-tasks__detail { display: flex; gap: var(--space-2); font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); white-space: nowrap; }
+.g-tasks__more { overflow: hidden; text-overflow: ellipsis; }
+.g-tasks__state { flex: none; }
+.g-tasks__state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; vertical-align: 1px; border-radius: var(--radius-pill); background: var(--line-strong); }
+.g-tasks__state--ok::before { background: var(--success); }
+.g-tasks__state--warn { color: var(--warning); font-weight: 600; }
+.g-tasks__state--warn::before { background: var(--warning); }
+.g-tasks__state--danger { color: var(--danger); }
+.g-tasks__state--danger::before { background: var(--danger); }
+.g-tasks__state--info::before { background: var(--petrol); }
 
 /* ---------------------------------------------------------------- Denken
    Die einzige Bewegung ohne Handlung: Sie zeigt, dass gearbeitet wird. Ohne Animation bleibt das

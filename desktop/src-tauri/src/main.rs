@@ -10,6 +10,7 @@ mod config;
 mod library;
 mod llm;
 mod settings;
+mod worktrees;
 
 /// Keeps the window on the app's own pages. Model output can contain links;
 /// a foreign page must never load where the app's commands are available.
@@ -52,6 +53,7 @@ fn main() {
             agent::set_model,
             agent::start_agent,
             agent::stop_agent,
+            agent::stop_agents,
             agent::undo_change,
             config::load_config,
             config::save_config,
@@ -64,7 +66,12 @@ fn main() {
             llm::list_models,
             llm::list_providers,
             settings::change_settings,
-            settings::load_settings
+            settings::load_settings,
+            worktrees::create_worktree,
+            worktrees::list_worktrees,
+            worktrees::merge_worktree,
+            worktrees::remove_worktree,
+            worktrees::worktree_state
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
