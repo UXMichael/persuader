@@ -18,6 +18,8 @@ export interface Layer {
 
 export interface Snapshot {
   layers: Layer[];
+  /** The Git root the open project belongs to. */
+  repository: string | null;
   environment: string[];
 }
 

@@ -11,6 +11,7 @@ export type Change =
 
 /** The subset of JSON Schema 2020-12 that the config schema uses. */
 export interface Schema {
+  $id?: string;
   $ref?: string;
   $defs?: Record<string, Schema>;
   description?: string;
@@ -184,3 +185,7 @@ function hasType(type: NonNullable<Schema["type"]>, value: Json): boolean {
       return typeof value === type;
   }
 }
+
+/** Problems of `config` on top of the files below it, as the CLI merges them. */
+export const problemsOf = (below: JsonObject, config: JsonObject): Problem[] =>
+  validate(schema, merge(below, config) ?? {});
