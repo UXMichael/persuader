@@ -67,6 +67,8 @@ struct TestSessions {
     editor_servers: Mutex<Vec<Map<String, Value>>>,
     /// Backend of the team member `coder`; the session runs in team mode.
     team_member: Option<Arc<MockBackend>>,
+    /// Model of the lead in team mode, which answers with the backend of the member.
+    lead_model: Option<&'static str>,
     /// With memory notes and documents in folders of the project.
     knowledge: bool,
     agent_tools: bool,
@@ -84,6 +86,7 @@ impl TestSessions {
             auto_approve: false,
             editor_servers: Mutex::new(Vec::new()),
             team_member: None,
+            lead_model: None,
             knowledge: false,
             agent_tools: false,
             sessions: None,
@@ -142,8 +145,12 @@ impl SessionFactory for TestSessions {
         let Some(member) = &self.team_member else {
             return Ok(());
         };
+        let mut lead = json!({"prompt": "Coordinate."});
+        if let Some(model) = self.lead_model {
+            lead["model"] = json!(model);
+        }
         let config = crate::team::TeamConfig::parse(&json!({
-            "lead": {"prompt": "Coordinate."},
+            "lead": lead,
             "agents": {"coder": {"prompt": "Write code."}},
         }))?;
         let args = <Args as clap::Parser>::try_parse_from(["persuader"])?;
@@ -1017,6 +1024,9 @@ async fn sessions_are_listed_continued_and_deleted() {
             let mode = json!({"sessionId": session, "modeId": "ask"});
             client.request(6, "session/set_mode", mode).await;
             client.exchange(6, None).await;
+            let model = json!({"sessionId": session, "configId": "model", "value": "work/gpt"});
+            client.request(7, "session/set_config_option", model).await;
+            client.exchange(7, None).await;
             *stored.lock().unwrap() = session;
         }
     })
@@ -1047,6 +1057,8 @@ async fn sessions_are_listed_continued_and_deleted() {
         let load = json!({"sessionId": session, "cwd": project, "mcpServers": []});
         let loaded = call("session/load", load.clone()).await;
         assert_eq!(loaded.response["result"]["modes"]["currentModeId"], "ask");
+        let model = &loaded.response["result"]["configOptions"][1];
+        assert_eq!(model["currentValue"], "work/gpt");
         let kinds: Vec<&str> = loaded
             .updates
             .iter()
@@ -1086,6 +1098,47 @@ async fn sessions_are_listed_continued_and_deleted() {
         last.iter()
             .any(|message| message.content == "Rename old\nplease")
     );
+}
+
+#[tokio::test]
+async fn the_model_is_changed_for_the_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let factory = TestSessions::new(Some(Arc::new(MockBackend::new(Vec::<String>::new()))));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client.request(id, method, params).await;
+            client.exchange(id, None).await
+        };
+        let method = "session/set_config_option";
+        let set = json!({"configId": "model", "value": "work/gpt"});
+        let options = call(method, set).await.response["result"]["configOptions"].clone();
+        assert_eq!(options[0]["currentValue"], "code");
+        assert_eq!(options[1]["currentValue"], "work/gpt");
+        // The model of the config can be chosen again.
+        assert_eq!(
+            options[1]["options"][1]["value"],
+            "anthropic/claude-sonnet-4-6"
+        );
+
+        let prompt = json!({"prompt": [{"type": "text", "text": "/model openai/gpt-x"}]});
+        let changed = call("session/prompt", prompt).await;
+        let update = changed.updates_of("config_option_update");
+        assert_eq!(
+            update[0]["configOptions"][1]["currentValue"],
+            "openai/gpt-x"
+        );
+
+        for (option, value) in [("model", " "), ("mode", "yolo"), ("speed", "fast")] {
+            let set = json!({"configId": option, "value": value});
+            let refused = call(method, set).await.response;
+            assert_eq!(refused["error"]["code"], rpc::INVALID_PARAMS);
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -1131,6 +1184,47 @@ async fn project_mcp_servers_are_asked_for_once_with_the_first_prompt() {
         client.request(7, "session/prompt", prompt(&session)).await;
         let fourth = client.exchange(7, None).await;
         assert!(fourth.permission_requests.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_chosen_model_survives_the_late_team_setup() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join(FILE),
+        r#"{"mcpServers": {"demo": {"command": "persuader-test-missing-program"}}}"#,
+    )
+    .unwrap();
+    let mut factory = TestSessions::new(None);
+    factory.team_member = Some(Arc::new(MockBackend::new(["Hi", "Hi again"])));
+    factory.lead_model = Some("openai/lead");
+    factory.project_choices = Some(temp.path().join("state"));
+    with_agent(&factory, |mut client| async move {
+        for (start, chosen) in [(1, None), (10, Some("work/gpt"))] {
+            let session = client.new_session(start, temp.path()).await;
+            if let Some(model) = chosen {
+                let set = json!({"sessionId": session, "configId": "model", "value": model});
+                client
+                    .request(start + 1, "session/set_config_option", set)
+                    .await;
+                client.exchange(start + 1, None).await;
+            }
+            let prompt =
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "Hello"}]});
+            client.request(start + 2, "session/prompt", prompt).await;
+            let answer = client.exchange(start + 2, Some("reject_once")).await;
+            let update = answer.updates_of("config_option_update");
+            let model = &update[0]["configOptions"][1];
+            assert_eq!(model["currentValue"], chosen.unwrap_or("openai/lead"));
+            // The configured model, now that of the lead, can be chosen again.
+            let offered = model["options"].as_array().unwrap();
+            assert!(
+                offered
+                    .iter()
+                    .any(|option| option["value"] == "openai/lead")
+            );
+        }
     })
     .await;
 }

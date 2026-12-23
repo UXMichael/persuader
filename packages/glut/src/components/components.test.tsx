@@ -15,6 +15,9 @@ import {
   Stepper,
   TabPanel,
   Tabs,
+  DataTable,
+  IconToggle,
+  StarIcon,
   Typeahead,
 } from "../index.ts";
 
@@ -170,4 +173,36 @@ test("tabs are changed with the arrow keys and keep hidden content", async () =>
   expect(document.activeElement).toBe(last);
   await user.keyboard("{Home}");
   expect(within(shown()).getByRole<HTMLInputElement>("textbox").value).toBe("ax");
+});
+
+test("a sortable header tells its order and asks for the other one", async () => {
+  const sort = vi.fn();
+  const columns = [
+    { key: "a", header: "Name", sortable: true, cell: () => "x" },
+    { key: "b", header: "State", cell: () => "y" },
+  ];
+  const table = (descending: boolean) => (
+    <DataTable
+      label="t"
+      columns={columns}
+      rows={[1]}
+      rowKey={(row) => row}
+      sorting={{ key: "a", descending }}
+      onSort={sort}
+    />
+  );
+  const { rerender } = render(table(false));
+  await user.click(byName("Name"));
+  expect(sort).toHaveBeenLastCalledWith({ key: "a", descending: true });
+  rerender(table(true));
+  expect(screen.getByRole("columnheader", { name: "Name" }).getAttribute("aria-sort")).toBe("descending");
+  expect(screen.queryByRole("button", { name: "State" })).toBeNull();
+});
+
+test("an icon toggle tells its state", async () => {
+  const change = vi.fn();
+  render(<IconToggle label="Favorite" pressed icon={<StarIcon />} onChange={change} />);
+  expect(byName("Favorite").getAttribute("aria-pressed")).toBe("true");
+  await user.click(byName("Favorite"));
+  expect(change).toHaveBeenCalledWith(false);
 });

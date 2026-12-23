@@ -10,7 +10,11 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
   the other, and every ACP extension helps other clients, too.
 - **Two interfaces only.** Config files go through the `persuader-config` crate, because settings
   must be editable before any model works. For the same reason the app asks liter-llm itself for the
-  providers and their models. Everything else goes through ACP.
+  providers and their models, and edits the model library through `persuader-models`. Everything else
+  goes through ACP.
+- **App settings are separate, the agent's are shared.** Only what the terminal has no use for
+  (appearance, projects, favorites) is in the app's `gui.json`. The config files and `models.json` hold
+  for app and terminal, because both run the same agent.
 - **The agent decides what needs approval**, the app only shows the question. No answer, a closed
   window or a lost connection means "rejected".
 - **Opening a folder runs nothing.** A project config can name programs (`mcp_servers`,
@@ -40,7 +44,9 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
    so the app can tell what an older CLI lacks.
 7. **Sessions**: listing, reopening and deleting old ones (done, with ACP's own `session/list`,
    `session/load`, `session/delete`); several at a time.
-8. **Packaging**: the matching CLI bundled as a Tauri sidecar and the Windows installer (done:
+8. **Model library** (done): provider profiles, own models and prices in `models.json`, favorites,
+   the model of a chat with ACP's session config options.
+9. **Packaging**: the matching CLI bundled as a Tauri sidecar and the Windows installer (done:
    `pnpm bundle`); macOS and Linux packages, own release workflow (cargo-dist builds only the CLI),
    signing.
 
@@ -57,6 +63,7 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 
 - Apps started from the macOS Dock or a Linux menu lack the variables of the shell, such as
   `ANTHROPIC_API_KEY`. The app has to say so or read them from a login shell.
+- API keys come only from environment variables. The system's keychain would spare setting them.
 - ACP reports no token usage or cost yet.
 
 ## Testing

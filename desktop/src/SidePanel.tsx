@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "./agent";
 import { chooseFiles, confirmDelete, projectFiles, type ChatFile } from "./api";
 import { visible } from "./chat";
+import { useSettings } from "./settings";
 
 /** Most matches shown at once. */
 const MAX_MATCHES = 50;
@@ -294,10 +295,9 @@ function Chats({ agent, project }: { agent: Agent; project: string }) {
 
 type Tab = "files" | "changes" | "chats";
 
-const COLLAPSED_KEY = "persuader.side-panel-collapsed";
-
 export function SidePanel({ agent, project }: { agent: Agent; project: string }) {
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) !== null);
+  const { settings, change } = useSettings();
+  const collapsed = settings.sidePanelCollapsed;
   const [chosen, setChosen] = useState<Tab>("files");
   const { status } = agent;
   if (status.state !== "ready") return null;
@@ -314,17 +314,11 @@ export function SidePanel({ agent, project }: { agent: Agent; project: string })
   ];
   const tab = tabs.some(({ value }) => value === chosen) ? chosen : "files";
 
-  const toggle = () => {
-    if (collapsed) localStorage.removeItem(COLLAPSED_KEY);
-    else localStorage.setItem(COLLAPSED_KEY, "true");
-    setCollapsed(!collapsed);
-  };
-
   return (
     <Panel
       title="Project"
       collapsed={collapsed}
-      onToggle={toggle}
+      onToggle={() => void change({ kind: "collapseSidePanel", on: !collapsed })}
       toolbar={<Tabs id="project" label="Project" items={tabs} value={tab} onChange={setChosen} />}
     >
       <TabPanel tabs="project" value="files" current={tab}>

@@ -44,7 +44,8 @@ export {
   type FileNameProps,
 } from "./components/FileList.tsx";
 export { ForgeSymbol, type ForgeSymbolProps } from "./components/ForgeSymbol.tsx";
-export { Icon } from "./components/Icon.tsx";
+export { Icon, StarIcon } from "./components/Icon.tsx";
+export { IconToggle, type IconToggleProps } from "./components/IconToggle.tsx";
 export { Message, type MessageProps } from "./components/Message.tsx";
 export {
   NavBar,
@@ -67,7 +68,7 @@ export {
   type TabPanelProps,
   type TabsProps,
 } from "./components/Tabs.tsx";
-export { DataTable, Table, type Column, type DataTableProps } from "./components/Table.tsx";
+export { DataTable, Table, type Column, type DataTableProps, type Sorting } from "./components/Table.tsx";
 export { Thinking, type ThinkingProps } from "./components/Thinking.tsx";
 export {
   matchingOptions,
@@ -76,4 +77,4 @@ export {
   type TypeaheadOption,
   type TypeaheadProps,
 } from "./components/Typeahead.tsx";
-export { followSystemTheme } from "./theme.ts";
+export { applyTheme, followSystemTheme, type Theme } from "./theme.ts";

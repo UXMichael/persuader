@@ -13,6 +13,7 @@ use liter_llm::types::{
     ToolChoice, ToolChoiceMode, ToolMessage, ToolType, UserContent, UserMessage,
 };
 use liter_llm::{DefaultClient, LiterLlmError, LlmClient, LlmConfig};
+use persuader_models::library::Library;
 #[cfg(test)]
 use std::collections::VecDeque;
 #[cfg(test)]
@@ -737,6 +738,9 @@ impl LlmBackend for LiterBackend {
 /// Picks the backend by the model's provider: the Claude Code CLI for `claude-cli` models
 /// (see [`claude_cli`]), liter-llm for all others. The model can change at runtime (`/model`),
 /// so the choice is made per request.
+///
+/// Models of a profile in the model library go to the server of the profile. The library is
+/// read again for every request, too: the desktop app can change it while the agent runs.
 pub struct ProviderBackend {
     liter: LiterBackend,
     claude_cli: claude_cli::ClaudeCliBackend,
@@ -766,11 +770,47 @@ impl LlmBackend for ProviderBackend {
                 .send(model, messages, tools, stream, on_chunk)
                 .await
         } else {
-            self.liter
-                .send(model, messages, tools, stream, on_chunk)
+            let (model, config) = route(model, &self.liter.config)?;
+            LiterBackend::new(config)
+                .send(&model, messages, tools, stream, on_chunk)
                 .await
         }
     }
+}
+
+/// The model id for liter-llm and the client configuration for `model`: those of its profile
+/// in the user's model library, else `base` (see [`Library::route`]).
+pub fn route(model: &str, base: &LlmConfig) -> Result<(String, LlmConfig)> {
+    match Library::load_user() {
+        Ok(library) => library.route(model, base),
+        // A mistake in the library only matters for the models that need it.
+        Err(error) if !known_provider(model) => Err(error),
+        Err(_) => Ok((model.to_string(), base.clone())),
+    }
+}
+
+/// Whether the prefix of `model` cannot name a profile.
+fn known_provider(model: &str) -> bool {
+    model.split_once('/').is_none_or(|(prefix, _)| {
+        liter_llm::provider::all_providers()
+            .is_ok_and(|all| all.iter().any(|provider| provider.name == prefix))
+    })
+}
+
+/// The context window the server of `model` reports, see
+/// [`model_info::query_provider_context_window`].
+pub async fn served_context_window(model: &str, base: &LlmConfig) -> Option<usize> {
+    if claude_cli::is_claude_cli(model) {
+        // The Claude Code CLI is no HTTP server to ask; model metadata applies.
+        return None;
+    }
+    let (model, config) = route(model, base).ok()?;
+    model_info::query_provider_context_window(
+        &model,
+        config.base_url.as_deref(),
+        config.api_key.as_deref(),
+    )
+    .await
 }
 
 #[cfg(test)]

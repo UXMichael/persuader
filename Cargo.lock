@@ -25,6 +25,7 @@ dependencies = [
  "open",
  "pdf-extract",
  "persuader-config",
+ "persuader-models",
  "regex",
  "reqwest 0.13.5",
  "rmcp",
@@ -6124,6 +6125,7 @@ dependencies = [
  "anyhow",
  "liter-llm",
  "persuader-config",
+ "persuader-models",
  "serde",
  "serde_json",
  "tauri",
@@ -6132,6 +6134,20 @@ dependencies = [
  "tauri-plugin-opener",
  "tempfile",
  "tokio",
+ "which",
+]
+
+[[package]]
+name = "persuader-models"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "liter-llm",
+ "persuader-config",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -210,6 +210,25 @@ body {
   font-weight: 600;
 }
 
+.mode > .g-select {
+  font-weight: 400;
+}
+
+.model-picker {
+  flex: 1;
+  min-width: 0;
+  max-width: 420px;
+}
+
+.model-picker > label {
+  font-weight: 600;
+}
+
+.model-picker > .g-typeahead {
+  flex: 1;
+  min-width: 0;
+}
+
 .composer .send {
   margin-left: auto;
 }
@@ -355,6 +374,13 @@ body {
 
 /* Settings */
 
+.app-settings > .g-panel + .g-panel {
+  margin-top: var(--space-4);
+}
+
+.app-settings .g-files__name {
+  margin-right: auto;
+}
 .layers {
   display: flex;
   flex: none;
@@ -597,4 +623,80 @@ footer {
   flex: 1;
   max-height: 84px;
   overflow-y: auto;
+}
+
+/* Model library */
+
+.visually-hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.models-add {
+  padding: var(--space-3) 0 var(--space-4);
+}
+
+.models-add > .g-btn {
+  width: 100%;
+}
+
+.models > * {
+  max-width: 1040px;
+}
+
+.models > .g-panel:has(.library-form) {
+  max-width: 720px;
+}
+
+.source-head {
+  min-height: 32px;
+}
+
+.source-head > p {
+  margin: 0 auto 0 0;
+  overflow-wrap: anywhere;
+}
+
+.models-toolbar {
+  margin: var(--space-4) 0;
+}
+
+.models-toolbar > .g-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.models-toolbar > :not(.g-input) {
+  flex: none;
+}
+
+.models-table {
+  overflow-x: auto;
+}
+
+.models-table .g-table :is(td, th) {
+  padding-inline: var(--space-2);
+  vertical-align: middle;
+}
+
+.model-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.model-actions {
+  justify-content: flex-end;
+  gap: 0;
+}
+
+.library-form {
+  display: grid;
+  gap: var(--space-4);
 }

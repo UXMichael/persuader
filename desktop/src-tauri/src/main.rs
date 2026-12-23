@@ -7,7 +7,9 @@
 
 mod agent;
 mod config;
+mod library;
 mod llm;
+mod settings;
 
 /// Keeps the window on the app's own pages. Model output can contain links;
 /// a foreign page must never load where the app's commands are available.
@@ -32,6 +34,8 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(stay_in_app())
         .manage(agent::AgentState::default())
+        .manage(library::Metadata::default())
+        .manage(settings::Writing::default())
         .invoke_handler(tauri::generate_handler![
             agent::add_files,
             agent::answer_permission,
@@ -45,13 +49,22 @@ fn main() {
             agent::project_files,
             agent::send_prompt,
             agent::set_mode,
+            agent::set_model,
             agent::start_agent,
             agent::stop_agent,
             agent::undo_change,
             config::load_config,
             config::save_config,
+            library::delete_model,
+            library::delete_profile,
+            library::library_models,
+            library::load_library,
+            library::save_model,
+            library::save_profile,
             llm::list_models,
-            llm::list_providers
+            llm::list_providers,
+            settings::change_settings,
+            settings::load_settings
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

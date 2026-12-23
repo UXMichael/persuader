@@ -36,6 +36,12 @@
 .g-btn--danger { background: var(--surface); color: var(--danger); border-color: var(--danger); }
 .g-btn--danger:not(:disabled, [aria-disabled="true"]):hover { background: var(--danger-tint); }
 .g-btn--sm { min-height: var(--control-sm); padding: 0 var(--space-3); }
+.g-icon-toggle { display: inline-flex; align-items: center; justify-content: center; width: var(--control-sm); height: var(--control-sm);
+  padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--ink-muted); cursor: pointer; }
+.g-icon-toggle:not(:disabled):hover { background: var(--surface-sunken); color: var(--ink); }
+.g-icon-toggle[aria-pressed="true"] { color: var(--brand-strong); }
+.g-icon-toggle[aria-pressed="true"] > svg { fill: currentColor; }
+.g-icon-toggle:disabled { opacity: .45; cursor: not-allowed; }
 .g-btn[disabled], .g-btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 
 /* ---------------------------------------------------------------- Feld */
@@ -113,6 +119,14 @@
   background: var(--surface-sunken); padding: var(--space-2) var(--space-4); }
 .g-table td { padding: var(--space-2) var(--space-4); }
 .g-table :is(td, tbody th) { border-bottom: 1px solid var(--line); vertical-align: baseline; }
+.g-card .g-table tbody tr:last-child :is(td, th) { border-bottom: 0; }
+.g-table__sort { display: inline-flex; align-items: center; gap: 2px; margin: 0; padding: 0; border: 0; border-radius: var(--radius-sm);
+  background: none; color: inherit; font: inherit; vertical-align: middle; cursor: pointer; }
+.g-table__sort:hover { color: var(--ink); }
+.g-table__sort > svg { width: 16px; height: 16px; margin-block: -2px; opacity: 0; }
+.g-table__sort:is(:hover, :focus-visible) > svg { opacity: .5; }
+.g-table [aria-sort] .g-table__sort > svg { opacity: 1; }
+.g-table .num .g-table__sort { flex-direction: row-reverse; }
 .g-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .g-table code, .g-code { font: 450 13px/20px var(--font-mono); color: var(--ink); }
 .g-table tbody tr:hover td { background: var(--surface-sunken); }
@@ -305,6 +319,7 @@
   background: var(--icon-chevron); pointer-events: none; }
 .g-typeahead__popup { position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; right: 0; overflow: hidden;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-pop); }
+.g-typeahead__popup--above { top: auto; bottom: calc(100% + 4px); }
 .g-typeahead__list { max-height: 288px; margin: 0; padding: var(--space-1); overflow-y: auto; list-style: none; }
 .g-typeahead__list:empty { display: none; }
 .g-typeahead__option { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3);

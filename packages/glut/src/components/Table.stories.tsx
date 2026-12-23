@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { Badge } from "./Badge.tsx";
 import { Panel } from "./Panel.tsx";
-import { DataTable, Table, type Column } from "./Table.tsx";
+import { DataTable, Table, type Column, type Sorting } from "./Table.tsx";
 
 interface Run {
   id: number;
@@ -49,6 +50,23 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 export const Selected: Story = { args: { selected: 2 } };
 export const Empty: Story = { args: { rows: [] } };
+/** The application orders the rows. */
+export const Sortable: Story = {
+  render: function Sorted(args) {
+    const [sorting, setSorting] = useState<Sorting>({ key: "rows", descending: true });
+    const sign = sorting.descending ? -1 : 1;
+    const rows = [...args.rows].sort((a, b) => sign * (a.rows - b.rows));
+    return (
+      <DataTable
+        {...args}
+        columns={columns.map((column) => ({ ...column, sortable: column.key === "rows" }))}
+        rows={rows}
+        sorting={sorting}
+        onSort={setSorting}
+      />
+    );
+  },
+};
 export const Properties: Story = {
   render: () => (
     <Table>
