@@ -69,7 +69,9 @@ impl ProjectPath {
         }
         let full = match path.canonicalize() {
             Ok(full) => full,
-            Err(_) if new => resolve_new(&path).with_context(|| format!("cannot write `{name}`"))?,
+            Err(_) if new => {
+                resolve_new(&path).with_context(|| format!("cannot write `{name}`"))?
+            }
             Err(error) => return Err(error).with_context(|| format!("cannot open `{name}`")),
         };
         if !full.starts_with(&resolved_root) {

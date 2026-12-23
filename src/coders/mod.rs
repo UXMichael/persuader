@@ -1296,14 +1296,12 @@ impl Coder {
                         Some(observer) => observer.tool_call(call, &title),
                         None => terminal::show_call(call, &title),
                     }
-                    let output = if edit::is_edit(&call.name)
-                        && context.agent_tools
-                        && context.can_edit
-                    {
-                        self.edit_with_tool(call).await
-                    } else {
-                        self.tools.call(&context, call).await
-                    };
+                    let output =
+                        if edit::is_edit(&call.name) && context.agent_tools && context.can_edit {
+                            self.edit_with_tool(call).await
+                        } else {
+                            self.tools.call(&context, call).await
+                        };
                     match &self.observer {
                         Some(observer) => observer.tool_result(call, &output),
                         None => terminal::show_result(call, &output),

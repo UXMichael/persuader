@@ -8,7 +8,9 @@ use clap::{ArgAction, ArgMatches, CommandFactory, parser::ValueSource};
 use liter_llm::LlmConfig;
 use serde_json::{Map, Value};
 
-pub use persuader_config::{default_config_path, ensure_default_config, home_dir, load_layers, merge_layers};
+pub use persuader_config::{
+    default_config_path, ensure_default_config, home_dir, load_layers, merge_layers,
+};
 
 /// Points editors to `config/persuader.conf.schema.json` (JSON Schema 2020-12,
 /// a description for every key); persuader itself ignores it. The schema is

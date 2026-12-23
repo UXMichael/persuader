@@ -1412,12 +1412,24 @@ async fn edits_by_tools_are_one_commit_and_one_undo_step() {
     use serde_json::json;
     let backend = Arc::new(MockBackend::with_responses([
         edit_calls(&[
-            ("edit_file", json!({"path": "main.rs", "old_text": "old", "new_text": "mid"})),
-            ("write_file", json!({"path": "src/new.rs", "content": "new\n"})),
+            (
+                "edit_file",
+                json!({"path": "main.rs", "old_text": "old", "new_text": "mid"}),
+            ),
+            (
+                "write_file",
+                json!({"path": "src/new.rs", "content": "new\n"}),
+            ),
         ]),
         edit_calls(&[
-            ("edit_file", json!({"path": "main.rs", "old_text": "mid", "new_text": "new"})),
-            ("write_file", json!({"path": "local.txt", "content": "secret\n"})),
+            (
+                "edit_file",
+                json!({"path": "main.rs", "old_text": "mid", "new_text": "new"}),
+            ),
+            (
+                "write_file",
+                json!({"path": "local.txt", "content": "secret\n"}),
+            ),
         ]),
         text_reply("Done."),
         text_reply("feat: rename"), // the commit message
@@ -1435,8 +1447,14 @@ async fn edits_by_tools_are_one_commit_and_one_undo_step() {
     let repo = coder.repo.as_ref().unwrap();
     assert_ne!(repo.last_commit().unwrap(), start);
     let tracked = repo.tracked_files().unwrap();
-    assert!(tracked.contains(&PathBuf::from("src/new.rs")), "{tracked:?}");
-    assert!(!tracked.contains(&PathBuf::from("local.txt")), "ignored files stay out");
+    assert!(
+        tracked.contains(&PathBuf::from("src/new.rs")),
+        "{tracked:?}"
+    );
+    assert!(
+        !tracked.contains(&PathBuf::from("local.txt")),
+        "ignored files stay out"
+    );
     let results: Vec<String> = backend.requests.lock().unwrap()[1]
         .iter()
         .filter(|message| message.role == "tool")

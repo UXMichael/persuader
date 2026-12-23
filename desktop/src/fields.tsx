@@ -908,7 +908,7 @@ function StringMap({ path, value, lower, onChange }: ControlProps) {
 }
 
 const RULES: Record<string, string> = {
-  always: "Run without asking",
+  always: "Always run",
   ask: "Ask",
   never: "Never allow",
 };

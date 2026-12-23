@@ -509,6 +509,7 @@ test("a command is shown as it runs and can become a rule in the user config", a
   expect(api.answerPermission).not.toHaveBeenCalled();
   expect(api.saveConfig).not.toHaveBeenCalled();
   expect(field("approvals.allow_commands").getByRole<HTMLTextAreaElement>("textbox").value).toBe("cargo test");
+  expect(document.activeElement).toBe(field("approvals.allow_commands").getByRole("textbox"));
   await go("Save");
   expect(api.saveConfig).toHaveBeenCalledWith("/project", "user", [
     { kind: "set", path: ["approvals"], value: { allow_commands: ["cargo test"] } },

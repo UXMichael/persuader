@@ -583,6 +583,10 @@ fieldset:disabled {
   overflow-wrap: anywhere;
 }
 
+.g-rules + .add {
+  margin-top: var(--space-3);
+}
+
 .entries {
   display: grid;
   justify-items: start;

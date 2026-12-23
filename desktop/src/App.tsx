@@ -73,6 +73,9 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
 
   const [setupDraft, setSetupDraft] = useState<JsonObject>({});
 
+  // The field of a rule that was just added, to be shown once it is there.
+  const [ruleField, setRuleField] = useState<string | null>(null);
+
   const agent = useAgent();
   const [view, setView] = useState<View>("chat");
   const state = project !== null && snapshot ? projectState(snapshot) : null;
@@ -231,7 +234,13 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     setPage("approvals");
     setQuery("");
     setView("settings");
+    setRuleField(allow_commands ? "approvals.allow_commands" : `approvals.tools.${Object.keys(tools ?? {})[0]}`);
   };
+  useEffect(() => {
+    if (ruleField === null) return;
+    showField(ruleField);
+    setRuleField(null);
+  }, [ruleField]);
 
   return (
     <SettingsProvider value={app}>

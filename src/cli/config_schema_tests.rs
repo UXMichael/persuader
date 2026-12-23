@@ -315,11 +315,15 @@ fn the_schema_lists_the_tools_that_can_ask_with_what_they_do_by_default() {
     for (name, tool) in tools {
         for rule in resolve(&schema, tool)["enum"].as_array().unwrap() {
             let section = json!({"tools": {name: rule}});
-            assert!(Approvals::default().add(&section, true).is_ok(), "{section}");
+            assert!(
+                Approvals::default().add(&section, true).is_ok(),
+                "{section}"
+            );
         }
     }
     assert_eq!(
-        violations(&json!({"approvals": {"tools": {"run_command": "always", "idea/*": "never"}}})).len(),
+        violations(&json!({"approvals": {"tools": {"run_command": "always", "idea/*": "never"}}}))
+            .len(),
         1
     );
 }

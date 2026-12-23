@@ -395,5 +395,5 @@
 .g-rule__origin { margin-left: var(--space-2); font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 .g-rule__text { margin: 2px 0 0; font: 400 14px/21px var(--font-text); color: var(--ink-muted); }
 .g-rule__control { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-.g-rule__control .g-select { width: 180px; }
+.g-rule__control .g-select { width: 200px; }
 @media (max-width: 560px) { .g-rule { grid-template-columns: 1fr; } .g-rule__control { justify-content: flex-start; } }

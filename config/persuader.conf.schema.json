@@ -248,7 +248,7 @@
       "additionalProperties": false,
       "properties": {
         "tools": {
-          "description": "What happens when the model calls a tool. always runs it, ask asks (also with yes-always and brave), never does not offer it. Other names than the listed ones are those of MCP tools, <server>/<tool>, where * stands for any characters, such as idea/*. After the name of edit_file, write_file and fetch_url a file or server can follow: \"edit_file docs/*\", \"fetch_url docs.rs\". The most specific rule decides. Private files, such as .env, and files that steer the agent, such as .mcp.json, ask in spite of always.",
+          "description": "What happens when the model calls a tool: \"always\" runs it without a question, \"ask\" asks you, also with yes-always and brave, and with \"never\" the model does not get the tool. MCP tools are named <server>/<tool>, and * stands for any characters: idea/*. After the name of edit_file, write_file and fetch_url a file or server can follow: \"edit_file docs/*\", \"fetch_url docs.rs\". The most specific rule decides. Private files, such as .env, and files that steer the agent, such as .mcp.json, ask in spite of always.",
           "type": "object",
           "properties": {
             "read_file": { "description": "Reads a file of the project.", "$ref": "#/$defs/approval_rule", "default": "always" },

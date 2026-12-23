@@ -1215,9 +1215,7 @@ impl ToolApprover for EditorApprover {
         if rule["tools"].is_object() || rule["allow_commands"][0].is_string() {
             tool_call["_meta"] = json!({"persuader": {"approvals": rule}});
         }
-        let answer = updates
-            .ask(tool_call, always.map(|(_, name)| name))
-            .await;
+        let answer = updates.ask(tool_call, always.map(|(_, name)| name)).await;
         if let (Some("allow_always"), Some((key, _))) = (answer.as_deref(), always) {
             always_allowed().insert(key.to_string());
         }
