@@ -958,7 +958,10 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
           const below = firstSet(child(lower, name));
           const above = firstSet(child(upper, name));
           // Without a rule of its own a profile keeps that of the config.
-          const fallback = below?.value ?? (inProfile(path) ? undefined : tool.default);
+          const all = entries["*"];
+          const fallback =
+            below?.value ??
+            (all !== undefined && tool.enum?.includes(show(all)) ? all : inProfile(path) ? undefined : tool.default);
           const unset = inProfile(path) ? "As without the profile" : "Not set";
           // A file of the project can only make the rules stricter.
           const rules = (tool.enum ?? []).filter((rule) => !shared || rule !== "always");

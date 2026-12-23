@@ -263,16 +263,22 @@ body {
   margin-bottom: 0;
 }
 
+/* A long name or a narrow window takes a second line. */
+.composer > .row {
+  flex-wrap: wrap;
+}
+
 .mode {
   font-weight: 600;
 }
 
 .mode > .g-select {
+  max-width: 200px;
   font-weight: 400;
 }
 
 .model-picker {
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
   max-width: 420px;
 }

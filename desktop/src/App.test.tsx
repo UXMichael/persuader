@@ -999,6 +999,11 @@ test("a profile gets rules and a model, and the chat can start with it", async (
   const rule = field("profiles.reviewer.approvals.tools").getByLabelText<HTMLSelectElement>("edit_file");
   expect(rule.options[0]!.text).toBe("As without the profile");
   await user.selectOptions(rule, "never");
+  // A rule for all tools shows at each one.
+  const tools = field("profiles.reviewer.approvals.tools");
+  await user.type(tools.getByLabelText("Other tool, e.g. server/*"), "*{Enter}");
+  expect(tools.getByLabelText<HTMLSelectElement>("read_file").options[0]!.text).toBe("Not set (ask)");
+  await user.click(tools.getByRole("button", { name: "Remove *" }));
   const start = field("agent-profile").getByRole<HTMLSelectElement>("combobox");
   expect([...start.options].map(({ text }) => text)).toEqual(["Not set (none)", "none", "reviewer"]);
   await user.selectOptions(start, "reviewer");
