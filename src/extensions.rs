@@ -116,8 +116,12 @@ struct Own {
 impl Own {
     fn new(extension: &Extension, root: &Path) -> Self {
         // Files that a program writes into its own folder would count as a change.
-        let data = persuader_config::state_dir()
-            .map(|dir| dir.join("extension-data").join(extension.name()));
+        let state = if cfg!(test) {
+            Some(std::env::temp_dir().join("persuader-tests"))
+        } else {
+            persuader_config::state_dir()
+        };
+        let data = state.map(|dir| dir.join("extension-data").join(extension.name()));
         if let Some(data) = &data {
             let _ = std::fs::create_dir_all(data);
         }

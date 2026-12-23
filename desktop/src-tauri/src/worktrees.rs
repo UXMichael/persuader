@@ -538,6 +538,8 @@ mod tests {
             git(&project, &["config", &format!("user.{key}"), value]).unwrap();
         }
         git(&project, &["config", "commit.gpgsign", "false"]).unwrap();
+        // Git for Windows would change the line endings.
+        git(&project, &["config", "core.autocrlf", "false"]).unwrap();
         fs::write(project.join("app/a.txt"), "one\n").unwrap();
         fs::write(project.join(".gitignore"), "build/\n").unwrap();
         commit(&project, "initial");

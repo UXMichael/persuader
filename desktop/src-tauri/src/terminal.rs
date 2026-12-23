@@ -339,8 +339,10 @@ pub async fn close_terminal(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     const SIZE: Size = Size { rows: 24, cols: 80 };
 
+    #[cfg(unix)]
     fn events() -> (OnEvent, mpsc::Receiver<TerminalEvent>) {
         let (sender, receiver) = mpsc::channel();
         let on_event = Arc::new(move |event| {
