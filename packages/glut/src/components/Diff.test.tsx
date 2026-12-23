@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
 import { compare, Diff } from "./Diff.tsx";
 
 afterEach(cleanup);
@@ -41,4 +42,40 @@ test("large diffs start collapsed and hopeless ones give up", () => {
   expect(screen.getByRole<HTMLDetailsElement>("group", { name: "" }).open).toBe(false);
   const other = numbers(20000).map((line) => `x ${line}`);
   expect(compare(file(numbers(20000).join(""), other.join("")), 1)).toBeNull();
+});
+
+test("a comment is written at its line and shown there", async () => {
+  const user = userEvent.setup();
+  const onComment = vi.fn();
+  const onRemoveComment = vi.fn();
+  const comments = [{ id: 7, line: 2, removed: true, text: "Keep this" }];
+  render(
+    <Diff
+      title="Edit a.txt"
+      {...file("a\nb\nc\n", "a\nB\nc\n")}
+      comments={comments}
+      onComment={onComment}
+      onRemoveComment={onRemoveComment}
+    />,
+  );
+  // Below the removed line, not below the new line 2.
+  const rows = screen.getAllByRole("row").map((row) => row.textContent);
+  expect(rows[rows.findIndex((row) => row!.includes("Keep this")) - 1]).toContain("b");
+  await user.click(screen.getByRole("button", { name: "Remove comment" }));
+  expect(onRemoveComment).toHaveBeenCalledWith(7);
+
+  // One tab stop; the arrow keys go on.
+  const first = screen.getByRole("button", { name: "Comment on line 1" });
+  first.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Comment on removed line 2" }));
+  await user.keyboard("{ArrowDown}{Enter}");
+  await user.type(screen.getByRole("textbox", { name: "Comment" }), "Why upper case?{Enter}");
+  expect(onComment).toHaveBeenCalledWith({ kind: "added", text: "B", new: 2 }, "Why upper case?");
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("without a handler there is nothing to comment on", () => {
+  render(<Diff title="Edit a.txt" {...file("a\n", "b\n")} />);
+  expect(screen.queryByRole("button")).toBeNull();
 });

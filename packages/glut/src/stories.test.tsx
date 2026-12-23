@@ -8,6 +8,9 @@ const files = import.meta.glob<Parameters<typeof composeStories>[0]>("./**/*.sto
   eager: true,
 });
 
+// jsdom has no layout, and so nothing that observes it.
+vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+
 afterEach(cleanup);
 
 describe.each(Object.entries(files))("%s", (_, stories) => {

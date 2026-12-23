@@ -19,7 +19,9 @@
     ".": "./src/index.ts",
     "./styles.css": "./src/styles/styles.css",
     "./tokens.css": "./src/styles/tokens.css",
-    "./fonts.css": "./src/styles/fonts.css"
+    "./fonts.css": "./src/styles/fonts.css",
+    "./terminal": "./src/terminal.ts",
+    "./terminal.css": "./src/styles/terminal.css"
   },
   "publishConfig": {
     "exports": {
@@ -29,7 +31,9 @@
       },
       "./styles.css": "./dist/styles/styles.css",
       "./tokens.css": "./dist/styles/tokens.css",
-      "./fonts.css": "./dist/styles/fonts.css"
+      "./fonts.css": "./dist/styles/fonts.css",
+      "./terminal": { "types": "./dist/terminal.d.ts", "default": "./dist/terminal.js" },
+      "./terminal.css": "./dist/styles/terminal.css"
     }
   },
   "scripts": {
