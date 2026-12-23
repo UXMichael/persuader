@@ -7,13 +7,16 @@ import {
   cancelPrompt,
   chatFiles,
   dropFiles as dropFromChat,
+  lastChange,
   sendPrompt,
   setMode,
   startAgent,
   stopAgent,
+  undoChange,
   type AgentError,
   type AgentEvent,
   type AgentInfo,
+  type Change,
   type ChatFile,
   type Permission,
 } from "./api";
@@ -36,6 +39,8 @@ export function useAgent() {
   const [busy, setBusy] = useState(false);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [files, setFiles] = useState<ChatFile[]>([]);
+  /** What "Undo" takes back; null while it runs, too. */
+  const [change, setChange] = useState<Change | null>(null);
   // What a stopped or replaced agent still reports is ignored.
   const attempt = useRef(0);
   const queue = useRef<AgentEvent[]>([]);
@@ -63,13 +68,13 @@ export function useAgent() {
     return () => window.clearTimeout(timer.current);
   }, []);
 
-  /** Shows the files a request returns, unless the agent changed meanwhile. */
-  const updateFiles = useCallback(
-    async (request: Promise<ChatFile[]>) => {
+  /** Shows what a request returns, unless the agent changed meanwhile. */
+  const update = useCallback(
+    async <T,>(request: Promise<T>, show: (result: T) => void) => {
       const mine = attempt.current;
       try {
-        const next = await request;
-        if (attempt.current === mine) setFiles(next);
+        const result = await request;
+        if (attempt.current === mine) show(result);
       } catch (reason) {
         if (attempt.current === mine) note(String(reason), true);
       }
@@ -81,11 +86,12 @@ export function useAgent() {
     async (project: string) => {
       const mine = ++attempt.current;
       let crash: AgentError | undefined;
-      let managesFiles = false;
+      let can = { files: false, undo: false };
       flush();
       setBusy(false);
       setPermissions([]);
       setFiles([]);
+      setChange(null);
       setStatus({ state: "starting" });
       setOutdated(false);
       const onEvent = (event: AgentEvent) => {
@@ -107,7 +113,8 @@ export function useAgent() {
           setBusy(false);
           setPermissions([]);
           // A full context window makes the agent drop files; edits change sizes.
-          if (managesFiles) void updateFiles(chatFiles());
+          if (can.files) void update(chatFiles(), setFiles);
+          if (can.undo) void update(lastChange(), setChange);
         } else {
           timer.current ??= window.setTimeout(flush, FLUSH_INTERVAL);
         }
@@ -123,9 +130,9 @@ export function useAgent() {
       if (attempt.current !== mine) return;
       setStatus(next);
       if (next.state !== "ready") return;
-      managesFiles = next.files;
+      can = next;
       // The config can name files, too.
-      if (managesFiles) void updateFiles(chatFiles());
+      if (can.files) void update(chatFiles(), setFiles);
       setItems((current) =>
         current.length === 0
           ? current
@@ -135,7 +142,7 @@ export function useAgent() {
             ],
       );
     },
-    [flush, updateFiles],
+    [flush, update],
   );
 
   const stop = useCallback(async () => {
@@ -144,6 +151,7 @@ export function useAgent() {
     setBusy(false);
     setPermissions([]);
     setFiles([]);
+    setChange(null);
     setStatus({ state: "stopped" });
     await stopAgent();
   }, [flush]);
@@ -199,13 +207,28 @@ export function useAgent() {
   );
 
   const addFiles = useCallback(
-    (paths: string[], readOnly: boolean) => updateFiles(addToChat(paths, readOnly)),
-    [updateFiles],
+    (paths: string[], readOnly: boolean) => update(addToChat(paths, readOnly), setFiles),
+    [update],
   );
 
   const dropFiles = useCallback(
-    (paths: string[]) => updateFiles(dropFromChat(paths)),
-    [updateFiles],
+    (paths: string[]) => update(dropFromChat(paths), setFiles),
+    [update],
+  );
+
+  const undo = useCallback(
+    async (undone: Change) => {
+      setChange(null);
+      await update(undoChange(undone.id), (next) => {
+        const commit = undone.commit ? ` (commit ${undone.commit.id.slice(0, 7)})` : "";
+        note(`Undone${commit}: ${undone.files.map(visible).join(", ")}`);
+        setChange(next);
+      });
+      // Shows the change again if it could not be undone, and the new sizes.
+      await update(lastChange(), setChange);
+      await update(chatFiles(), setFiles);
+    },
+    [note, update],
   );
 
   /** Forgets the conversation, for another project. */
@@ -223,6 +246,8 @@ export function useAgent() {
     files,
     addFiles,
     dropFiles,
+    change,
+    undo,
     start,
     stop,
     send,

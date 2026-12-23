@@ -1213,3 +1213,118 @@ async fn matching_document_excerpts_are_sent_with_the_turn() {
             .all(|message| !message.content.contains("### .persuader/docs/billing.md"))
     );
 }
+
+fn edit(file: &str, search: &str, replace: &str) -> String {
+    format!("{file}\n<<<<<<< SEARCH\n{search}=======\n{replace}>>>>>>> REPLACE")
+}
+
+/// A coder in a new Git repository with `main.rs` committed.
+fn coder_with_repo(root: &Path, replies: Vec<String>) -> Coder {
+    gix::init(root).unwrap();
+    let repo = GitRepo::discover(root).unwrap();
+    fs::write(root.join("main.rs"), "one\ntwo\n").unwrap();
+    repo.commit(&[root.join("main.rs")], "initial").unwrap();
+    let mut coder = Coder::new(
+        root.to_path_buf(),
+        ModelSettings::from_name("sonnet", Some("diff")),
+        Box::new(MockBackend::new(replies)),
+        Some(repo),
+    );
+    coder.stream = false;
+    coder
+}
+
+#[tokio::test]
+async fn undo_restores_files_and_commits_step_by_step() {
+    let temp = tempfile::tempdir().unwrap();
+    let main = temp.path().join("main.rs");
+    let replies = vec![
+        edit("main.rs", "one\n", "1\n") + "\n\n" + &edit("sub/new.rs", "", "new\n"),
+        "First".to_string(),
+        edit("main.rs", "two\n", "2\n"),
+        "Second".to_string(),
+    ];
+    let mut coder = coder_with_repo(temp.path(), replies);
+    let repo = coder.repo.clone().unwrap();
+    let initial = repo.last_commit().unwrap();
+    // Not committed yet, so it ends up in the commit of the edit.
+    fs::write(&main, "one\ntwo\nmine\n").unwrap();
+    coder.send("first").await.unwrap();
+    let first = repo.last_commit().unwrap();
+    coder.send("second").await.unwrap();
+    assert_eq!(fs::read_to_string(&main).unwrap(), "1\n2\nmine\n");
+
+    let change = coder.last_change().unwrap();
+    assert_eq!(change.commit.as_ref().unwrap().1, "persuader: Second");
+    assert_eq!(coder.undo(Some(change.id)).unwrap(), change);
+    // The same request again does not undo the change before.
+    assert!(coder.undo(Some(change.id)).is_err());
+    assert_eq!(repo.last_commit().unwrap(), first);
+    assert!(repo.dirty_files().unwrap().is_empty());
+
+    let change = coder.undo(None).unwrap();
+    assert_eq!(change.files, ["main.rs", "sub/new.rs"]);
+    assert_eq!(repo.last_commit().unwrap(), initial);
+    assert_eq!(fs::read_to_string(&main).unwrap(), "one\ntwo\nmine\n");
+    assert!(!temp.path().join("sub/new.rs").exists());
+    // The user's own change is uncommitted again, and nothing is staged.
+    assert_eq!(repo.dirty_files().unwrap(), [PathBuf::from("main.rs")]);
+    assert_eq!(repo.tracked_files().unwrap(), [PathBuf::from("main.rs")]);
+    assert!(repo.diff().unwrap().contains("+mine"));
+    assert!(
+        coder
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("sub/new.rs")
+    );
+    assert!(coder.last_change().is_none() && coder.undo(None).is_err());
+}
+
+#[tokio::test]
+async fn undo_refuses_when_something_changed_since() {
+    let temp = tempfile::tempdir().unwrap();
+    let main = temp.path().join("main.rs");
+    let replies = vec![edit("main.rs", "one\n", "1\n"), "Edit".to_string()];
+    let mut coder = coder_with_repo(temp.path(), replies);
+    let repo = coder.repo.clone().unwrap();
+    coder.send("go").await.unwrap();
+    let commit = repo.last_commit().unwrap();
+    let mut refused = |reason: &str| {
+        let error = format!("{:#}", coder.undo(None).unwrap_err());
+        assert!(error.contains(reason), "{error}");
+        assert_ne!(fs::read_to_string(&main).unwrap(), "one\ntwo\n");
+    };
+
+    fs::write(&main, "1\ntwo\nmine\n").unwrap();
+    refused("main.rs was changed after this edit");
+    fs::write(&main, "1\ntwo\n").unwrap();
+
+    let remote = temp.path().join(".git/refs/remotes/origin");
+    fs::create_dir_all(&remote).unwrap();
+    fs::write(remote.join("main"), format!("{commit}\n")).unwrap();
+    refused("already pushed to origin/main");
+    fs::remove_file(remote.join("main")).unwrap();
+    assert_eq!(repo.last_commit().unwrap(), commit);
+
+    let other = temp.path().join("other.rs");
+    fs::write(&other, "").unwrap();
+    repo.commit(&[other], "mine").unwrap().unwrap();
+    refused("not the latest one");
+}
+
+#[tokio::test]
+async fn undo_works_without_commits() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut coder = coder_with_repo(temp.path(), vec![edit("main.rs", "one\n", "1\n")]);
+    coder.repo = None;
+    coder.send("go").await.unwrap();
+    let change = coder.undo(None).unwrap();
+    assert_eq!(
+        (change.files, change.commit),
+        (vec!["main.rs".into()], None)
+    );
+    let content = fs::read_to_string(temp.path().join("main.rs")).unwrap();
+    assert_eq!(content, "one\ntwo\n");
+}

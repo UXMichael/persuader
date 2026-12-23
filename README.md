@@ -410,7 +410,7 @@ Some prompts contain placeholders that persuader fills in, for example `{fence[0
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
 (`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
 (`TEAM_LEAD`, `TEAM_MEMBER`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
-(`EDITS_APPLIED_BEFORE_TOOLS`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
+(`EDITS_APPLIED_BEFORE_TOOLS`, `UNDONE`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
 
@@ -423,7 +423,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `FILES_*`, `READ_ONLY_*`, `REPO_CONTENT_*`, `ASK_FILES_*`, `ASK_REPO_CONTENT_PREFIX` | how chat files and the repo map are introduced |
 | `COMMIT_MESSAGE`                                       | commit messages                                   |
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
-| `RUN_OUTPUT`, `ADDED_FILES`                            | command output and `/add` messages                |
+| `RUN_OUTPUT`, `ADDED_FILES`, `UNDONE`                  | command output, `/add` and `/undo` messages       |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
@@ -765,7 +765,7 @@ search as a tool only.
 | `/clear`                      | Clear the conversation history (keep the files)                     |
 | `/reset`                      | Clear the history and drop all files                                |
 | `/tokens`                     | Show the estimated context size (files, history, tools) and usage   |
-| `/undo`                       | Undo the last commit made by persuader                              |
+| `/undo`                       | Take back the last edit of this session: files and commit (repeatable) |
 | `/diff`                       | Show the working-tree diff                                          |
 | `/commit [message]`           | Commit all dirty files                                              |
 | `/run <command>`              | Run a shell command (asks for confirmation first)                   |
@@ -845,7 +845,8 @@ How it behaves:
 - In [team mode](#team-mode) every session gets its own team. The members' work shows up as the
   agent's thoughts, and their tool calls ask for approval in the editor like the lead's.
 - Clients can list, add, protect and drop the files in the chat with the extension methods
-  `_persuader/files/list`, `add`, `drop` and `project` (see `src/acp/files.rs`); the
+  `_persuader/files/list`, `add`, `drop` and `project` (see `src/acp/files.rs`) and take back edits
+  with `_persuader/undo/next` and `run` (see `src/acp/undo.rs`); the
   [desktop app](desktop/README.md) uses them.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
   logs. Slash commands, suggested shell commands and `--auto-test` are not available in ACP mode.

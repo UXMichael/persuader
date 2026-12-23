@@ -1,5 +1,5 @@
-// The files in the chat: the model sees their full text and edits those that
-// are not read-only.
+// The side panel. The files in the chat: the model sees their full text and
+// edits those that are not read-only. Below them the last change, to undo it.
 import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "./agent";
 import { chooseFiles, projectFiles, type ChatFile } from "./api";
@@ -164,13 +164,13 @@ function Entry({ file, agent }: { file: ChatFile; agent: Agent }) {
   );
 }
 
-export function FilesPanel({ agent, project }: { agent: Agent; project: string }) {
+function Files({ agent, project }: { agent: Agent; project: string }) {
   const { status, files, busy } = agent;
   const [picking, setPicking] = useState(false);
   if (status.state !== "ready") return null;
   const total = files.reduce((sum, { tokens }) => sum + (tokens ?? 0), 0);
   return (
-    <aside className="files" aria-label="Files in the chat">
+    <section>
       <h2>Files in the chat</h2>
       {!status.files ? (
         <p className="origin">
@@ -200,6 +200,43 @@ export function FilesPanel({ agent, project }: { agent: Agent; project: string }
           )}
         </>
       )}
+    </section>
+  );
+}
+
+function LastChange({ agent }: { agent: Agent }) {
+  const { change, undo, busy } = agent;
+  if (!change) return null;
+  return (
+    <section>
+      <h2>Last change</h2>
+      {change.commit && <p className="origin">{visible(change.commit.message)}</p>}
+      <ul className="g-files">
+        {change.files.map((path) => (
+          <li key={path}>
+            <Path path={path} />
+          </li>
+        ))}
+      </ul>
+      <Button
+        small
+        disabled={busy}
+        title="Restores the files and removes the commit"
+        onClick={() => void undo(change)}
+      >
+        Undo change
+      </Button>
+      {busy && <p className="origin">It can be undone after this answer.</p>}
+    </section>
+  );
+}
+
+export function SidePanel({ agent, project }: { agent: Agent; project: string }) {
+  if (agent.status.state !== "ready") return null;
+  return (
+    <aside className="side" aria-label="Project">
+      <Files agent={agent} project={project} />
+      <LastChange agent={agent} />
     </aside>
   );
 }

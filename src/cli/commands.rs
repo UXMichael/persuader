@@ -176,9 +176,21 @@ pub fn handle_command(
             coder.last_prompt_tokens,
             coder.last_completion_tokens
         )),
-        "undo" => match &coder.repo {
-            Some(repo) => { repo.undo_last_persuader_commit()?; io.tool_output("Undid the last persuader commit."); }
-            None => io.tool_warning("Git is unavailable."),
+        "undo" => if coder.last_change().is_some() {
+            match coder.undo(None) {
+                Ok(change) => {
+                    let commit = change.commit.map(|(id, _)| format!(" (commit {})", &id[..7])).unwrap_or_default();
+                    io.tool_output(&format!("Undid the last change{commit}: {}", change.files.join(", ")));
+                }
+                // An error would end the session.
+                Err(error) => io.tool_warning(&format!("{error:#}")),
+            }
+        } else if let Some(repo) = &coder.repo {
+            // A commit of an earlier session: only the commit is taken back.
+            repo.undo_last_persuader_commit()?;
+            io.tool_output("Undid the last persuader commit. Its changes are still in the files.");
+        } else {
+            io.tool_warning("There is no change to undo.");
         },
         "diff" => match &coder.repo {
             Some(repo) => io.tool_output(&repo.diff()?),

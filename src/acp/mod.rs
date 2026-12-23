@@ -25,10 +25,12 @@
 //!   observer and approver are set ([`SessionFactory::finish`]). Member
 //!   replies arrive as `agent_thought_chunk`; their tool calls nest inside the
 //!   lead's `team_ask` call, so running tool calls are kept as a stack.
-//! - What ACP lacks are extension methods named `_persuader/...`: [`files`].
+//! - What ACP lacks are extension methods named `_persuader/...`: [`files`],
+//!   [`undo`].
 
 mod files;
 mod rpc;
+mod undo;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -222,6 +224,10 @@ where
                 .and_then(|session| {
                     files::handle(&mut session.coder, &method[files::PREFIX.len()..], params)
                 }),
+            method if method.starts_with(undo::PREFIX) => session_for(&mut sessions, params)
+                .and_then(|session| {
+                    undo::handle(&mut session.coder, &method[undo::PREFIX.len()..], params)
+                }),
             method => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("method `{method}` is not supported"),
@@ -245,7 +251,7 @@ fn initialize_result() -> Value {
             "loadSession": false,
             "promptCapabilities": {"image": false, "audio": false, "embeddedContext": true},
             "mcpCapabilities": {"http": true, "sse": true},
-            "_meta": {"persuader": {"files": true}},
+            "_meta": {"persuader": {"files": true, "undo": true}},
         },
         "authMethods": [],
         "agentInfo": {

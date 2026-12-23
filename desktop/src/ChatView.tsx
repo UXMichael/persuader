@@ -6,7 +6,7 @@ import { openLink, type Permission } from "./api";
 import { visible, type Item, type ToolItem } from "./chat";
 import type { Json } from "./config";
 import { DiffView } from "./DiffView";
-import { FilesPanel } from "./FilesPanel";
+import { SidePanel } from "./SidePanel";
 import { Button } from "./ui";
 
 const plugins = [remarkGfm];
@@ -266,7 +266,7 @@ export function ChatView(props: { agent: Agent; project: string; hidden: boolean
         </div>
       </form>
       </div>
-      <FilesPanel agent={agent} project={project} />
+      <SidePanel agent={agent} project={project} />
     </div>
   );
 }

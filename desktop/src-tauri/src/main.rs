@@ -37,11 +37,13 @@ fn main() {
             agent::cancel_prompt,
             agent::chat_files,
             agent::drop_files,
+            agent::last_change,
             agent::project_files,
             agent::send_prompt,
             agent::set_mode,
             agent::start_agent,
             agent::stop_agent,
+            agent::undo_change,
             config::load_config,
             config::save_config
         ])

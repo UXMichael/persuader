@@ -233,9 +233,9 @@ body {
   margin-left: auto;
 }
 
-/* Files in the chat */
+/* Files in the chat, last change */
 
-.files {
+.side {
   flex: none;
   width: 296px;
   overflow-y: auto;
@@ -244,17 +244,23 @@ body {
   background: var(--surface);
 }
 
-.files h2 {
+.side h2 {
   margin: 0;
   font: 600 16px/22px var(--font-display);
 }
 
-.files > .origin {
+.side .origin {
   margin: var(--space-1) 0 var(--space-3);
 }
 
-.files > .g-files {
+.side section > .g-files {
   margin-bottom: var(--space-3);
+}
+
+.side section + section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
 }
 
 .check {

@@ -59,6 +59,8 @@ pub struct AgentInfo {
     modes: Value,
     /// Whether this version can manage the files in the chat.
     files: bool,
+    /// Whether this version can take back its edits.
+    undo: bool,
 }
 
 /// What a started agent reports to the frontend, in order.
@@ -384,10 +386,12 @@ impl Agent {
             .as_str()
             .ok_or("persuader opened no session")?;
         let _ = self.session.set(id.to_string());
+        let extensions = &result["agentCapabilities"]["_meta"]["persuader"];
         Ok(AgentInfo {
             version,
             modes: session["modes"].clone(),
-            files: result["agentCapabilities"]["_meta"]["persuader"]["files"] == true,
+            files: extensions["files"] == true,
+            undo: extensions["undo"] == true,
         })
     }
 
@@ -441,16 +445,15 @@ impl Agent {
         Ok(())
     }
 
-    /// Calls `_persuader/files/<action>`, persuader's extension for the files
-    /// in the chat.
-    async fn files(&self, action: &str, mut params: Value) -> Result<Value, String> {
+    /// Calls one of persuader's extensions of ACP, `_persuader/<method>`.
+    async fn extension(&self, method: &str, mut params: Value) -> Result<Value, String> {
         params["sessionId"] = json!(self.session()?);
         // The agent would answer only after the turn.
         if self.busy.load(Ordering::SeqCst) {
             return Err("the agent is still working on the last message".to_string());
         }
         self.client
-            .request(&format!("_persuader/files/{action}"), params)
+            .request(&format!("_persuader/{method}"), params)
             .await
     }
 
@@ -657,7 +660,11 @@ pub async fn set_mode(state: tauri::State<'_, AgentState>, mode: String) -> Resu
 /// The files in the chat.
 #[tauri::command]
 pub async fn chat_files(state: tauri::State<'_, AgentState>) -> Result<Value, String> {
-    let result = state.running().await?.files("list", json!({})).await?;
+    let result = state
+        .running()
+        .await?
+        .extension("files/list", json!({}))
+        .await?;
     Ok(result["files"].clone())
 }
 
@@ -670,7 +677,11 @@ pub async fn add_files(
     read_only: bool,
 ) -> Result<Value, String> {
     let params = json!({"paths": paths, "readOnly": read_only});
-    let result = state.running().await?.files("add", params).await?;
+    let result = state
+        .running()
+        .await?
+        .extension("files/add", params)
+        .await?;
     Ok(result["files"].clone())
 }
 
@@ -681,15 +692,39 @@ pub async fn drop_files(
     paths: Vec<String>,
 ) -> Result<Value, String> {
     let params = json!({"paths": paths});
-    let result = state.running().await?.files("drop", params).await?;
+    let result = state
+        .running()
+        .await?
+        .extension("files/drop", params)
+        .await?;
     Ok(result["files"].clone())
 }
 
 /// The paths of the project's files.
 #[tauri::command]
 pub async fn project_files(state: tauri::State<'_, AgentState>) -> Result<Value, String> {
-    let result = state.running().await?.files("project", json!({})).await?;
+    let result = state
+        .running()
+        .await?
+        .extension("files/project", json!({}))
+        .await?;
     Ok(result["paths"].clone())
+}
+
+/// The latest change of the session that can be undone, or null.
+#[tauri::command]
+pub async fn last_change(state: tauri::State<'_, AgentState>) -> Result<Value, String> {
+    let agent = state.running().await?;
+    let result = agent.extension("undo/next", json!({})).await?;
+    Ok(result["change"].clone())
+}
+
+/// Takes back the change with this id; returns the one before it, or null.
+#[tauri::command]
+pub async fn undo_change(state: tauri::State<'_, AgentState>, id: u64) -> Result<Value, String> {
+    let agent = state.running().await?;
+    let result = agent.extension("undo/run", json!({"id": id})).await?;
+    Ok(result["change"].clone())
 }
 
 #[cfg(test)]
@@ -841,7 +876,7 @@ mod tests {
         let first = first.unwrap();
         assert_eq!(first.version, "9.0.0");
         assert_eq!(first.modes["currentModeId"], "code");
-        assert!(first.files);
+        assert!(first.files && !first.undo);
         let old = state.running().await.unwrap();
         let (second, mut second_events) = start(&state, fake("ok")).await;
         second.unwrap();
@@ -866,7 +901,7 @@ mod tests {
         let agent = state.running().await.unwrap();
         agent.prompt("wait").unwrap();
         assert!(agent.prompt("too early").is_err());
-        assert!(agent.files("list", json!({})).await.is_err());
+        assert!(agent.extension("files/list", json!({})).await.is_err());
         agent.cancel();
         let turn = until(&mut events, "turnEnded").await;
         assert_eq!(turn[0]["update"]["content"]["text"], "Hello");
@@ -874,7 +909,10 @@ mod tests {
 
         agent.set_mode("ask").await.unwrap();
         assert_eq!(agent.set_mode("x").await.unwrap_err(), "unknown mode");
-        let added = agent.files("add", json!({"paths": ["a"]})).await.unwrap();
+        let added = agent
+            .extension("files/add", json!({"paths": ["a"]}))
+            .await
+            .unwrap();
         assert_eq!(added["files"], json!({"paths": ["a"], "sessionId": "1"}));
     }
 

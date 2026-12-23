@@ -71,7 +71,7 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       the schema), sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
                       (events -> conversation), ChatView.tsx (model output is untrusted: no raw
                       HTML, no images, links only in the browser), DiffView.tsx,
-                      FilesPanel.tsx; ui.tsx + glut/ (design system "Glut", copied: use its tokens
+                      SidePanel.tsx (files in the chat, undo); ui.tsx + glut/ (design system "Glut", copied: use its tokens
                       and `g-` classes, see desktop/README.md);
                       src-tauri/: config.rs (read and change config files), agent.rs (runs
                       `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
@@ -79,14 +79,16 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
                       their own Coder, editor approval, `CoderObserver` updates; files.rs: extension
-                      methods `_persuader/files/*` (files in the chat); tests in tests.rs
+                      methods `_persuader/files/*` (files in the chat); undo.rs: `_persuader/undo/*`;
+                      tests in tests.rs
 src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (merged
                       config -> options), commands.rs (/slash commands), io.rs (rustyline, output),
                       shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs,
                       spinner.rs ("thinking" indicator on stderr, hides <think> output),
                       config_schema_tests.rs (schema/default config/options stay in sync)
 src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats editblock.rs (diff,
-                      SEARCH/REPLACE), udiff.rs, wholefile.rs; shell.rs; Coder tests in tests.rs
+                      SEARCH/REPLACE), udiff.rs, wholefile.rs; shell.rs; undo.rs (steps of the
+                      session for `/undo` and ACP); Coder tests in tests.rs
 src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
                       metadata download/cache + server context probing (model_info.rs);

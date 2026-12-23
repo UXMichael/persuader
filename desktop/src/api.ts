@@ -3,7 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { Change, Json, JsonObject } from "./config";
+import type { Change as ConfigChange, Json, JsonObject } from "./config";
 
 export type LayerId = "user" | "repository" | "project";
 
@@ -21,12 +21,10 @@ export interface Snapshot {
   environment: string[];
 }
 
-export type { Change, Json };
-
 export const loadConfig = (project: string | null) =>
   invoke<Snapshot>("load_config", { project });
 
-export const saveConfig = (project: string | null, layer: LayerId, changes: Change[]) =>
+export const saveConfig = (project: string | null, layer: LayerId, changes: ConfigChange[]) =>
   invoke<Snapshot>("save_config", { project, layer, changes });
 
 export interface AgentError {
@@ -46,6 +44,8 @@ export interface AgentInfo {
   modes: { currentModeId: string; availableModes: Mode[] };
   /** Whether this version can manage the files in the chat. */
   files: boolean;
+  /** Whether this version can take back its edits. */
+  undo: boolean;
 }
 
 export interface ChatFile {
@@ -54,6 +54,13 @@ export interface ChatFile {
   readOnly: boolean;
   /** Estimated size; null when the file is missing or no text. */
   tokens: number | null;
+}
+
+/** Edits the agent wrote together. */
+export interface Change {
+  id: number;
+  files: string[];
+  commit: { id: string; message: string } | null;
 }
 
 /** The ACP `session/update` kinds the app shows; others are ignored. */
@@ -112,7 +119,7 @@ export const cancelPrompt = () => invoke<void>("cancel_prompt");
 
 export const setMode = (mode: string) => invoke<void>("set_mode", { mode });
 
-// The next four work only between two answers of the agent. The first three
+// The next six work only between two answers of the agent. The first three
 // return the files then in the chat.
 export const chatFiles = () => invoke<ChatFile[]>("chat_files");
 
@@ -121,6 +128,12 @@ export const addFiles = (paths: string[], readOnly: boolean) =>
   invoke<ChatFile[]>("add_files", { paths, readOnly });
 
 export const dropFiles = (paths: string[]) => invoke<ChatFile[]>("drop_files", { paths });
+
+/** The latest change of the session that can be undone. */
+export const lastChange = () => invoke<Change | null>("last_change");
+
+/** Restores the files and removes the commit; returns the change before. */
+export const undoChange = (id: number) => invoke<Change | null>("undo_change", { id });
 
 export const projectFiles = () => invoke<string[]>("project_files");
 

@@ -742,3 +742,36 @@ fn project_files_follow_git() {
         ["new.rs", "tracked.rs"]
     );
 }
+
+#[tokio::test]
+async fn an_edit_can_be_undone_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("main.rs");
+    fs::write(&file, "fn old() {}\n").unwrap();
+    let factory = TestSessions::new(Some(Arc::new(MockBackend::new([EDIT]))));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client.request(id, method, params).await;
+            client.exchange(id, None).await.response
+        };
+        let none = call("_persuader/undo/next", json!({})).await;
+        assert_eq!(none["result"], json!({"change": null}));
+        let prompt = json!({"prompt": [{"type": "text", "text": "Rename"}]});
+        call("session/prompt", prompt).await;
+        let next = call("_persuader/undo/next", json!({})).await;
+        let change = &next["result"]["change"];
+        assert_eq!(change["files"], json!(["main.rs"]));
+        assert_eq!(change["commit"], Value::Null);
+        let run = json!({"id": change["id"]});
+        let undone = call("_persuader/undo/run", run.clone()).await;
+        assert_eq!(undone["result"], json!({"undone": change, "change": null}));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "fn old() {}\n");
+        let again = call("_persuader/undo/run", run).await;
+        assert_eq!(again["error"]["code"], rpc::INTERNAL_ERROR);
+    })
+    .await;
+}

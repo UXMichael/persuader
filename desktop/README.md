@@ -19,6 +19,10 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   any text file with "Browse…"; the model cannot edit those marked read-only. The list can change only
   between two answers and starts anew (with `file` and `read` of the config) when the agent restarts.
 
+- Undoes the agent's last change, one after the other: the files get the content they had before, and
+  the commit is removed. It refuses when a file was changed since, or when the commit is not the
+  latest one or already pushed. Only changes of the running session can be undone.
+
 - Asks before the agent calls an external tool. "Always allow" lasts until the agent stops; without a
   decision the tool does not run. `yes-always` and `brave` in the config switch the questions off.
 

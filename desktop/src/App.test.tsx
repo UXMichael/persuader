@@ -17,6 +17,8 @@ vi.mock("./api", () => ({
   chatFiles: vi.fn(() => Promise.resolve([])),
   addFiles: vi.fn(() => Promise.resolve([])),
   dropFiles: vi.fn(() => Promise.resolve([])),
+  lastChange: vi.fn(() => Promise.resolve(null)),
+  undoChange: vi.fn(() => Promise.resolve(null)),
   projectFiles: vi.fn(() => Promise.resolve([])),
   chooseFiles: vi.fn(),
   openLink: vi.fn(),
@@ -40,6 +42,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   vi.mocked(api.chatFiles).mockResolvedValue([]);
+  vi.mocked(api.lastChange).mockResolvedValue(null);
 });
 afterEach(cleanup);
 
@@ -56,6 +59,7 @@ async function open(layers: api.Layer[], environment: string[] = []) {
 const info: api.AgentInfo = {
   version: "0.8.1",
   files: true,
+  undo: true,
   modes: {
     currentModeId: "code",
     availableModes: [
@@ -422,4 +426,30 @@ test("a file that cannot be added is explained and an old CLI is named", async (
   await go("Start agent");
   expect(await screen.findByText(/cannot manage them here/)).toBeTruthy();
   expect(api.chatFiles).not.toHaveBeenCalled();
+});
+
+test("the last change can be undone, one step per click", async () => {
+  const older: api.Change = { id: 1, files: ["b.txt"], commit: null };
+  const newer: api.Change = {
+    id: 2,
+    files: ["src/a.txt"],
+    commit: { id: "1234567890", message: "persuader: Rename" },
+  };
+  const report = await chat();
+  expect(screen.queryByRole("button", { name: "Undo change" })).toBeNull();
+  vi.mocked(api.lastChange).mockResolvedValue(newer);
+  report(ended);
+  await screen.findByText("persuader: Rename");
+  vi.mocked(api.lastChange).mockResolvedValue(older);
+  vi.mocked(api.undoChange).mockResolvedValue(older);
+  await go("Undo change");
+  expect(api.undoChange).toHaveBeenCalledWith(2);
+  expect(await screen.findByText("Undone (commit 1234567): src/a.txt")).toBeTruthy();
+  expect(await screen.findByText("b.txt")).toBeTruthy();
+
+  // A refused undo names the reason and keeps the change.
+  vi.mocked(api.undoChange).mockRejectedValue("b.txt was changed after this edit");
+  await go("Undo change");
+  expect(await screen.findByText("b.txt was changed after this edit")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Undo change" })).toBeTruthy();
 });
