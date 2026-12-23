@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import appIcon from "../app-icon.svg?raw";
 import * as api from "./api";
 import { App } from "./App";
 import type { JsonObject } from "./config";
@@ -112,6 +113,23 @@ const field = (path: string) =>
 test("the header shows the logo", async () => {
   await open([layer("user", {})]);
   expect(screen.getByText("persuader").querySelector("img")).toBeTruthy();
+});
+
+test("the logo moves while the model thinks, not while it waits for a decision", async () => {
+  const report = await chat();
+  expect(screen.queryByText("Thinking")).toBeNull();
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello{Enter}");
+  const symbol = screen.getByText("Thinking").parentElement!.querySelector(".g-forge")!;
+  // It shows the same shapes as the logo of the app.
+  const shapes = (root: ParentNode) =>
+    [...root.querySelectorAll("path")].map((path) => path.getAttribute("d"));
+  const logo = new DOMParser().parseFromString(appIcon, "image/svg+xml");
+  expect(shapes(symbol)).toEqual(shapes(logo));
+  report(permission(1));
+  expect(screen.queryByText("Thinking")).toBeNull();
+  expect(screen.getByText("Waiting for your decision")).toBeTruthy();
+  report(ended);
+  expect(screen.queryByText("Thinking")).toBeNull();
 });
 
 test("saves only the changed keys to the selected file", async () => {

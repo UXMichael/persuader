@@ -309,6 +309,33 @@
 .g-sidepanel__body > :first-child { margin-top: 0; }
 .g-sidepanel__body[hidden] { display: none; }
 
+/* ---------------------------------------------------------------- Denken
+   Die einzige Bewegung ohne Handlung: Sie zeigt, dass gearbeitet wird. Ohne Animation bleibt das
+   Bild in Ruhe stehen, der Text sagt dasselbe. */
+.g-thinking { display: flex; align-items: center; gap: var(--space-2); margin: 0; font: 500 14px/20px var(--font-text); color: var(--ink-muted); }
+.g-thinking > svg { flex: none; }
+.g-thinking__ember { flex: none; width: 12px; height: 12px; border-radius: var(--radius-sm); background: var(--brand);
+  animation: g-ember 1.4s ease-in-out infinite; }
+.g-forge { display: block; border-radius: 22.5%; overflow: hidden; }
+/* Der Hammer dreht sich um das Ende des Stiels. Der Schlag liegt am Anfang der Schleife. */
+.g-forge__hammer { transform-box: fill-box; transform-origin: 100% 49%; animation: g-forge-hammer 1.2s infinite; }
+.g-forge__iron { animation: g-forge-iron 1.2s ease-out infinite; }
+.g-forge__sparks { transform-box: fill-box; transform-origin: 42% 148%; animation: g-forge-sparks 1.2s ease-out infinite; }
+@keyframes g-ember { 50% { opacity: .35; transform: scale(.75); } }
+@keyframes g-forge-hammer {
+  0%, 10% { transform: rotate(0); animation-timing-function: ease-in-out; }
+  65%, 78% { transform: rotate(13deg); animation-timing-function: ease-in; }
+  100% { transform: rotate(0); }
+}
+@keyframes g-forge-iron { 0%, 10% { opacity: 1; } 70%, 96% { opacity: .7; } 100% { opacity: 1; } }
+@keyframes g-forge-sparks {
+  0% { opacity: 1; transform: scale(.6); }
+  20% { opacity: 1; }
+  45%, 99% { opacity: 0; transform: scale(1.3); }
+  100% { opacity: 0; transform: scale(.6); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .g-btn { transition: none; }
+  .g-thinking__ember, .g-forge__hammer, .g-forge__iron, .g-forge__sparks { animation: none; }
 }

@@ -4,9 +4,11 @@ import {
   CodeBlock,
   Diff,
   Disclosure,
+  ForgeSymbol,
   Message as MessageFrame,
   Select,
   Textarea,
+  Thinking,
   type BadgeProps,
 } from "@uxmichael/glut";
 import {
@@ -266,9 +268,12 @@ export function ChatView(props: { agent: Agent; project: string; hidden: boolean
           // Items are only added at the end, so the position identifies them.
           <Message key={index} item={item} />
         ))}
-        {busy && (
-          <p className="origin">{permissions.length > 0 ? "Waiting for your decision" : "Working…"}</p>
-        )}
+        {busy &&
+          (permissions.length > 0 ? (
+            <p className="origin">Waiting for your decision</p>
+          ) : (
+            <Thinking symbol={<ForgeSymbol />} />
+          ))}
       </div>
       {permissions[0] && (
         <Approval key={permissions[0].id} permission={permissions[0]} onDecide={decide} />
