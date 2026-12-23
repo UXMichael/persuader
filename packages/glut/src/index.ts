@@ -14,14 +14,22 @@ export {
 } from "./components/Diff.tsx";
 export { Disclosure, type DisclosureProps } from "./components/Disclosure.tsx";
 export {
+  ErrorSummary,
+  type ErrorSummaryItem,
+  type ErrorSummaryLabels,
+  type ErrorSummaryProps,
+} from "./components/ErrorSummary.tsx";
+export {
   Checkbox,
   Field,
+  FieldError,
   Input,
   Radio,
   Select,
   Textarea,
   type CheckProps,
   type ControlProps,
+  type FieldErrorProps,
   type FieldProps,
   type InputProps,
   type TextareaProps,
@@ -40,6 +48,7 @@ export { Message, type MessageProps } from "./components/Message.tsx";
 export {
   NavBar,
   SideNav,
+  type SideNavItem,
   type NavBarItem,
   type NavBarProps,
   type SideNavProps,

@@ -1,5 +1,6 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
 import { classes } from "../classes.ts";
+import { Icon } from "./Icon.tsx";
 
 /** What connects a control to its label, hint and error. */
 export interface ControlProps {
@@ -19,6 +20,24 @@ export interface FieldProps {
   children: (control: ControlProps) => ReactNode;
 }
 
+export interface FieldErrorProps extends ComponentProps<"span"> {
+  /** The element that `aria-describedby` of the control names. */
+  id: string;
+}
+
+/** What is wrong with a control, for forms that lay out their fields themselves. */
+export function FieldError({ className, children, ...props }: FieldErrorProps) {
+  return (
+    <span className={classes("g-error", className)} {...props}>
+      <Icon>
+        <circle cx="10" cy="10" r="7.25" />
+        <path d="M10 6.5v4M10 13.4v.1" />
+      </Icon>
+      <span>{children}</span>
+    </span>
+  );
+}
+
 /** A labelled control with a hint or an error. */
 export function Field({ label, hint, error, live, children }: FieldProps) {
   const id = useId();
@@ -33,11 +52,16 @@ export function Field({ label, hint, error, live, children }: FieldProps) {
         "aria-describedby": described ? `${id}-text` : undefined,
         "aria-invalid": failed || undefined,
       })}
-      {described && (
-        <span id={`${id}-text`} className={failed ? "g-error" : "g-hint"} role={live ? "status" : undefined}>
-          {text}
-        </span>
-      )}
+      {described &&
+        (failed ? (
+          <FieldError id={`${id}-text`} role={live ? "status" : undefined}>
+            {error}
+          </FieldError>
+        ) : (
+          <span id={`${id}-text`} className="g-hint" role={live ? "status" : undefined}>
+            {hint}
+          </span>
+        ))}
     </div>
   );
 }

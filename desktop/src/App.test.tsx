@@ -131,8 +131,9 @@ test("a provider without a model cannot be saved", async () => {
   await open([layer("user", { model: "top" })]);
   await go("LLM client");
   await user.type(field("llm.provider").getByRole("combobox"), "open{Enter}");
-  expect(screen.getByText("needs a model")).toBeTruthy();
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  expect(field("llm.model").getByText("Choose a model.")).toBeTruthy();
+  await go("Save");
+  expect(api.saveConfig).not.toHaveBeenCalled();
   // The option `model` wins, so the choice here would have no effect.
   expect(field("llm.model").getByText("overridden by the model option")).toBeTruthy();
   await user.type(await field("llm.model").findByRole("combobox"), "b{Enter}");
@@ -160,16 +161,20 @@ test("a value can be reset to the inherited one", async () => {
 test("new mistakes block saving, decimals can be typed", async () => {
   await open([layer("user", { typo: 1 })]);
   await go("Chat and context");
-  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  expect(screen.getByRole("alert").textContent).toContain("“typo” is not a known key.");
   const input = field("context-compaction-threshold").getByRole<HTMLInputElement>("textbox");
   await user.type(input, "2");
-  expect(screen.getByText("must be at most 1", { exact: false })).toBeTruthy();
-  expect(save.disabled).toBe(true);
+  expect(field("context-compaction-threshold").getByText("Must be at most 1.")).toBeTruthy();
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  await go("Save");
+  expect(api.saveConfig).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input);
   await user.clear(input);
   await user.type(input, "0.50");
   expect(input.value).toBe("0.50");
   // The unknown key was there before, so it does not block.
-  expect(save.disabled).toBe(false);
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalled();
 });
 
 test("an MCP server can be added and needs a command or url", async () => {
@@ -178,7 +183,13 @@ test("an MCP server can be added and needs a command or url", async () => {
   const servers = field("mcp_servers");
   await user.type(servers.getByRole("textbox", { name: "New name" }), "docs");
   await user.click(servers.getByRole("button", { name: "Add" }));
-  expect(screen.getByText("needs command or url", { exact: false })).toBeTruthy();
+  // An entry that was just added is not wrong yet, only saving it would be.
+  expect(screen.queryByText("Enter command or url.")).toBeNull();
+  await go("Save");
+  expect(api.saveConfig).not.toHaveBeenCalled();
+  const command = field("mcp_servers.docs.command");
+  expect(command.getByText("Enter command or url.")).toBeTruthy();
+  expect(document.activeElement).toBe(command.getByRole("textbox"));
   await user.type(field("mcp_servers.docs.url").getByRole("textbox"), "https://x");
   await user.type(field("mcp_servers.docs.args").getByRole("textbox"), "a b{Enter}c");
   await go("Save");
@@ -191,15 +202,65 @@ test("an MCP server can be added and needs a command or url", async () => {
   ]);
 });
 
+test("the name of an agent is checked and can be corrected", async () => {
+  await open([
+    layer("user", {
+      team: { agents: { "Rust developer": { prompt: "code" }, reviewer: { prompt: "check" } } },
+    }),
+  ]);
+  // The summary leads to the field, also from another section.
+  await go("team.agents.Rust developer");
+  const name = () => field("team.agents.Rust developer");
+  expect(name().getByText("May only contain letters, digits, _ and -.")).toBeTruthy();
+  const input = name().getByRole<HTMLInputElement>("textbox");
+  expect(document.activeElement).toBe(input);
+  expect(input.closest("details")!.open).toBe(true);
+  await user.clear(input);
+  await user.type(input, "reviewer{Enter}");
+  expect(name().getByText("reviewer already exists.")).toBeTruthy();
+  await user.clear(input);
+  await user.type(input, "rust-developer");
+  // Leaving the field renames the agent and keeps the entry open.
+  await user.tab();
+  const renamed = field("team.agents.rust-developer").getByRole("textbox");
+  expect(renamed.closest("details")!.open).toBe(true);
+  expect(document.activeElement).toBe(
+    field("team.agents.rust-developer.description").getByRole("textbox"),
+  );
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith(null, "user", [
+    { kind: "set", path: ["team", "agents", "rust-developer"], value: { prompt: "code" } },
+    { kind: "remove", path: ["team", "agents", "Rust developer"] },
+  ]);
+});
+
+test("an agent with a wrong name cannot be added", async () => {
+  await open([layer("user", {})]);
+  await go("Team");
+  const agents = field("team.agents");
+  await user.type(agents.getByRole("textbox", { name: "New name" }), "Rust developer");
+  expect(agents.getByText("May only contain letters, digits, _ and -.")).toBeTruthy();
+  expect(agents.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled).toBe(true);
+});
+
+test("a required field is marked after it was left empty", async () => {
+  await open([layer("user", { team: { agents: { a: { prompt: "x" } } } })]);
+  await go("Team");
+  const prompt = field("team.lead.prompt");
+  await user.type(field("team.lead.name").getByRole("textbox"), "boss");
+  expect(prompt.queryByText("This is required.")).toBeNull();
+  await user.click(prompt.getByRole("textbox"));
+  await user.tab();
+  expect(prompt.getByText("This is required.")).toBeTruthy();
+});
+
 test("unfinished JSON blocks saving", async () => {
   await open([layer("user", { lsp_servers: { rust: {} } })]);
   await go("Language servers");
   await user.click(screen.getByText("rust"));
   const settings = field("lsp_servers.rust.settings").getByRole("textbox");
   await user.type(settings, "{{");
-  expect(screen.getByText("lsp_servers.rust.settings").parentElement?.textContent).toContain(
-    "is not valid JSON",
-  );
+  expect(field("lsp_servers.rust.settings").getByText("This is not valid JSON yet.")).toBeTruthy();
   await user.type(settings, '"a": 1}');
   await go("Save");
   expect(api.saveConfig).toHaveBeenCalledWith(null, "user", [

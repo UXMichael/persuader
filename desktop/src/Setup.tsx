@@ -1,10 +1,11 @@
 // Whether the open folder is a persuader project, and the form that turns a Git
 // repository into one. It writes nothing before the last step.
-import { Button, Radio, Stepper, Table } from "@uxmichael/glut";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, ErrorSummary, Radio, Stepper, Table } from "@uxmichael/glut";
+import { useEffect, useRef, useState } from "react";
 import type { Layer, LayerId, Snapshot } from "./api";
-import { isObject, problemsOf, schema, type JsonObject } from "./config";
+import { isObject, schema, type JsonObject } from "./config";
 import { Field, Form } from "./fields";
+import { problemsOf, sameProblem } from "./validation";
 
 /**
  * `configured`: the folder or its Git root has a config file; `repository`: a
@@ -98,15 +99,12 @@ export function Setup(props: {
   }, [index]);
 
   const user = snapshot.layers.find((layer) => layer.id === "user")?.values ?? {};
-  const inherited = new Set(problemsOf(user, {}).map((item) => `${item.path} ${item.message}`));
-  const problems = problemsOf(user, draft).filter(
-    (item) => !inherited.has(`${item.path} ${item.message}`),
-  );
-
-  const context = useMemo(
-    () => ({ environment: snapshot.environment, shared: true, reportInvalid: () => {} }),
-    [snapshot.environment],
-  );
+  const { environment } = snapshot;
+  const inherited = problemsOf(user, {}, environment);
+  const problems = problemsOf(user, draft, environment)
+    .filter((problem) => !inherited.some((other) => sameProblem(problem, other)))
+    .map((problem) => ({ ...problem, quiet: false }));
+  const context = { environment, shared: true, problems, reportInvalid: () => {} };
 
   const next = () => {
     if (problems.length > 0 || saving) return;
@@ -190,12 +188,14 @@ export function Setup(props: {
         <Button variant="ghost" disabled={saving} onClick={onSkip}>
           Skip setup
         </Button>
-        <div className="problems" role="status">
-          {problems.map(({ path, message }) => (
-            <p className="error" key={`${path} ${message}`}>
-              <strong>{path}</strong> {message}
-            </p>
-          ))}
+        <div className="problems">
+          <ErrorSummary
+            items={problems.map(({ path }) => ({ id: path, label: path }))}
+            onSelect={(path) => {
+              const position = STEPS.findIndex(({ keys }) => keys.includes(path));
+              if (position >= 0) setIndex(position);
+            }}
+          />
         </div>
         {index > 0 && (
           <Button disabled={saving} onClick={() => setIndex(index - 1)}>

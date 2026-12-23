@@ -3,11 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   Button,
+  ErrorSummary,
   Field,
   Input,
   matchingOptions,
   NavBar,
   Segment,
+  SideNav,
   SidePanel,
   Stepper,
   Typeahead,
@@ -105,4 +107,25 @@ test("the typeahead keeps the old value for unknown text", async () => {
   await user.tab();
   expect(input.value).toBe("Alpha");
   expect(change).not.toHaveBeenCalled();
+});
+
+test("the error summary names the first fields and leads to them", async () => {
+  const select = vi.fn();
+  const items = ["Port", "Name", "Region"].map((label) => ({ id: label, label }));
+  const { rerender } = render(<ErrorSummary items={items} max={2} onSelect={select} />);
+  expect(screen.getByRole("status").textContent).toContain("3 fields need attention:");
+  expect(screen.getByText("and 1 more")).toBeTruthy();
+  await user.click(byName("Name"));
+  expect(select).toHaveBeenCalledWith("Name");
+  rerender(<ErrorSummary items={[]} onSelect={select} />);
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
+test("the side navigation counts the mistakes of a section", () => {
+  const items = [
+    { value: "a", label: "A", errors: 2 },
+    { value: "b", label: "B", errors: 0 },
+  ];
+  render(<SideNav items={items} value="a" onChange={() => {}} />);
+  expect(screen.getAllByRole("img").map((count) => count.getAttribute("aria-label"))).toEqual(["2 errors"]);
 });

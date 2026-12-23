@@ -1,4 +1,4 @@
-import { Badge, Button, Input, NavBar, Notice, Segment, SideNav } from "@uxmichael/glut";
+import { Badge, Button, ErrorSummary, Input, NavBar, Notice, Segment, SideNav } from "@uxmichael/glut";
 import logo from "../app-icon.svg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentBar, useAgent } from "./agent";
@@ -18,18 +18,18 @@ import {
   isObject,
   merge,
   normalize,
-  problemsOf,
   resolve,
   schema,
   type Json,
   type JsonObject,
 } from "./config";
 import { ChatView } from "./ChatView";
-import { Field, Form } from "./fields";
+import { Field, Form, type FieldProblem } from "./fields";
 import { KnowledgeView } from "./KnowledgeView";
 import { addressesOf } from "./providers";
 import { sections } from "./sections";
 import { NoProject, projectState, Setup } from "./Setup";
+import { isWithin, problemsOf, sameProblem, type Problem } from "./validation";
 
 const LABELS: Record<LayerId, string> = {
   user: "User config",
@@ -349,6 +349,9 @@ function Editor(props: {
   onDiscard: () => void;
 }) {
   const { snapshot, index, drafts, section, query, invalid, changeCount, reportInvalid } = props;
+  // After an attempt to save, empty fields that need a value are marked, too.
+  const [attempted, setAttempted] = useState(false);
+  const [target, setTarget] = useState<string | null>(null);
   const layer = snapshot.layers[index]!;
   const draft = draftOf(layer, drafts);
   const original = normalize(layer.values);
@@ -357,13 +360,28 @@ function Editor(props: {
   const below = snapshot.layers
     .slice(0, index)
     .reduce<JsonObject>((all, other) => merge(all, draftOf(other, drafts)) as JsonObject, {});
-  const problems = problemsOf(below, draft);
-  const existing = new Set(problemsOf(below, original).map((item) => `${item.path} ${item.message}`));
-  const invalidInputs = Object.entries(invalid).map(([path, message]) => ({ path, message }));
+  const { environment } = snapshot;
+  const existing = problemsOf(below, original, environment);
+  const isOld = (problem: Problem) => existing.some((other) => sameProblem(problem, other));
+  const found: Problem[] = [
+    // Text that is not in the draft yet.
+    ...Object.entries(invalid).map(([path, message]) => ({
+      path,
+      key: Object.keys(schema.properties!).find((key) => isWithin(path, key)) ?? "",
+      message,
+      missing: false,
+    })),
+    ...problemsOf(below, draft, environment),
+  ];
   // Old mistakes are shown but do not keep the user from saving something else.
-  const blocked =
-    invalidInputs.length > 0 ||
-    problems.some((item) => !existing.has(`${item.path} ${item.message}`));
+  const blocking = found.filter((problem) => problem.path in invalid || !isOld(problem));
+  const problems: FieldProblem[] = found.map((problem) => ({
+    ...problem,
+    quiet: problem.missing && !attempted && !isOld(problem),
+  }));
+  const loud = problems.filter((problem) => !problem.quiet);
+  const paths = [...new Set(loud.map((problem) => problem.path))].filter((path) => path !== "");
+  const unknown = loud.filter((problem) => problem.path === "");
 
   const sources = (key: string, from: Layer[]) =>
     from.map((other) => ({ label: LABELS[other.id], value: draftOf(other, drafts)[key] }));
@@ -376,6 +394,7 @@ function Editor(props: {
   const context = {
     environment: snapshot.environment,
     shared: layer.id !== "user",
+    problems,
     reportInvalid,
     llm: {
       apiKey: llm["api-key"],
@@ -394,6 +413,31 @@ function Editor(props: {
     props.onChange(next);
   };
 
+  const goTo = (path: string) => {
+    const key = found.find((problem) => problem.path === path)?.key;
+    const position = sections.findIndex(({ keys }) => key !== undefined && keys.includes(key));
+    if (position < 0) return;
+    props.onQuery("");
+    props.onSection(position);
+    setTarget(path);
+  };
+  useEffect(() => {
+    if (target === null) return;
+    showField(target);
+    setTarget(null);
+  }, [target]);
+
+  const save = () => {
+    const first = blocking[0];
+    if (first) {
+      setAttempted(true);
+      goTo(first.path);
+    } else {
+      setAttempted(false);
+      props.onSave();
+    }
+  };
+
   return (
     <>
       <div className="settings">
@@ -406,7 +450,13 @@ function Editor(props: {
             onChange={(event) => props.onQuery(event.target.value)}
           />
           <SideNav
-            items={sections.map(({ title }, position) => ({ value: position, label: title }))}
+            items={sections.map(({ title, keys }, position) => ({
+              value: position,
+              label: title,
+              errors: paths.filter((path) =>
+                loud.some((problem) => problem.path === path && keys.includes(problem.key)),
+              ).length,
+            }))}
             value={query === "" ? section : null}
             onChange={(position) => {
               props.onQuery("");
@@ -423,6 +473,11 @@ function Editor(props: {
           {layer.error && (
             <Notice kind="danger" title="This file cannot be read">
               {layer.error}
+            </Notice>
+          )}
+          {unknown.length > 0 && (
+            <Notice kind="danger" title="This file has unknown settings">
+              {unknown.map(({ message }) => message).join(" ")}
             </Notice>
           )}
           <Form.Provider value={context}>
@@ -456,12 +511,8 @@ function Editor(props: {
         </main>
       </div>
       <footer>
-        <div className="problems" role="status">
-          {[...invalidInputs, ...problems].map(({ path, message }) => (
-            <p className="error" key={`${path} ${message}`}>
-              <strong>{path}</strong> {message}
-            </p>
-          ))}
+        <div className="problems">
+          <ErrorSummary items={paths.map((path) => ({ id: path, label: path }))} onSelect={goTo} />
         </div>
         <span>
           {changeCount === 0
@@ -469,21 +520,40 @@ function Editor(props: {
             : `${changeCount} unsaved ${changeCount === 1 ? "change" : "changes"}`}
         </span>
         <Button
-          disabled={(changeCount === 0 && invalidInputs.length === 0) || props.saving}
+          disabled={(changeCount === 0 && Object.keys(invalid).length === 0) || props.saving}
           onClick={props.onDiscard}
         >
           Discard
         </Button>
         <Button
           variant="primary"
-          disabled={changeCount === 0 || blocked || readOnly || props.saving}
-          onClick={props.onSave}
+          disabled={
+            (changeCount === 0 && Object.keys(invalid).length === 0) || readOnly || props.saving
+          }
+          onClick={save}
         >
           Save
         </Button>
       </footer>
     </>
   );
+}
+
+/** Opens what the field at `path`, or the closest one around it, is in and focuses it. */
+function showField(path: string) {
+  let closest: HTMLElement | null = null;
+  for (const element of document.querySelectorAll<HTMLElement>(".settings [data-path]")) {
+    const own = element.dataset.path!;
+    if (isWithin(path, own) && own.length > (closest?.dataset.path!.length ?? 0)) closest = element;
+  }
+  if (!closest) return;
+  for (let parent = closest.closest("details"); parent; parent = parent.parentElement?.closest("details") ?? null) {
+    parent.open = true;
+  }
+  closest.scrollIntoView?.({ block: "center" });
+  const control =
+    closest.querySelector<HTMLElement>("input, textarea, select") ?? closest.querySelector("button");
+  control?.focus({ preventScroll: true });
 }
 
 /** The keys of the section, or of all sections that match the search. */

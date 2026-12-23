@@ -14,6 +14,10 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Writes only the values you changed; comments and layout of the file stay.
 - The form is generated from `config/persuader.conf.schema.json`, so new options appear by themselves
   (under "Other" until `src/sections.ts` names them).
+- Mistakes are shown at their field; the bar at the bottom and the sections lead to them, and "Save"
+  goes to the first new one instead of writing the file. The checks (`src/validation.ts`, Zod) come
+  from the same schema, plus rules across keys that persuader checks when it starts. Mistakes that
+  were already in the file do not keep you from saving something else.
 - "Overridden by PERSUADER_..." refers to the environment of the app, which can differ from that of
   your terminal.
 

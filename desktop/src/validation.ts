@@ -1,0 +1,280 @@
+// Validation of the settings with Zod. The JSON Schema of the config stays the
+// only description of the values: it is turned into a Zod schema here. What
+// JSON Schema cannot express, such as rules across keys, is in `rules`; they
+// mirror the checks persuader makes when it starts.
+import { z } from "zod";
+import { isObject, merge, resolve, schema, type Json, type JsonObject, type Schema } from "./config";
+
+// The content security policy of the app forbids generated code.
+z.config({ jitless: true });
+
+export interface Problem {
+  /** Like the `path` of the fields: `llm.providers[1].name`. */
+  path: string;
+  /** The top-level key the problem is in; empty for unknown top-level keys. */
+  key: string;
+  message: string;
+  /** Nothing is set yet, as in every form that was just opened. */
+  missing: boolean;
+}
+
+type Type = NonNullable<Schema["type"]>;
+
+const TYPES: Record<Type, { base: () => z.ZodType; name: string }> = {
+  object: { base: () => z.looseObject({}), name: "an object" },
+  array: { base: () => z.array(z.any()), name: "a list" },
+  string: { base: () => z.string(), name: "text" },
+  boolean: { base: () => z.boolean(), name: "on or off" },
+  number: { base: () => z.number(), name: "a number" },
+  integer: { base: () => z.int(), name: "a whole number" },
+};
+
+const REQUIRED = "This is required.";
+
+const wrongType = (type: Type) => ({
+  error: (issue: { input?: unknown }) =>
+    issue.input === undefined ? REQUIRED : `Must be ${TYPES[type].name}.`,
+});
+
+const compiled = new WeakMap<Schema, z.ZodType>();
+
+/** The Zod schema of a node of the JSON Schema. */
+export function toZod(source: Schema): z.ZodType {
+  let result = compiled.get(source);
+  if (!result) {
+    result = build(resolve(source));
+    compiled.set(source, result);
+  }
+  return result;
+}
+
+function build(node: Schema): z.ZodType {
+  if (node.enum) {
+    return z.enum(node.enum, {
+      error: ({ input }) =>
+        input === undefined ? REQUIRED : `Must be one of ${node.enum!.join(", ")}.`,
+    });
+  }
+  switch (node.type) {
+    case "object":
+      return buildObject(node);
+    case "array":
+      return z.array(toZod(node.items ?? {}), wrongType("array"));
+    case "string": {
+      const text = z.string(wrongType("string"));
+      return node.pattern === undefined
+        ? text
+        : text.regex(new RegExp(node.pattern), node.patternErrorMessage ?? "Has the wrong format.");
+    }
+    case "boolean":
+      return z.boolean(wrongType("boolean"));
+    case "integer":
+    case "number": {
+      let number = node.type === "integer" ? z.int(wrongType("integer")) : z.number(wrongType("number"));
+      const { minimum, exclusiveMinimum, maximum } = node;
+      if (minimum !== undefined) number = number.min(minimum, `Must be at least ${minimum}.`);
+      if (exclusiveMinimum !== undefined) {
+        number = number.gt(exclusiveMinimum, `Must be greater than ${exclusiveMinimum}.`);
+      }
+      if (maximum !== undefined) number = number.max(maximum, `Must be at most ${maximum}.`);
+      return number;
+    }
+  }
+  return node.anyOf ? buildAlternatives(node.anyOf.map(resolve)) : z.any();
+}
+
+function buildObject(node: Schema): z.ZodType {
+  const required = new Set(node.required);
+  const shape = Object.fromEntries(
+    Object.entries(node.properties ?? {}).map(([key, property]) => [
+      key,
+      required.has(key) ? toZod(property) : toZod(property).optional(),
+    ]),
+  );
+  const { additionalProperties: others, propertyNames } = node;
+  const object =
+    others === false
+      ? z.strictObject(shape, {
+          error: (issue) => {
+            if (issue.code !== "unrecognized_keys") return wrongType("object").error(issue);
+            const keys = issue.keys.map((key) => `“${key}”`).join(", ");
+            return issue.keys.length === 1 ? `${keys} is not a known key.` : `${keys} are not known keys.`;
+          },
+        })
+      : z
+          .object(shape, wrongType("object"))
+          .catchall(typeof others === "object" ? toZod(others) : z.any());
+  const alternatives = (node.anyOf ?? []).flatMap((option) => option.required ?? []);
+  return object.superRefine(
+    (value, context) => {
+      if (typeof value !== "object" || value === null) return;
+      if (propertyNames) {
+        for (const name of Object.keys(value)) {
+          const message = nameProblem(node, name);
+          if (message) context.addIssue({ code: "custom", path: [name], message });
+        }
+      }
+      if (alternatives.length > 0 && !alternatives.some((key) => Object.hasOwn(value, key))) {
+        context.addIssue({
+          code: "custom",
+          path: [alternatives[0]!],
+          message: `Enter ${alternatives.join(" or ")}.`,
+        });
+      }
+    },
+    // Also when an entry has mistakes, to show all of them at once.
+    { when: () => true },
+  );
+}
+
+/** The mistakes of the alternative with the type of the value explain best what is wrong. */
+function buildAlternatives(options: Schema[]): z.ZodType {
+  return z.any().superRefine((value, context) => {
+    const option = options.find(({ type }) => type && TYPES[type].base().safeParse(value).success);
+    if (!option) {
+      const names = options.flatMap(({ type }) => (type ? [TYPES[type].name] : []));
+      context.addIssue({ code: "custom", message: `Must be ${names.join(" or ")}.` });
+      return;
+    }
+    for (const { path, message } of toZod(option).safeParse(value).error?.issues ?? []) {
+      context.addIssue({ code: "custom", path, message });
+    }
+  });
+}
+
+/** What is wrong with the name of an entry of `node`, a map such as `team.agents`. */
+export function nameProblem(node: Schema, name: string): string | null {
+  if (!node.propertyNames) return null;
+  return toZod(node.propertyNames).safeParse(name).error?.issues[0]?.message ?? null;
+}
+
+type Path = (string | number)[];
+type Report = (path: Path, message: string) => void;
+
+const objectAt = (value: Json | undefined, key: string): JsonObject => {
+  const child = isObject(value) ? value[key] : undefined;
+  return isObject(child) ? child : {};
+};
+const isBlank = (value: Json | undefined) =>
+  value === undefined || (typeof value === "string" && value.trim() === "");
+
+/** `TeamConfig::parse` in src/team/mod.rs; it only runs in team mode. */
+function teamRules(config: JsonObject, report: Report) {
+  const team = objectAt(config, "team");
+  if (team.enabled !== true) return;
+  // An incomplete lead is reported by the schema.
+  if (team.lead === undefined) report(["team", "lead", "prompt"], "Team mode needs a team lead.");
+  const agents = objectAt(team, "agents");
+  if (Object.keys(agents).length === 0) {
+    report(["team", "agents"], "Team mode needs at least one member.");
+  }
+  const lead = objectAt(team, "lead").name;
+  const leadName = typeof lead === "string" && !isBlank(lead) ? lead.trim() : "teamlead";
+  if (Object.hasOwn(agents, leadName)) {
+    report(["team", "agents", leadName], "The team lead already has this name.");
+  }
+}
+
+/** `McpServerConfig` in src/mcp/mod.rs and the manual endpoints in src/mcp/oauth.rs. */
+function mcpRules(config: JsonObject, report: Report) {
+  for (const [name, server] of Object.entries(objectAt(config, "mcp_servers"))) {
+    // With a command it is a stdio server and the other keys are ignored.
+    if (!isObject(server) || server.command !== undefined || server.url === undefined) continue;
+    const path = ["mcp_servers", name];
+    const { oauth } = server;
+    if (oauth === undefined || oauth === false) continue;
+    if (Object.keys(objectAt(server, "headers")).some((key) => key.toLowerCase() === "authorization")) {
+      report([...path, "oauth"], "Use either OAuth or an Authorization header.");
+    }
+    if ((server.type ?? server.transport) === "sse") {
+      report([...path, "oauth"], "OAuth does not work with the sse transport.");
+    }
+    if (!isObject(oauth)) continue;
+    const endpoints = ["authorization_endpoint", "token_endpoint"];
+    const missing = endpoints.filter((key) => isBlank(oauth[key]));
+    if (missing.length === 1) {
+      const other = endpoints.find((key) => key !== missing[0]);
+      report([...path, "oauth", missing[0]!], `Required together with ${other}.`);
+    }
+    if (missing.length === 0 && isBlank(oauth.client_id)) {
+      report([...path, "oauth", "client_id"], "Required when the endpoints are set.");
+    }
+  }
+}
+
+/** `SapAdtConfig::from_args` in src/mcp/sap_adt/mod.rs. */
+function sapRules(config: JsonObject, report: Report, environment: string[]) {
+  const sap = objectAt(config, "sap_adt");
+  if (sap.enabled !== true || config.mcp === false) return;
+  for (const key of ["url", "user"]) {
+    if (isBlank(sap[key]) && !environment.includes(`PERSUADER_SAP_ADT_${key.toUpperCase()}`)) {
+      report(["sap_adt", key], "Required when SAP ADT is on.");
+    }
+  }
+}
+
+/** The servers of `builtin_servers` in src/lsp/config.rs, which need no command. */
+export const BUILT_IN_LANGUAGE_SERVERS = [
+  "rust", "typescript", "abap", "python", "go", "c", "java", "csharp", "kotlin", "php", "ruby",
+  "lua", "bash", "zig", "swift", "haskell", "elixir", "dart", "scala", "ocaml", "cds", "svelte",
+  "yaml", "json", "css", "html", "terraform", "toml", "dockerfile",
+];
+
+/** `apply_config` in src/lsp/config.rs. */
+function lspRules(config: JsonObject, report: Report) {
+  if (config.lsp === false) return;
+  for (const [name, server] of Object.entries(objectAt(config, "lsp_servers"))) {
+    if (!isObject(server) || server.enabled === false) continue;
+    if (BUILT_IN_LANGUAGE_SERVERS.includes(name)) continue;
+    const path = ["lsp_servers", name];
+    if (server.command === undefined) report([...path, "command"], "A new server needs a command.");
+    if (server.extensions === undefined && server.file_names === undefined) {
+      report([...path, "extensions"], "A new server needs extensions or file_names.");
+    }
+  }
+}
+
+const rules = (environment: string[]) =>
+  z.any().superRefine((config: JsonObject, context) => {
+    const report: Report = (path, message) => context.addIssue({ code: "custom", path, message });
+    teamRules(config, report);
+    mcpRules(config, report);
+    sapRules(config, report, environment);
+    lspRules(config, report);
+  });
+
+const format = (path: PropertyKey[]): string =>
+  path.reduce<string>(
+    (text, part) =>
+      typeof part === "number" ? `${text}[${part + 1}]` : text ? `${text}.${String(part)}` : String(part),
+    "",
+  );
+
+function valueAt(value: Json | undefined, path: PropertyKey[]): Json | undefined {
+  return path.reduce<Json | undefined>((current, part) => {
+    if (Array.isArray(current)) return current[Number(part)];
+    return isObject(current) && Object.hasOwn(current, part) ? current[String(part)] : undefined;
+  }, value);
+}
+
+/** All mistakes of a whole config. `environment` names the variables that are set. */
+export function validate(config: JsonObject, environment: string[] = []): Problem[] {
+  return [toZod(schema), rules(environment)].flatMap((type) =>
+    (type.safeParse(config).error?.issues ?? []).map(({ path, message }) => ({
+      path: format(path),
+      key: String(path[0] ?? ""),
+      message,
+      missing: valueAt(config, path) === undefined,
+    })),
+  );
+}
+
+/** Problems of `config` on top of the files below it, as the CLI merges them. */
+export const problemsOf = (below: JsonObject, config: JsonObject, environment?: string[]): Problem[] =>
+  validate(merge(below, config) as JsonObject, environment);
+
+export const sameProblem = (a: Problem, b: Problem) => a.path === b.path && a.message === b.message;
+
+/** Whether `path` is `parent` or in it. Names may contain dots, so both are compared as text. */
+export const isWithin = (path: string, parent: string) =>
+  path === parent || path.startsWith(`${parent}.`) || path.startsWith(`${parent}[`);

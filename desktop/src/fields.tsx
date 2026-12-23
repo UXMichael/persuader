@@ -1,9 +1,8 @@
 // Form fields generated from the config schema. A field edits the value one
 // config file sets; `undefined` means the file does not set it and the value of
 // a lower layer or the default applies.
-import { Button, Disclosure, Input, Select, Textarea } from "@uxmichael/glut";
-import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import { ModelFields } from "./model";
+import { Badge, Button, Disclosure, FieldError, Input, Select, Textarea } from "@uxmichael/glut";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   describe,
   environmentVariable,
@@ -16,6 +15,14 @@ import {
   type JsonObject,
   type Schema,
 } from "./config";
+import { ModelFields } from "./model";
+import { isWithin, nameProblem, type Problem } from "./validation";
+
+/** A problem as the form shows it. */
+export interface FieldProblem extends Problem {
+  /** Only shown after the user was in the field: nobody has filled it in yet. */
+  quiet: boolean;
+}
 
 /** The same key in another config file. */
 export interface Source {
@@ -27,6 +34,8 @@ export interface FormContext {
   environment: string[];
   /** The file may be committed, so secrets do not belong there. */
   shared: boolean;
+  /** What is wrong; every field shows its own. */
+  problems: FieldProblem[];
   /** Reports text that is no valid value yet (null: resolved). */
   reportInvalid: (path: string, message: string | null) => void;
   /** What outside of the `llm` object decides about its model; for forms that show it. */
@@ -46,8 +55,13 @@ export interface LlmContext {
 export const Form = createContext<FormContext>({
   environment: [],
   shared: false,
+  problems: [],
   reportInvalid: () => {},
 });
+
+/** The attributes that connect a control to the frame around it. */
+const Attributes = createContext<{ "aria-describedby"?: string; "aria-invalid"?: true }>({});
+export const useAttributes = () => useContext(Attributes);
 
 export interface FieldProps {
   name: string;
@@ -106,6 +120,8 @@ function kindOf(node: Schema): Kind {
 }
 
 const NESTED: Kind[] = ["object", "map", "items", "strings"];
+/** Their entries show their own problems. */
+const WITH_FIELDS: Kind[] = [...NESTED, "oauth"];
 
 interface FrameProps extends Pick<FieldProps, "name" | "path" | "value" | "lower" | "upper"> {
   id: string;
@@ -116,13 +132,21 @@ interface FrameProps extends Pick<FieldProps, "name" | "path" | "value" | "lower
   /** What wins over the value besides `upper` and the environment. */
   overriding?: string;
   onReset?: () => void;
+  /** Leaves the problems of what is in the value to other fields. */
+  shallow?: boolean;
   children: ReactNode;
 }
 
 /** The label, origin and description around a control. */
 export function Frame(props: FrameProps) {
   const { id, name, path, node, kind, value, lower, upper, onReset, children } = props;
-  const { environment } = useContext(Form);
+  const { environment, problems } = useContext(Form);
+  const [visited, setVisited] = useState(false);
+  const shallow = props.shallow ?? WITH_FIELDS.includes(kind);
+  const messages = problems
+    .filter((problem) => (shallow ? problem.path === path : isWithin(problem.path, path)))
+    .filter((problem) => visited || !problem.quiet)
+    .map((problem) => problem.message);
   const inherited = firstSet(lower);
   const variable = environmentVariable(node);
   const overriding =
@@ -142,7 +166,14 @@ export function Frame(props: FrameProps) {
           : "not set";
 
   return (
-    <div className={`field field-${kind}`} data-path={path}>
+    <div
+      className={`field field-${kind}`}
+      data-path={path}
+      onBlur={(event) => {
+        // Fields in this one bubble, too.
+        if (event.target.closest("[data-path]") === event.currentTarget) setVisited(true);
+      }}
+    >
       <div className="field-head">
         {nested ? (
           <h3 className="title-3" id={id}>{name}</h3>
@@ -162,9 +193,42 @@ export function Frame(props: FrameProps) {
       <p className="description" id={`${id}-description`}>
         {props.description ?? describe(node)}
       </p>
-      {children}
+      <Attributes.Provider
+        value={{
+          "aria-describedby": messages.length > 0 ? `${id}-description ${id}-error` : `${id}-description`,
+          "aria-invalid": messages.length > 0 || undefined,
+        }}
+      >
+        {children}
+      </Attributes.Provider>
+      <div className="errors" id={`${id}-error`} role="status">
+        {[...new Set(messages)].map((message) => (
+          <FieldError key={message} id={`${id}-error-${message}`}>{message}</FieldError>
+        ))}
+      </div>
     </div>
   );
+}
+
+/** The problems of values that have no frame, such as entries of a list. */
+function Problems({ path, within }: { path: string; within?: boolean }) {
+  const { problems } = useContext(Form);
+  const id = useId();
+  return problems
+    .filter((problem) => !problem.quiet && (within ? isWithin(problem.path, path) : problem.path === path))
+    .map(({ path: at, message }) => (
+      <FieldError key={`${at} ${message}`} id={`${id}-${at}`}>
+        {at === path ? message : `${at.slice(path.length).replace(/^\./, "")}: ${message}`}
+      </FieldError>
+    ));
+}
+
+/** The number of problems in an entry, for its closed state. */
+function ProblemCount({ path }: { path: string }) {
+  const { problems } = useContext(Form);
+  const count = problems.filter((problem) => !problem.quiet && isWithin(problem.path, path)).length;
+  if (count === 0) return null;
+  return <Badge tone="danger">{count === 1 ? "1 error" : `${count} errors`}</Badge>;
 }
 
 /** One key with its label, description, origin and control. */
@@ -268,12 +332,13 @@ function Choice(props: {
   onChange: (value: Json | undefined) => void;
 }) {
   const { id, value, fallback, options, onChange } = props;
+  const attributes = useAttributes();
   const selected = options.findIndex(([option]) => option === value);
   const inherited = fallback === undefined ? "Not set" : `Not set (${show(fallback)})`;
   return (
     <Select
       id={id}
-      aria-describedby={`${id}-description`}
+      {...attributes}
       value={value === undefined ? "" : selected}
       onChange={(event) => {
         const index = event.target.value;
@@ -298,6 +363,7 @@ function NumberInput(props: {
   onChange: (value: Json | undefined) => void;
 }) {
   const { id, value, hint, onChange } = props;
+  const attributes = useAttributes();
   // Text that is no number is kept as a string, which validation reports.
   const parse = (text: string): Json | undefined => {
     const trimmed = text.trim();
@@ -309,7 +375,7 @@ function NumberInput(props: {
   return (
     <Input
       id={id}
-      aria-describedby={`${id}-description`}
+      {...attributes}
       className="number"
       inputMode="decimal"
       autoComplete="off"
@@ -338,11 +404,12 @@ function useSyncedText(
 }
 
 function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & { hint: string }) {
+  const attributes = useAttributes();
   const [revealed, setRevealed] = useState(false);
   const text = show(value);
   const common = {
     id,
-    "aria-describedby": `${id}-description`,
+    ...attributes,
     placeholder: hint,
     value: text,
     spellCheck: false,
@@ -380,6 +447,7 @@ function ListInput(props: {
   onChange: (value: Json | undefined) => void;
 }) {
   const { id, value, hint, onChange } = props;
+  const attributes = useAttributes();
   const parse = (text: string): Json | undefined => {
     const lines = text.split("\n").filter((line) => line.trim() !== "");
     return lines.length > 0 ? lines : undefined;
@@ -390,7 +458,7 @@ function ListInput(props: {
   return (
     <Textarea
       id={id}
-      aria-describedby={`${id}-description`}
+      {...attributes}
       rows={Math.min(8, Math.max(2, text.split("\n").length))}
       placeholder={hint || "One entry per line"}
       spellCheck={false}
@@ -405,6 +473,7 @@ function ListInput(props: {
 
 /** Any JSON, for values the schema does not describe further. */
 function JsonInput({ id, path, value, fallback, onChange }: ControlProps) {
+  const attributes = useAttributes();
   const { reportInvalid } = useContext(Form);
   const format = (value: Json | undefined) =>
     value === undefined ? "" : JSON.stringify(value, null, 2);
@@ -421,31 +490,27 @@ function JsonInput({ id, path, value, fallback, onChange }: ControlProps) {
     return () => reportInvalid(path, null);
   }, [path, error, reportInvalid]);
   return (
-    <>
-      <Textarea
-        code
-        id={id}
-        aria-describedby={`${id}-description`}
-        aria-invalid={error !== null}
-        rows={Math.min(14, Math.max(3, text.split("\n").length))}
-        placeholder={format(fallback) || "JSON"}
-        spellCheck={false}
-        value={text}
-        onChange={(event) => {
-          const text = event.target.value;
-          setText(text);
-          try {
-            const parsed = text.trim() === "" ? undefined : (JSON.parse(text) as Json);
-            setError(null);
-            setLast(parsed);
-            onChange(parsed);
-          } catch {
-            setError("is not valid JSON");
-          }
-        }}
-      />
-      {error && <p className="error">This is not valid JSON yet.</p>}
-    </>
+    <Textarea
+      code
+      id={id}
+      {...attributes}
+      rows={Math.min(14, Math.max(3, text.split("\n").length))}
+      placeholder={format(fallback) || "JSON"}
+      spellCheck={false}
+      value={text}
+      onChange={(event) => {
+        const text = event.target.value;
+        setText(text);
+        try {
+          const parsed = text.trim() === "" ? undefined : (JSON.parse(text) as Json);
+          setError(null);
+          setLast(parsed);
+          onChange(parsed);
+        } catch {
+          setError("This is not valid JSON yet.");
+        }
+      }}
+    />
   );
 }
 
@@ -491,12 +556,21 @@ function effective(value: Json | undefined, lower: Source[]): JsonObject {
 }
 
 /** Asks for a new, unused name. */
-function AddEntry({ taken, label, onAdd }: { taken: string[]; label: string; onAdd: (name: string) => void }) {
+function AddEntry(props: {
+  taken: string[];
+  label: string;
+  /** What is wrong with a name. */
+  check?: (name: string) => string | null;
+  onAdd: (name: string) => void;
+}) {
+  const { taken, label, check, onAdd } = props;
+  const id = useId();
   const [name, setName] = useState("");
   const trimmed = name.trim();
-  const exists = taken.includes(trimmed);
+  const error =
+    trimmed === "" ? null : taken.includes(trimmed) ? `${trimmed} already exists.` : (check?.(trimmed) ?? null);
   const add = () => {
-    if (trimmed === "" || exists) return;
+    if (trimmed === "" || error) return;
     onAdd(trimmed);
     setName("");
   };
@@ -504,28 +578,105 @@ function AddEntry({ taken, label, onAdd }: { taken: string[]; label: string; onA
     <div className="row add">
       <Input
         aria-label={label}
+        aria-describedby={error ? id : undefined}
+        aria-invalid={error !== null || undefined}
         placeholder={label}
         value={name}
         spellCheck={false}
         onChange={(event) => setName(event.target.value)}
         onKeyDown={(event) => event.key === "Enter" && add()}
       />
-      <Button disabled={trimmed === "" || exists} onClick={add}>
+      <Button disabled={trimmed === "" || error !== null} onClick={add}>
         Add
       </Button>
-      {exists && <span className="error">{trimmed} already exists.</span>}
+      {error && <FieldError id={id} role="status">{error}</FieldError>}
     </div>
   );
 }
 
-function Inherited({ names, onOverride }: { names: [string, string][]; onOverride?: (name: string) => void }) {
+/** Renames an entry when the user leaves the field, so its fields stay while typing. */
+function EntryName(props: {
+  name: string;
+  path: string;
+  taken: string[];
+  description: string;
+  check: (name: string) => string | null;
+  onRename: (name: string) => void;
+}) {
+  const { name, path, taken, description, check, onRename } = props;
+  const id = useId();
+  const [text, setText] = useState(name);
+  const form = useContext(Form);
+  const { problems, reportInvalid } = form;
+  const trimmed = text.trim();
+  const changed = trimmed !== name;
+  const error = !changed
+    ? null
+    : trimmed === ""
+      ? "This is required."
+      : taken.includes(trimmed)
+        ? `${trimmed} already exists.`
+        : check(trimmed);
+  useEffect(() => {
+    reportInvalid(path, error);
+    return () => reportInvalid(path, null);
+  }, [path, error, reportInvalid]);
+  // The mistake of the old name no longer matters once there is a new one.
+  const shown = changed
+    ? problems.filter((problem) => problem.path !== path || problem.message === error)
+    : problems;
+  const rename = () => {
+    if (changed && error === null) onRename(trimmed);
+  };
+  return (
+    <Form.Provider value={{ ...form, problems: shown }}>
+      <Frame
+        {...{ id, path, description, shallow: true, name: "name", node: {}, kind: "string" }}
+        value={name}
+        lower={[]}
+        upper={[]}
+      >
+        <NameInput id={id} value={text} onChange={setText} onDone={rename} />
+      </Frame>
+    </Form.Provider>
+  );
+}
+
+function NameInput(props: {
+  id: string;
+  value: string;
+  onChange: (text: string) => void;
+  onDone: () => void;
+}) {
+  const attributes = useAttributes();
+  return (
+    <Input
+      id={props.id}
+      {...attributes}
+      autoComplete="off"
+      spellCheck={false}
+      value={props.value}
+      onChange={(event) => props.onChange(event.target.value)}
+      onBlur={props.onDone}
+      onKeyDown={(event) => event.key === "Enter" && props.onDone()}
+    />
+  );
+}
+
+function Inherited(props: {
+  path: string;
+  names: [string, string][];
+  onOverride?: (name: string) => void;
+}) {
+  const { path, names, onOverride } = props;
   if (names.length === 0) return null;
   return (
     <ul className="inherited">
       {names.map(([name, label]) => (
-        <li key={name}>
+        <li key={name} data-path={`${path}.${name}`}>
           <span>
             <strong>{name}</strong> from {label}
+            <Problems within path={`${path}.${name}`} />
           </span>
           {onOverride && (
             <Button aria-label={`Override ${name}`} onClick={() => onOverride(name)}>Override</Button>
@@ -552,21 +703,53 @@ function inheritedNames(lower: Source[], own: JsonObject): [string, string][] {
 function ObjectMap({ path, node, value, lower, upper, onChange }: ControlProps) {
   const entries = isObject(value) ? value : {};
   const entry = node.additionalProperties as Schema;
-  const [added, setAdded] = useState<string | null>(null);
+  // Identifies the entries, so that one keeps its fields when it is renamed.
+  const keys = useRef(new Map<string, number>());
+  const next = useRef(0);
+  const keyOf = (name: string) => {
+    let key = keys.current.get(name);
+    if (key === undefined) keys.current.set(name, (key = next.current++));
+    return key;
+  };
+  const [added, setAdded] = useState<number | null>(null);
+  const check = (name: string) => nameProblem(node, name);
   const add = (name: string) => {
-    setAdded(name);
+    keys.current.delete(name);
+    setAdded(keyOf(name));
     onChange(setKey(value, name, {}));
+  };
+  const rename = (from: string, to: string) => {
+    keys.current.set(to, keyOf(from));
+    keys.current.delete(from);
+    onChange(
+      Object.fromEntries(Object.entries(entries).map(([name, item]) => [name === from ? to : name, item])),
+    );
   };
   return (
     <div className="entries">
-      <Inherited names={inheritedNames(lower, entries)} onOverride={add} />
+      <Inherited path={path} names={inheritedNames(lower, entries)} onOverride={add} />
       {Object.entries(entries).map(([name, item]) => (
         <Disclosure
           bare
-          key={name}
-          open={name === added || undefined}
-          summary={<strong>{name}</strong>}
+          key={keyOf(name)}
+          open={keyOf(name) === added || undefined}
+          summary={
+            <>
+              <strong>{name}</strong> <ProblemCount path={`${path}.${name}`} />
+            </>
+          }
         >
+          <div className="group entry-name">
+            <EntryName
+              key={name}
+              name={name}
+              path={`${path}.${name}`}
+              taken={Object.keys(entries)}
+              description={describe(resolve(node.propertyNames ?? {}))}
+              check={check}
+              onRename={(to) => rename(name, to)}
+            />
+          </div>
           <Properties
             {...{ id: "", kind: "object", fallback: undefined, secret: false }}
             name={name}
@@ -585,7 +768,7 @@ function ObjectMap({ path, node, value, lower, upper, onChange }: ControlProps) 
           </Button>
         </Disclosure>
       ))}
-      <AddEntry label="New name" taken={Object.keys(entries)} onAdd={add} />
+      <AddEntry label="New name" taken={Object.keys(entries)} check={check} onAdd={add} />
     </div>
   );
 }
@@ -608,8 +791,14 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
           bare
           key={index}
           open
-          summary={<strong>{(isObject(item) && show(item.name)) || `Entry ${index + 1}`}</strong>}
+          summary={
+            <>
+              <strong>{(isObject(item) && show(item.name)) || `Entry ${index + 1}`}</strong>{" "}
+              <ProblemCount path={`${path}[${index + 1}]`} />
+            </>
+          }
         >
+          <Problems path={`${path}[${index + 1}]`} />
           <Properties
             {...{ id: "", kind: "object", fallback: undefined, secret: false }}
             name={String(index + 1)}
@@ -636,11 +825,11 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
 }
 
 /** Names with text values: headers, environment variables. */
-function StringMap({ value, lower, onChange }: ControlProps) {
+function StringMap({ path, value, lower, onChange }: ControlProps) {
   const entries = isObject(value) ? value : {};
   return (
     <div className="entries">
-      <Inherited names={inheritedNames(lower, entries)} />
+      <Inherited path={path} names={inheritedNames(lower, entries)} />
       {Object.entries(entries).map(([name, item]) => (
         <div className="row pair" key={name}>
           <span className="pair-name">{name}</span>
@@ -653,6 +842,7 @@ function StringMap({ value, lower, onChange }: ControlProps) {
             onChange={(event) => onChange(setKey(value, name, event.target.value))}
           />
           <Button aria-label={`Remove ${name}`} onClick={() => onChange(orUnset(setKey(value, name, undefined)))}>Remove</Button>
+          <Problems path={`${path}.${name}`} />
         </div>
       ))}
       <AddEntry
@@ -667,6 +857,7 @@ function StringMap({ value, lower, onChange }: ControlProps) {
 /** `oauth`: on, off or an object with details. */
 function BooleanOrObject(props: ControlProps) {
   const { id, node, value, fallback, lower, upper, onChange } = props;
+  const attributes = useAttributes();
   const details = (node.anyOf ?? []).map(resolve).find((option) => option.properties);
   const custom = isObject(value);
   const inherited: ReactNode = fallback === undefined ? "Not set" : `Not set (${show(fallback)})`;
@@ -674,7 +865,7 @@ function BooleanOrObject(props: ControlProps) {
     <>
       <Select
         id={id}
-        aria-describedby={`${id}-description`}
+        {...attributes}
         value={value === undefined ? "" : custom ? "custom" : String(value)}
         onChange={(event) => {
           const choice = event.target.value;

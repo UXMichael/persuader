@@ -29,6 +29,8 @@
     "api-base": {
       "description": "Base URL of an OpenAI-compatible server; overrides llm.base_url. --api-base / PERSUADER_API_BASE.",
       "type": "string",
+      "pattern": "^\\s*https?://[^\\s/]+",
+      "patternErrorMessage": "Must be an address that starts with http:// or https://.",
       "examples": ["http://localhost:1234/v1"]
     },
 
@@ -296,6 +298,7 @@
         "agents": {
           "description": "Team members by name (letters, digits, _ and -). The lead and the other members see each name with its description.",
           "type": "object",
+          "propertyNames": { "$ref": "#/$defs/agent_name" },
           "additionalProperties": { "$ref": "#/$defs/team_agent" }
         }
       }
@@ -339,6 +342,8 @@
         "base_url": {
           "description": "Base URL of an OpenAI-compatible server. When set, all requests go here and provider auto-detection is skipped. Ollama listens on http://localhost:11434/v1, LM Studio on http://localhost:1234/v1. --api-base takes precedence.",
           "type": "string",
+          "pattern": "^\\s*https?://[^\\s/]+",
+          "patternErrorMessage": "Must be an address that starts with http:// or https://.",
           "examples": ["http://localhost:11434/v1", "http://localhost:1234/v1"]
         },
         "model_hint": {
@@ -406,7 +411,7 @@
             "required": ["name", "base_url"],
             "properties": {
               "name": { "description": "Provider name.", "type": "string" },
-              "base_url": { "description": "Base URL of the provider's API.", "type": "string" },
+              "base_url": { "description": "Base URL of the provider's API.", "type": "string", "pattern": "^\\s*https?://[^\\s/]+", "patternErrorMessage": "Must be an address that starts with http:// or https://." },
               "auth_header": {
                 "description": "Header carrying the API key.",
                 "type": "string",
@@ -502,6 +507,13 @@
       }
     },
 
+    "agent_name": {
+      "description": "Letters, digits, _ and -.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "patternErrorMessage": "May only contain letters, digits, _ and -."
+    },
+
     "team_lead": {
       "description": "The team lead: the agent you talk to, in the terminal and in ACP mode. It plans the work, asks the members and gives the final answer.",
       "type": "object",
@@ -510,12 +522,14 @@
       "properties": {
         "name": {
           "description": "Name the members know the lead by. Default: teamlead.",
-          "type": "string",
+          "$ref": "#/$defs/agent_name",
           "default": "teamlead"
         },
         "prompt": {
           "description": "Instructions for coordinating the team, added to the lead's system prompt.",
           "type": "string",
+          "pattern": "\\S",
+          "patternErrorMessage": "Must not be empty.",
           "examples": ["Let the architect plan larger changes, the coder implement them and the reviewer check the result before you answer."]
         },
         "model": {
@@ -542,6 +556,8 @@
         "prompt": {
           "description": "The member's role and instructions, added to its system prompt.",
           "type": "string",
+          "pattern": "\\S",
+          "patternErrorMessage": "Must not be empty.",
           "examples": ["You review changes for bugs and missing tests. Do not edit files."]
         },
         "model": {
@@ -573,6 +589,8 @@
         "url": {
           "description": "URL of the SAP system's HTTP(S) port (ICM), without a path. --sap-adt-url / PERSUADER_SAP_ADT_URL.",
           "type": "string",
+          "pattern": "^\\s*https?://[^\\s/]+",
+          "patternErrorMessage": "Must be an address that starts with http:// or https://.",
           "examples": ["https://sap.example.com:44300"]
         },
         "user": {
@@ -611,7 +629,7 @@
         "command": { "description": "Executable of a stdio server.", "type": "string", "examples": ["npx"] },
         "args": { "description": "Arguments of the stdio server.", "$ref": "#/$defs/string_list" },
         "env": { "description": "Environment variables for the stdio server.", "$ref": "#/$defs/string_map" },
-        "url": { "description": "URL of a remote server.", "type": "string", "examples": ["https://example.com/mcp"] },
+        "url": { "description": "URL of a remote server.", "type": "string", "pattern": "^\\s*https?://[^\\s/]+", "patternErrorMessage": "Must be an address that starts with http:// or https://.", "examples": ["https://example.com/mcp"] },
         "headers": { "description": "HTTP headers for the remote server, e.g. Authorization.", "$ref": "#/$defs/string_map" },
         "oauth": { "$ref": "#/$defs/mcp_oauth" },
         "type": {
@@ -640,11 +658,11 @@
           "properties": {
             "client_id": { "description": "Pre-registered OAuth client id; skips the metadata document and dynamic registration.", "type": "string" },
             "client_secret_env": { "description": "Name of the environment variable holding the client secret of client_id (secrets never go into the config).", "type": "string", "examples": ["MY_MCP_CLIENT_SECRET"] },
-            "client_metadata_url": { "description": "HTTPS URL of another Client ID Metadata Document (default: persuader's, https://uxmichael.github.io/persuader/oauth/client-metadata.json).", "type": "string" },
+            "client_metadata_url": { "description": "HTTPS URL of another Client ID Metadata Document (default: persuader's, https://uxmichael.github.io/persuader/oauth/client-metadata.json).", "type": "string", "pattern": "^\\s*https?://[^\\s/]+", "patternErrorMessage": "Must be an address that starts with http:// or https://." },
             "scopes": { "description": "Scopes to request, as a list or a space-separated string (default: chosen from the server metadata).", "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/string_list" }] },
             "redirect_port": { "description": "Loopback port of the redirect http://127.0.0.1:<port>/callback; 0 picks a free port.", "type": "integer", "minimum": 0, "maximum": 65535, "default": 33418 },
-            "authorization_endpoint": { "description": "Authorization endpoint of an OAuth 2.0 server that publishes no discovery metadata; needs token_endpoint and client_id.", "type": "string" },
-            "token_endpoint": { "description": "Token endpoint that goes with authorization_endpoint.", "type": "string" },
+            "authorization_endpoint": { "description": "Authorization endpoint of an OAuth 2.0 server that publishes no discovery metadata; needs token_endpoint and client_id.", "type": "string", "pattern": "^\\s*https?://[^\\s/]+", "patternErrorMessage": "Must be an address that starts with http:// or https://." },
+            "token_endpoint": { "description": "Token endpoint that goes with authorization_endpoint.", "type": "string", "pattern": "^\\s*https?://[^\\s/]+", "patternErrorMessage": "Must be an address that starts with http:// or https://." },
             "allow_private_addresses": { "description": "Allow discovered OAuth endpoints on private network addresses (an identity provider in the LAN).", "type": "boolean", "default": false }
           }
         }

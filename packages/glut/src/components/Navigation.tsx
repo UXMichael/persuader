@@ -53,16 +53,24 @@ export function NavBar<Value extends string | number>(props: NavBarProps<Value>)
   );
 }
 
+export interface SideNavItem<Value extends string | number> extends Choice<Value> {
+  /** How many mistakes the section has; shown when there are any. */
+  errors?: number;
+}
+
 export interface SideNavProps<Value extends string | number> {
-  items: readonly Choice<Value>[];
+  items: readonly SideNavItem<Value>[];
   /** The current section; null when none is, for example while searching. */
   value: Value | null;
   onChange: (value: Value) => void;
+  /** Reads the number of mistakes aloud. */
+  errorLabel?: (count: number) => string;
 }
 
 /** The sections of an area. Put it into a `<nav>` with a name. */
 export function SideNav<Value extends string | number>(props: SideNavProps<Value>) {
   const { items, value, onChange } = props;
+  const errorLabel = props.errorLabel ?? ((count) => (count === 1 ? "1 error" : `${count} errors`));
   return (
     <ul className="g-sidenav">
       {items.map((item) => (
@@ -73,6 +81,11 @@ export function SideNav<Value extends string | number>(props: SideNavProps<Value
             onClick={() => onChange(item.value)}
           >
             {item.label}
+            {!!item.errors && (
+              <span className="g-count" role="img" aria-label={errorLabel(item.errors)}>
+                {item.errors}
+              </span>
+            )}
           </button>
         </li>
       ))}

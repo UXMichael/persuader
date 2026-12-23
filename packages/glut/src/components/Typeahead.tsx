@@ -49,6 +49,8 @@ export interface TypeaheadProps {
   placeholder?: string;
   /** The id of a hint. */
   describedBy?: string;
+  /** The value is wrong; the reason belongs into the hint. */
+  invalid?: boolean;
   onFocus?: () => void;
   onChange: (value: string) => void;
   labels?: Partial<TypeaheadLabels>;
@@ -102,6 +104,7 @@ export function Typeahead(props: TypeaheadProps) {
         aria-controls={expanded ? `${id}-list` : undefined}
         aria-activedescendant={expanded && visible[marked] ? `${id}-${marked}` : undefined}
         aria-describedby={describedBy}
+        aria-invalid={props.invalid || undefined}
         autoComplete="off"
         spellCheck={false}
         placeholder={placeholder}
