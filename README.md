@@ -914,11 +914,11 @@ How it behaves:
   session, *Reject*) unless `--yes-always` or `--brave` is on. MCP servers the editor passes along
   (for example the IDE's own MCP server) are connected in addition to `mcp_servers`; a config
   entry with the same name wins.
+- The chat modes `code`, `ask` and `architect` are offered as session modes. In architect mode the
+  editor asks whether the editor model should implement the plan.
 - The model of a chat can be changed in editors that support session config options; offered are
   the configured model and the models described in the
   [model library](#model-library-provider-profiles-own-models-and-prices). The choice lasts for that chat and changes no config file.
-- The chat modes `code`, `ask` and `architect` are offered as session modes. In architect mode the
-  editor asks whether the editor model should implement the plan.
 - In [team mode](#team-mode) every session gets its own team. The members' work shows up as the
   agent's thoughts, and their tool calls ask for approval in the editor like the lead's.
 - Clients can list, add, protect and drop the files in the chat with the extension methods
