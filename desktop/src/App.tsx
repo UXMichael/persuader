@@ -9,6 +9,7 @@ import {
   loadConfig,
   loadSettings,
   saveConfig,
+  type ApprovalRules,
   type Layer,
   type LayerId,
   type LoadedSettings,
@@ -215,6 +216,23 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     setRevision((current) => current + 1);
   };
 
+  /** Adds the rule to the draft of the user config; the user checks and saves it. */
+  const addRule = ({ tools, allow_commands }: ApprovalRules) => {
+    const user = layers.find(({ id }) => id === "user");
+    if (!user) return;
+    const draft = draftOf(user, drafts);
+    const old = isObject(draft.approvals) ? draft.approvals : {};
+    const commands = Array.isArray(old.allow_commands) ? old.allow_commands : [];
+    const approvals: JsonObject = { ...old };
+    if (tools) approvals.tools = { ...(isObject(old.tools) ? old.tools : {}), ...tools };
+    if (allow_commands) approvals.allow_commands = [...new Set([...commands, ...allow_commands])];
+    setDrafts((current) => ({ ...current, user: { ...draft, approvals } }));
+    setLayerId("user");
+    setPage("approvals");
+    setQuery("");
+    setView("settings");
+  };
+
   return (
     <SettingsProvider value={app}>
     <div className="app g-root">
@@ -291,7 +309,14 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
       )}
       <SettingsError />
       {project && (
-        <ChatView key={project} agent={agent} library={library} project={project} hidden={!chatting} />
+        <ChatView
+          key={project}
+          agent={agent}
+          library={library}
+          project={project}
+          hidden={!chatting}
+          onAddRule={addRule}
+        />
       )}
       {project && (
         <KnowledgeView key={`knowledge ${project}`} agent={agent} hidden={area !== "knowledge"} />

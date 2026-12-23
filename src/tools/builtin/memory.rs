@@ -198,6 +198,7 @@ mod tests {
             memory: Some(&store),
             rag: None,
             agent_tools: false,
+            can_edit: false,
             skills: None,
         };
         assert!(ReadMemory.available(&context));

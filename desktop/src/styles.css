@@ -144,6 +144,10 @@ body {
   margin: 0 auto var(--space-4);
 }
 
+.approval > * {
+  width: 100%;
+}
+
 .messages > .g-message {
   max-width: 760px;
 }
@@ -187,23 +191,16 @@ body {
   background: var(--surface);
 }
 
-.approval > *,
+.approval > * {
+  margin-bottom: 0;
+}
+
 .composer > * {
   margin-bottom: var(--space-3);
 }
 
-.approval > :last-child,
 .composer > :last-child {
   margin-bottom: 0;
-}
-
-.approval h3 {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.approval pre {
-  max-height: 30vh;
 }
 
 .mode {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::llm::MockBackend;
 use crate::llm::models::ModelSettings;
-use crate::tools::{DenyTools, TOOL_DECLINED, ToolApprover, ToolExecutor};
+use crate::tools::{DenyTools, Question, TOOL_DECLINED, ToolApprover, ToolExecutor};
 use async_trait::async_trait;
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -10,11 +10,7 @@ struct AllowTools;
 
 #[async_trait]
 impl ToolApprover for AllowTools {
-    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
-        true
-    }
-
-    async fn approve_command(&self, _command: &str) -> bool {
+    async fn approve(&self, _question: Question<'_>) -> bool {
         true
     }
 }
@@ -999,12 +995,8 @@ struct CountingApprover(Arc<Mutex<usize>>);
 
 #[async_trait]
 impl ToolApprover for CountingApprover {
-    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+    async fn approve(&self, _question: Question<'_>) -> bool {
         *self.0.lock().unwrap() += 1;
-        true
-    }
-
-    async fn approve_command(&self, _command: &str) -> bool {
         true
     }
 }
@@ -1353,4 +1345,149 @@ fn with_agent_tools_the_model_runs_commands_instead_of_suggesting_them() {
     // Without tool calls the model can only suggest.
     coder.max_tool_calls = 0;
     assert!(system(&coder).contains("suggest any shell commands"));
+}
+
+/// Answers every edit question and counts them.
+struct EditApprover {
+    allow: bool,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl ToolApprover for EditApprover {
+    async fn approve(&self, question: Question<'_>) -> bool {
+        let crate::tools::About::Edit(edit) = question.about else {
+            return false;
+        };
+        self.asked.lock().unwrap().push(edit.diff());
+        self.allow
+    }
+}
+
+fn edit_calls(calls: &[(&str, serde_json::Value)]) -> LlmResponse {
+    LlmResponse {
+        tool_calls: calls
+            .iter()
+            .enumerate()
+            .map(|(index, (name, arguments))| ToolCallRequest {
+                id: format!("call_{index}"),
+                name: name.to_string(),
+                arguments: arguments.to_string(),
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn edit_coder(
+    backend: Arc<MockBackend>,
+    allow: bool,
+) -> (tempfile::TempDir, Coder, Arc<Mutex<Vec<String>>>) {
+    let temp = tempfile::tempdir().unwrap();
+    gix::init(temp.path()).unwrap();
+    fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    fs::write(temp.path().join(".gitignore"), "local.txt\n").unwrap();
+    let repo = GitRepo::discover(temp.path()).unwrap();
+    let files = [temp.path().join("main.rs"), temp.path().join(".gitignore")];
+    repo.commit(&files, "start").unwrap();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", Some("diff")),
+        Box::new(backend),
+        Some(repo),
+    );
+    coder.stream = false;
+    coder.agent_tools = true;
+    coder.git_commit_verify = false;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    coder.tools.approver = Box::new(EditApprover {
+        allow,
+        asked: asked.clone(),
+    });
+    (temp, coder, asked)
+}
+
+#[tokio::test]
+async fn edits_by_tools_are_one_commit_and_one_undo_step() {
+    use serde_json::json;
+    let backend = Arc::new(MockBackend::with_responses([
+        edit_calls(&[
+            ("edit_file", json!({"path": "main.rs", "old_text": "old", "new_text": "mid"})),
+            ("write_file", json!({"path": "src/new.rs", "content": "new\n"})),
+        ]),
+        edit_calls(&[
+            ("edit_file", json!({"path": "main.rs", "old_text": "mid", "new_text": "new"})),
+            ("write_file", json!({"path": "local.txt", "content": "secret\n"})),
+        ]),
+        text_reply("Done."),
+        text_reply("feat: rename"), // the commit message
+    ]));
+    let (temp, mut coder, asked) = edit_coder(backend.clone(), true);
+    let root = temp.path().to_path_buf();
+    let start = coder.repo.as_ref().unwrap().last_commit().unwrap();
+    coder.send("rename it").await.unwrap();
+
+    assert_eq!(asked.lock().unwrap().len(), 4);
+    assert!(asked.lock().unwrap()[0].contains("-fn old() {}\n+fn mid() {}"));
+    let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    assert_eq!(read("main.rs"), "fn new() {}\n");
+    assert_eq!(read("src/new.rs"), "new\n");
+    let repo = coder.repo.as_ref().unwrap();
+    assert_ne!(repo.last_commit().unwrap(), start);
+    let tracked = repo.tracked_files().unwrap();
+    assert!(tracked.contains(&PathBuf::from("src/new.rs")), "{tracked:?}");
+    assert!(!tracked.contains(&PathBuf::from("local.txt")), "ignored files stay out");
+    let results: Vec<String> = backend.requests.lock().unwrap()[1]
+        .iter()
+        .filter(|message| message.role == "tool")
+        .map(|message| message.content.clone())
+        .collect();
+    assert_eq!(results, ["Changed main.rs.", "Created src/new.rs."]);
+
+    let change = coder.undo(None).unwrap();
+    assert_eq!(change.files, ["local.txt", "main.rs", "src/new.rs"]);
+    assert!(change.commit.is_some());
+    assert_eq!(read("main.rs"), "fn old() {}\n");
+    assert!(!root.join("src/new.rs").exists() && !root.join("local.txt").exists());
+    assert_eq!(coder.repo.as_ref().unwrap().last_commit().unwrap(), start);
+    assert!(coder.last_change().is_none());
+}
+
+#[tokio::test]
+async fn declined_and_impossible_edits_change_nothing() {
+    use serde_json::json;
+    let backend = Arc::new(MockBackend::with_responses([
+        edit_calls(&[
+            ("write_file", json!({"path": "main.rs", "content": "x"})),
+            ("write_file", json!({"path": "notes.md", "content": "x"})),
+            ("write_file", json!({"path": "../x", "content": "x"})),
+        ]),
+        text_reply("ok"),
+        edit_calls(&[("write_file", json!({"path": "main.rs", "content": "x"}))]),
+        text_reply("ok"),
+    ]));
+    let (temp, mut coder, asked) = edit_coder(backend.clone(), false);
+    fs::write(temp.path().join("notes.md"), "mine").unwrap();
+    coder.add_file("notes.md", true);
+    coder.send("go").await.unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let results: Vec<String> = backend.requests.lock().unwrap()[1]
+        .iter()
+        .filter(|message| message.role == "tool")
+        .map(|message| message.content.clone())
+        .collect();
+    assert_eq!(results[0], TOOL_DECLINED);
+    assert!(results[1].contains("read-only"), "{}", results[1]);
+    assert!(results[2].contains("outside the project"), "{}", results[2]);
+    assert!(coder.last_change().is_none());
+
+    // Answering does not change files, whatever the model calls.
+    coder.chat_mode = "ask".to_string();
+    coder.send("go").await.unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let main = fs::read_to_string(temp.path().join("main.rs")).unwrap();
+    assert_eq!(main, "fn old() {}\n");
+    let offered = backend.tool_requests.lock().unwrap();
+    let has_edit = |tools: &[ToolSpec]| tools.iter().any(|tool| tool.name == "edit_file");
+    assert!(has_edit(&offered[0]) && !has_edit(&offered[2]));
 }

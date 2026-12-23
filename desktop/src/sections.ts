@@ -125,16 +125,29 @@ const named: Page[] = [
     ],
   },
   {
-    id: "approvals",
-    title: "Approvals and testing",
+    id: "testing",
+    title: "Testing",
     group: "Project",
-    description: "What needs your consent and how changes are checked.",
+    description: "How changes are checked.",
+    parts: [{ title: "Tests", keys: ["auto-test", "test-cmd", "dry-run"] }],
+  },
+  {
+    id: "approvals",
+    title: "Tools and approvals",
+    group: "Agents and tools",
+    description: "What the agent may do on its own, what needs your consent and what is off limits.",
     parts: [
+      { title: "Tools", keys: ["agent-tools", "max-tool-calls"] },
+      { keys: ["approvals.tools"] },
       {
-        title: "Approvals",
-        keys: ["yes-always", "brave", "suggest-shell-commands", "agent-tools", "max-tool-calls", "dry-run"],
+        title: "Commands",
+        keys: ["approvals.allow_commands", "approvals.deny_commands", "suggest-shell-commands"],
       },
-      { title: "Tests", keys: ["auto-test", "test-cmd"] },
+      {
+        title: "Without questions",
+        description: "Both answer every question about tools with yes, except for commands and tools set to ask.",
+        keys: ["yes-always", "brave"],
+      },
     ],
   },
   {

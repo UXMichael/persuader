@@ -12,7 +12,9 @@
 //!   [`CoderObserver`]; warnings go to stderr, which editors keep in their
 //!   agent logs.
 //! - External (MCP) tool calls are approved in the editor through
-//!   `session/request_permission`, unless `--yes-always` or `--brave` is on.
+//!   `session/request_permission`, unless the user's rules (`approvals`),
+//!   `--yes-always` or `--brave` decide. The question carries the kind of the
+//!   call and, for an edit, its diff.
 //! - MCP servers the editor passes in `session/new` are connected in
 //!   addition to `[mcp_servers]` from the config (config entries win on a
 //!   name clash).
@@ -63,7 +65,9 @@ use crate::llm::models::ModelSettings;
 use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::mcp::project::{Choice, FILE, ProjectMcp, ProjectServer};
 use crate::repo::GitRepo;
-use crate::tools::{TOOL_DECLINED, ToolApprover};
+use crate::tools::approvals::patterns_for;
+use crate::tools::builtin::edit;
+use crate::tools::{About, Question, TOOL_DECLINED, ToolApprover};
 use crate::utils::model_path;
 use persuader_models::library::Library;
 use rpc::{Connection, METHOD_NOT_FOUND, RESOURCE_NOT_FOUND, RpcError};
@@ -806,7 +810,7 @@ async fn prompt(
             }
             coder.notices.clear();
             let running = std::mem::take(&mut *session.updates.running());
-            for id in running {
+            for RunningCall { id, .. } in running {
                 session.updates.update(json!({
                     "sessionUpdate": "tool_call_update",
                     "toolCallId": id,
@@ -875,6 +879,13 @@ async fn run_turn(
     result
 }
 
+struct RunningCall {
+    id: String,
+    /// Whether the call itself is an edit, which then shows the change.
+    is_edit: bool,
+    diff: Option<Value>,
+}
+
 /// Sends a session's updates to the editor and asks it for permissions.
 struct SessionUpdates {
     connection: Arc<Connection>,
@@ -884,7 +895,7 @@ struct SessionUpdates {
     next_tool_call: AtomicU64,
     /// ACP ids of the running tool calls, innermost last: a team lead's
     /// `team_ask` runs while the member's own tool calls start and end.
-    running_tool_calls: Mutex<Vec<String>>,
+    running_tool_calls: Mutex<Vec<RunningCall>>,
     auto_approve: bool,
     /// Tools the user allowed for the rest of the session.
     always_allowed: Mutex<HashSet<String>>,
@@ -922,7 +933,7 @@ impl SessionUpdates {
         format!("{kind}-{number}")
     }
 
-    fn running(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+    fn running(&self) -> std::sync::MutexGuard<'_, Vec<RunningCall>> {
         self.running_tool_calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -930,7 +941,7 @@ impl SessionUpdates {
 
     /// ACP id of the tool call that needs approval.
     fn asking_id(&self) -> String {
-        let running = self.running().last().cloned();
+        let running = self.running().last().map(|call| call.id.clone());
         running.unwrap_or_else(|| self.new_id("tool"))
     }
 
@@ -946,10 +957,12 @@ impl SessionUpdates {
         }));
         let allowed = self
             .ask(
-                &id,
-                "Implement this plan with the editor model",
-                Value::Null,
-                false,
+                json!({
+                    "toolCallId": id,
+                    "title": "Implement this plan with the editor model",
+                    "kind": "edit",
+                }),
+                None,
             )
             .await
             .is_some();
@@ -961,24 +974,17 @@ impl SessionUpdates {
         allowed
     }
 
-    /// Asks for a permission. Returns the chosen option id when
+    /// Asks for a permission. `always` names the option that also allows later
+    /// calls of this session. Returns the chosen option id when
     /// the user allowed it, `None` when they rejected or cancelled.
-    async fn ask(
-        &self,
-        tool_call_id: &str,
-        title: &str,
-        raw_input: Value,
-        offer_always: bool,
-    ) -> Option<String> {
+    async fn ask(&self, tool_call: Value, always: Option<&str>) -> Option<String> {
         let mut options =
             vec![json!({"optionId": "allow_once", "name": "Allow", "kind": "allow_once"})];
-        if offer_always {
-            options.push(
-                json!({"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"}),
-            );
+        if let Some(name) = always {
+            options.push(json!({"optionId": "allow_always", "name": name, "kind": "allow_always"}));
         }
         options.push(json!({"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}));
-        self.request_permission(tool_call_id, title, raw_input, Value::Array(options))
+        self.request_permission(tool_call, Value::Array(options))
             .await
             .filter(|option| option.starts_with("allow"))
     }
@@ -1006,7 +1012,15 @@ impl SessionUpdates {
             {"optionId": "reject_always", "name": "Never start", "kind": "reject_always"},
         ]);
         let answer = self
-            .request_permission(&id, &title, server.definition.clone(), options)
+            .request_permission(
+                json!({
+                    "toolCallId": id,
+                    "title": title,
+                    "kind": "execute",
+                    "rawInput": server.definition,
+                }),
+                options,
+            )
             .await;
         let choice = match answer.as_deref() {
             Some("allow_once") => Choice::Allow,
@@ -1024,17 +1038,7 @@ impl SessionUpdates {
     }
 
     /// Sends `session/request_permission`; returns the chosen option.
-    async fn request_permission(
-        &self,
-        tool_call_id: &str,
-        title: &str,
-        raw_input: Value,
-        options: Value,
-    ) -> Option<String> {
-        let mut tool_call = json!({"toolCallId": tool_call_id, "title": title});
-        if !raw_input.is_null() {
-            tool_call["rawInput"] = raw_input;
-        }
+    async fn request_permission(&self, tool_call: Value, options: Value) -> Option<String> {
         let answer = self
             .connection
             .request(
@@ -1057,6 +1061,7 @@ fn tool_kind(name: &str) -> &'static str {
     match name {
         "read_file" => "read",
         "find_files" | "search_text" | "semantic_search" => "search",
+        "edit_file" | "write_file" => "edit",
         "run_command" => "execute",
         "fetch_url" => "fetch",
         _ => "other",
@@ -1065,6 +1070,11 @@ fn tool_kind(name: &str) -> &'static str {
 
 fn raw_input(arguments: &str) -> Value {
     serde_json::from_str(arguments).unwrap_or_else(|_| Value::String(arguments.to_string()))
+}
+
+/// A change of a file as ACP tool call content.
+fn diff(path: &Path, old: Option<&str>, new: &str) -> Value {
+    json!({"type": "diff", "path": path.to_string_lossy(), "oldText": old, "newText": new})
 }
 
 fn preview(text: &str) -> String {
@@ -1105,33 +1115,44 @@ impl CoderObserver for SessionUpdates {
             "status": "pending",
             "rawInput": raw_input(&call.arguments),
         }));
-        self.running().push(id);
+        self.running().push(RunningCall {
+            id,
+            is_edit: edit::is_edit(&call.name),
+            diff: None,
+        });
     }
 
     fn tool_result(&self, _call: &ToolCallRequest, output: &str) {
-        let Some(id) = self.running().pop() else {
+        let Some(RunningCall { id, diff, .. }) = self.running().pop() else {
             return;
         };
         let failed = output == TOOL_DECLINED || output.starts_with("Error:");
+        let text = json!({"type": "content", "content": {"type": "text", "text": preview(output)}});
+        let content: Vec<Value> = diff.into_iter().chain([text]).collect();
         self.update(json!({
             "sessionUpdate": "tool_call_update",
             "toolCallId": id,
             "status": if failed { "failed" } else { "completed" },
-            "content": [{"type": "content", "content": {"type": "text", "text": preview(output)}}],
+            "content": content,
         }));
     }
 
     fn file_edit(&self, path: &Path, old: Option<&str>, new: &str) {
+        let change = diff(path, old, new);
+        // An edit tool shows its change itself, together with the result.
+        if let Some(call) = self.running().last_mut().filter(|call| call.is_edit) {
+            call.diff = Some(change);
+            return;
+        }
         let relative = model_path(path.strip_prefix(&self.root).unwrap_or(path));
-        let path = path.to_string_lossy();
         self.update(json!({
             "sessionUpdate": "tool_call",
             "toolCallId": self.new_id("edit"),
             "title": format!("Edit {relative}"),
             "kind": "edit",
             "status": "completed",
-            "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}],
-            "locations": [{"path": path}],
+            "content": [change],
+            "locations": [{"path": path.to_string_lossy()}],
         }));
     }
 }
@@ -1139,54 +1160,68 @@ impl CoderObserver for SessionUpdates {
 /// Approves tool calls through the editor.
 struct EditorApprover(Arc<SessionUpdates>);
 
+/// What "Always allow" for edits is remembered as; no tool has this name.
+const ALL_EDITS: &str = "edits of files";
+
 #[async_trait]
 impl ToolApprover for EditorApprover {
-    async fn approve(&self, server_tool: &str, args: &str) -> bool {
+    async fn approve(&self, question: Question<'_>) -> bool {
         let updates = &self.0;
-        if updates.auto_approve
-            || updates
+        let always_allowed = || {
+            updates
                 .always_allowed
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .contains(server_tool)
+        };
+        // What "Always allow" covers, and the name of that option. Neither it
+        // nor `auto_approve` covers commands.
+        let (title, kind, always) = match question.about {
+            About::Tool(label) => (
+                format!("Tool call: {label}"),
+                tool_kind(label.split(' ').next().unwrap_or(label)),
+                Some((label, "Always allow")),
+            ),
+            // Some editors show only the title.
+            About::Command(command) => (format!("Run command: {command}"), "execute", None),
+            About::Edit(edit) => (
+                format!("Edit {}", edit.shown),
+                "edit",
+                (!edit.sensitive).then_some((ALL_EDITS, "Allow all edits")),
+            ),
+        };
+        let is_command = matches!(question.about, About::Command(_));
+        if (updates.auto_approve && !question.required && !is_command)
+            || always.is_some_and(|(key, _)| always_allowed().contains(key))
         {
             return true;
         }
-        match updates
-            .ask(
-                &updates.asking_id(),
-                &format!("Tool call: {server_tool}"),
-                raw_input(args),
-                true,
-            )
-            .await
-            .as_deref()
-        {
-            Some("allow_always") => {
-                updates
-                    .always_allowed
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(server_tool.to_string());
-                true
-            }
-            Some(_) => true,
-            None => false,
+        let mut tool_call = json!({
+            "toolCallId": updates.asking_id(),
+            "title": title,
+            "kind": kind,
+            "rawInput": raw_input(question.args),
+        });
+        if let About::Edit(edit) = question.about {
+            tool_call["content"] = json!([diff(&edit.path, edit.old.as_deref(), &edit.new)]);
+            tool_call["locations"] = json!([{"path": edit.path.to_string_lossy()}]);
         }
-    }
-
-    /// Neither `auto_approve` nor "Always allow" covers commands.
-    async fn approve_command(&self, command: &str) -> bool {
-        self.0
-            .ask(
-                &self.0.asking_id(),
-                // Some editors show only the title.
-                &format!("Run command: {command}"),
-                json!({ "command": command }),
-                false,
-            )
-            .await
-            .is_some()
+        // The rule that would answer this question, for a client that can
+        // change the config.
+        let rule = match question.about {
+            About::Tool(label) if !question.required => json!({"tools": {label: "always"}}),
+            About::Command(command) => json!({"allow_commands": patterns_for(command)}),
+            _ => Value::Null,
+        };
+        if rule["tools"].is_object() || rule["allow_commands"][0].is_string() {
+            tool_call["_meta"] = json!({"persuader": {"approvals": rule}});
+        }
+        let answer = updates
+            .ask(tool_call, always.map(|(_, name)| name))
+            .await;
+        if let (Some("allow_always"), Some((key, _))) = (answer.as_deref(), always) {
+            always_allowed().insert(key.to_string());
+        }
+        answer.is_some()
     }
 }
 

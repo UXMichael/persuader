@@ -31,7 +31,8 @@ use crate::prompts::{
 };
 use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
-use crate::tools::{ToolContext, Toolbox};
+use crate::tools::builtin::edit::{self, Edit};
+use crate::tools::{Decision, ToolContext, Toolbox};
 use crate::utils::{estimate_tokens, model_path, resolve_path};
 use similar::TextDiff;
 
@@ -249,6 +250,18 @@ pub struct Coder {
     pub team_prompt: String,
     /// The edits of this session that can be undone.
     pub undo_log: undo::UndoLog,
+    /// What the edit tools wrote and nobody has committed yet.
+    tool_edits: ToolEdits,
+}
+
+/// Edits of the tools are committed together at the end of an answer: a commit
+/// (and its message from the model) for every small edit would be too much.
+#[derive(Default)]
+struct ToolEdits {
+    /// Files to commit.
+    files: Vec<PathBuf>,
+    /// The undo step they belong to.
+    step: Option<u64>,
 }
 
 impl Coder {
@@ -311,6 +324,7 @@ impl Coder {
             rag_warned: false,
             team_prompt: String::new(),
             undo_log: undo::UndoLog::default(),
+            tool_edits: ToolEdits::default(),
         }
     }
 
@@ -628,6 +642,8 @@ impl Coder {
     }
 
     pub async fn send(&mut self, user_text: &str) -> Result<String> {
+        // Left over from an answer that was cancelled.
+        self.commit_tool_edits().await;
         self.pending_shell_commands.clear();
         self.last_diff.clear();
         self.turn_files = std::mem::take(&mut self.new_files);
@@ -689,7 +705,7 @@ impl Coder {
                 }
                 _ => None,
             };
-            match changes.and_then(|changes| self.write_changes(changes)) {
+            match changes.and_then(|changes| self.write_changes(changes, false)) {
                 Ok(changed) => {
                     if self.auto_commits && !self.dry_run && !changed.is_empty() {
                         self.auto_commit(&changed, user_text).await?;
@@ -1031,6 +1047,7 @@ impl Coder {
             memory: self.memory.as_ref(),
             rag: self.rag.as_ref(),
             agent_tools: self.agent_tools,
+            can_edit: self.chat_mode == "code",
             skills: self.skills.as_ref(),
         });
         if self.compact_tool_specs {
@@ -1110,7 +1127,13 @@ impl Coder {
         }
     }
 
-    async fn complete(&mut self, mut messages: Vec<ChatMessage>) -> Result<LlmResponse> {
+    async fn complete(&mut self, messages: Vec<ChatMessage>) -> Result<LlmResponse> {
+        let result = self.complete_with_tools(messages).await;
+        self.commit_tool_edits().await;
+        result
+    }
+
+    async fn complete_with_tools(&mut self, mut messages: Vec<ChatMessage>) -> Result<LlmResponse> {
         let mut calls_made = 0;
         let mut memory_writes = 0;
         let mut shrinks = 0;
@@ -1254,6 +1277,10 @@ impl Coder {
                         memory_writes += 1;
                     }
                     calls_made += 1;
+                    if call.name == crate::team::TOOL {
+                        // The member's edits are steps and commits of their own.
+                        self.commit_tool_edits().await;
+                    }
                     let context = ToolContext {
                         offload: &self.offload,
                         lsp: self.lsp.as_deref(),
@@ -1261,6 +1288,7 @@ impl Coder {
                         memory: self.memory.as_ref(),
                         rag: self.rag.as_ref(),
                         agent_tools: self.agent_tools,
+                        can_edit: self.chat_mode == "code",
                         skills: self.skills.as_ref(),
                     };
                     let title = self.tools.title(call);
@@ -1268,7 +1296,14 @@ impl Coder {
                         Some(observer) => observer.tool_call(call, &title),
                         None => terminal::show_call(call, &title),
                     }
-                    let output = self.tools.call(&context, call).await;
+                    let output = if edit::is_edit(&call.name)
+                        && context.agent_tools
+                        && context.can_edit
+                    {
+                        self.edit_with_tool(call).await
+                    } else {
+                        self.tools.call(&context, call).await
+                    };
                     match &self.observer {
                         Some(observer) => observer.tool_result(call, &output),
                         None => terminal::show_result(call, &output),
@@ -1313,16 +1348,13 @@ impl Coder {
         if self.chat_mode != "code" || text.trim().is_empty() {
             return None;
         }
-        let request = self
-            .messages
-            .iter()
-            .rev()
-            .find(|message| message.role == "user")
-            .map(|message| message.content.clone())
-            .unwrap_or_default();
+        let request = self.last_request();
         let result = match self.plan_changes(text) {
             Ok(changes) if changes.is_empty() => return None,
-            Ok(changes) => self.write_changes(changes),
+            Ok(changes) => {
+                self.commit_tool_edits().await;
+                self.write_changes(changes, false)
+            }
             Err(error) => Err(error),
         };
         match result {
@@ -1351,6 +1383,87 @@ impl Coder {
                     .trim_end()
                     .replace("{error}", &format!("{error:#}")),
             ),
+        }
+    }
+
+    /// The user's latest message.
+    fn last_request(&self) -> String {
+        self.messages
+            .iter()
+            .rev()
+            .find(|message| message.role == "user")
+            .map(|message| message.content.clone())
+            .unwrap_or_default()
+    }
+
+    /// Runs `edit_file` or `write_file` and returns the result for the model.
+    async fn edit_with_tool(&mut self, call: &ToolCallRequest) -> String {
+        match self.try_edit_with_tool(call).await {
+            Ok(result) => result,
+            Err(error) => format!("Error: {error:#}"),
+        }
+    }
+
+    async fn try_edit_with_tool(&mut self, call: &ToolCallRequest) -> Result<String> {
+        let edit = Edit::plan(&self.root, call)?;
+        self.ensure_writable(&edit.path)?;
+        if let Decision::Refused(message) = self.tools.decide_edit(call, &edit).await {
+            return Ok(message);
+        }
+        // The user may have edited the file while the question was open.
+        let current = undo::content(&edit.path)?;
+        if current.as_deref() != edit.old.as_deref().map(str::as_bytes) {
+            return Err(anyhow!(
+                "{} was changed in the meantime; read it again",
+                edit.shown
+            ));
+        }
+        let paths = [edit.path.clone()];
+        let lsp = self.lsp.clone().filter(|_| !self.dry_run);
+        let baseline = match &lsp {
+            Some(lsp) => Some(lsp.baseline(&paths).await),
+            None => None,
+        };
+        let changes = HashMap::from([(edit.path.clone(), edit.new.clone())]);
+        self.write_changes(changes, true)?;
+        if self.dry_run {
+            return Ok(format!(
+                "{} was not written: this is a dry run.",
+                edit.shown
+            ));
+        }
+        // Secrets and build output stay out of the repository.
+        if !edit.is_private(&self.root) && !self.tool_edits.files.contains(&edit.path) {
+            self.tool_edits.files.push(edit.path.clone());
+        }
+        let done = if edit.old.is_some() {
+            "Changed"
+        } else {
+            "Created"
+        };
+        let mut result = format!("{done} {}.", edit.shown);
+        if let (Some(lsp), Some(baseline)) = (lsp, baseline) {
+            let errors = lsp.new_errors(&paths, &baseline).await;
+            self.notices.extend(lsp.take_notices());
+            if !errors.is_empty() {
+                let report = lsp.format_diagnostics(&errors, lsp::MAX_REPORTED);
+                result.push_str("\n\n");
+                result.push_str(&LSP_ERRORS.text().replace("{errors}", report.trim_end()));
+            }
+        }
+        Ok(result)
+    }
+
+    /// Commits what the edit tools wrote since the last commit.
+    async fn commit_tool_edits(&mut self) {
+        let ToolEdits { files, .. } = std::mem::take(&mut self.tool_edits);
+        if files.is_empty() || !self.auto_commits || self.dry_run {
+            return;
+        }
+        let request = self.last_request();
+        if let Err(error) = self.auto_commit(&files, &request).await {
+            self.notices
+                .push(format!("Could not commit the edits: {error:#}"));
         }
     }
 
@@ -1417,7 +1530,12 @@ impl Coder {
     }
 
     /// Writes planned changes (unless dry run) and returns the changed paths.
-    fn write_changes(&mut self, changes: HashMap<PathBuf, String>) -> Result<Vec<PathBuf>> {
+    /// `by_tool`: they belong to the other edits of the tools in this answer.
+    fn write_changes(
+        &mut self,
+        changes: HashMap<PathBuf, String>,
+        by_tool: bool,
+    ) -> Result<Vec<PathBuf>> {
         // A reply without edits (an answer, a question or a request to add
         // files) is not a failed edit and must not trigger a reflection.
         if changes.is_empty() {
@@ -1460,7 +1578,11 @@ impl Coder {
                 Ok(())
             });
             // What was written before a failure can be undone, too.
-            self.undo_log.record(written);
+            if by_tool {
+                self.tool_edits.step = self.undo_log.record(written, self.tool_edits.step);
+            } else {
+                self.undo_log.record(written, None);
+            }
             result?;
         }
         Ok(paths)
@@ -1469,6 +1591,14 @@ impl Coder {
     fn ensure_writable(&self, path: &Path) -> Result<()> {
         if self.read_only_files.contains(path) {
             return Err(anyhow!("{} is marked read-only", path.display()));
+        }
+        // An edit block may name any file. In the user config it could allow
+        // itself everything from the next start on.
+        if is_user_config(path) {
+            return Err(anyhow!(
+                "{} is persuader's own config; only the user changes it",
+                path.display()
+            ));
         }
         Ok(())
     }
@@ -1616,6 +1746,17 @@ impl Coder {
         self.model.edit_format = previous_format;
         self.chat_mode = previous_mode;
         result
+    }
+}
+
+/// Whether `path` is the user config, also through a link or `..`.
+fn is_user_config(path: &Path) -> bool {
+    let Ok(config) = persuader_config::default_config_path() else {
+        return false;
+    };
+    match (path.canonicalize(), config.canonicalize()) {
+        (Ok(path), Ok(config)) => path == config,
+        _ => path == config,
     }
 }
 

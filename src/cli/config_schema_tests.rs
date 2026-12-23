@@ -16,8 +16,9 @@ use serde_json::{Map, Value, json};
 /// Options that only make sense on the command line.
 const CLI_ONLY: [&str; 5] = ["config", "init-config", "init-prompts", "help", "version"];
 /// Top-level schema keys that are not options of their own.
-const STRUCTURAL_KEYS: [&str; 7] = [
+const STRUCTURAL_KEYS: [&str; 8] = [
     "$schema",
+    "approvals",
     "file",
     "git",
     "llm",
@@ -285,4 +286,40 @@ fn the_schema_key_is_not_reported_as_unknown() {
     let (tokens, unknown) = super::config_to_args(&config, &matches);
     assert!(unknown.is_empty(), "{unknown:?}");
     assert_eq!(tokens, ["--map-tokens", "5"]);
+}
+
+#[test]
+fn the_schema_lists_the_tools_that_can_ask_with_what_they_do_by_default() {
+    use crate::tools::approvals::Approvals;
+    let schema = schema();
+    let section = &schema["properties"]["approvals"];
+    let tools = section["properties"]["tools"]["properties"]
+        .as_object()
+        .unwrap();
+    let mut listed: Vec<&str> = tools.keys().map(String::as_str).collect();
+    listed.sort_unstable();
+    let mut expected: Vec<&str> = crate::tools::builtin::all()
+        .iter()
+        .map(|tool| tool.name())
+        // These only read persuader's own state.
+        .filter(|name| {
+            !["skill", "semantic_search", "read_offloaded_context"].contains(name)
+                && !name.starts_with("lsp_")
+                && !name.starts_with("memory_")
+        })
+        .chain([crate::context::memory::WRITE_TOOL])
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(listed, expected);
+    // Every value the schema offers is accepted.
+    for (name, tool) in tools {
+        for rule in resolve(&schema, tool)["enum"].as_array().unwrap() {
+            let section = json!({"tools": {name: rule}});
+            assert!(Approvals::default().add(&section, true).is_ok(), "{section}");
+        }
+    }
+    assert_eq!(
+        violations(&json!({"approvals": {"tools": {"run_command": "always", "idea/*": "never"}}})).len(),
+        1
+    );
 }

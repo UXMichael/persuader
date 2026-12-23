@@ -1,9 +1,23 @@
 //! The single entry point the coder uses to offer and run tools.
 
 use super::builtin::{self, Approval};
-use super::{DenyTools, TOOL_DECLINED, ToolApprover, ToolContext, ToolExecutor};
+use super::approvals::{Approvals, CommandRule, Rule};
+use super::builtin::command::COMMAND_TOOL;
+use super::builtin::edit::Edit;
+use super::{
+    About, DenyTools, Question, TOOL_DECLINED, ToolApprover, ToolContext, ToolExecutor,
+};
 use crate::context::memory::WRITE_TOOL;
 use crate::llm::{ToolCallRequest, ToolSpec};
+use std::sync::Arc;
+
+/// Whether a call runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    Run,
+    /// The result for the model.
+    Refused(String),
+}
 
 /// Built-in tools plus the external tools of an optional [`ToolExecutor`].
 pub struct Toolbox {
@@ -12,6 +26,8 @@ pub struct Toolbox {
     /// Approves external tool calls; of the built-in
     /// tools only some calls need approval.
     pub approver: Box<dyn ToolApprover>,
+    /// The user's rules, which come before the approver.
+    pub approvals: Arc<Approvals>,
     /// The other agents of the team (`team_ask`), in team mode.
     pub team: Option<crate::team::TeamLink>,
 }
@@ -21,6 +37,7 @@ impl Default for Toolbox {
         Self {
             mcp: None,
             approver: Box::new(DenyTools),
+            approvals: Arc::default(),
             team: None,
         }
     }
@@ -47,6 +64,7 @@ impl Toolbox {
         if let Some(spec) = self.team.as_ref().and_then(|team| team.spec()) {
             specs.push(spec);
         }
+        specs.retain(|spec| !self.approvals.hides(&self.display_name(&spec.name)));
         specs
     }
 
@@ -80,17 +98,30 @@ impl Toolbox {
     /// Runs `call` and returns the result text for the model. Errors,
     /// unknown tools and declined calls are reported as text as well.
     pub async fn call(&self, context: &ToolContext<'_>, call: &ToolCallRequest) -> String {
+        let name = self.display_name(&call.name);
+        if self.approvals.hides(&name) {
+            return refused(&name);
+        }
         if let Some(tool) = builtin::find(&call.name).filter(|tool| tool.available(context)) {
             let args = serde_json::from_str(&call.arguments).unwrap_or_default();
-            let approved = match tool.approval(context, &args) {
-                Approval::NotNeeded => true,
-                Approval::Ask(label) => self.approver.approve(&label, &call.arguments).await,
-                Approval::Command(command) => self.approver.approve_command(&command).await,
+            let decision = match tool.approval(context, &args) {
+                Approval::NotNeeded => {
+                    if self.approvals.rule(&name, &name) == Some(Rule::Ask) {
+                        self.ask(About::Tool(&name), &call.arguments, true).await
+                    } else {
+                        Decision::Run
+                    }
+                }
+                Approval::Ask(label) => self.decide(&name, &label, false, &call.arguments).await,
+                Approval::AskAnyway(label) => {
+                    self.decide(&name, &label, true, &call.arguments).await
+                }
+                Approval::Command(command) => self.decide_command(&command, &call.arguments).await,
             };
-            if !approved {
-                return TOOL_DECLINED.to_string();
-            }
-            return tool.call(context, &call.arguments).await;
+            return match decision {
+                Decision::Run => tool.call(context, &call.arguments).await,
+                Decision::Refused(message) => message,
+            };
         }
         if let Some(team) = self
             .team
@@ -101,26 +132,76 @@ impl Toolbox {
             // external tool calls and memory writes still ask.
             return team.ask(&call.arguments).await;
         }
-        if call.name == WRITE_TOOL && context.memory.is_some() {
-            // Local, but it changes every later session: ask like for MCP tools.
-            if !self.approver.approve(WRITE_TOOL, &call.arguments).await {
-                return TOOL_DECLINED.to_string();
-            }
-            return builtin::memory::write(context, &call.arguments);
-        }
-        let Some((mcp, display)) = self
+        // Writing a note is local, but it changes every later session: ask
+        // like for MCP tools.
+        let writes_note = call.name == WRITE_TOOL && context.memory.is_some();
+        let external = self
             .mcp
             .as_ref()
-            .and_then(|mcp| Some((mcp, mcp.display_name(&call.name)?)))
-        else {
+            .filter(|mcp| mcp.display_name(&call.name).is_some());
+        if !writes_note && external.is_none() {
             return format!("Error: unknown tool `{}`", call.name);
-        };
-        if !self.approver.approve(&display, &call.arguments).await {
-            return TOOL_DECLINED.to_string();
         }
+        if let Decision::Refused(message) = self.decide(&name, &name, false, &call.arguments).await
+        {
+            return message;
+        }
+        let Some(mcp) = external.filter(|_| !writes_note) else {
+            return builtin::memory::write(context, &call.arguments);
+        };
         match mcp.call(&call.name, &call.arguments).await {
             Ok(text) => text,
             Err(error) => format!("Error: {error:#}"),
+        }
+    }
+
+    /// Applies the user's rules to a call that needs approval, and asks when
+    /// they do not decide. `anyway`: `always` does not cover this call.
+    async fn decide(&self, name: &str, label: &str, anyway: bool, args: &str) -> Decision {
+        match self.approvals.rule(name, label) {
+            Some(Rule::Never) => Decision::Refused(refused(label)),
+            Some(Rule::Always) if !anyway => Decision::Run,
+            rule => {
+                let required = rule == Some(Rule::Ask);
+                self.ask(About::Tool(label), args, required).await
+            }
+        }
+    }
+
+    async fn decide_command(&self, command: &str, args: &str) -> Decision {
+        match self.approvals.command(command) {
+            CommandRule::Allowed => Decision::Run,
+            CommandRule::Denied(pattern) => Decision::Refused(format!(
+                "{} (`{COMMAND_TOOL}`: `{pattern}`)",
+                refused(command)
+            )),
+            CommandRule::Ask => self.ask(About::Command(command), args, true).await,
+        }
+    }
+
+    /// Whether an edit that a tool has prepared is written.
+    pub async fn decide_edit(&self, call: &ToolCallRequest, edit: &Edit) -> Decision {
+        let label = format!("{} {}", call.name, edit.shown);
+        match self.approvals.rule(&call.name, &label) {
+            Some(Rule::Never) => Decision::Refused(refused(&label)),
+            Some(Rule::Always) if !edit.sensitive => Decision::Run,
+            rule => {
+                let required = rule == Some(Rule::Ask);
+                self.ask(About::Edit(edit), &call.arguments, required).await
+            }
+        }
+    }
+
+    async fn ask(&self, about: About<'_>, args: &str, required: bool) -> Decision {
+        let question = Question {
+            about,
+            args,
+            required,
+        };
+        if self.approver.approve(question).await {
+            Decision::Run
+        } else {
+            Decision::Refused(TOOL_DECLINED.to_string())
         }
     }
 
@@ -133,6 +214,11 @@ impl Toolbox {
             mcp.shutdown().await;
         }
     }
+}
+
+/// The result of a call that the rules forbid.
+fn refused(what: &str) -> String {
+    format!("Error: the user's rules do not allow `{what}`. Do not try to do the same another way.")
 }
 
 /// Longest title of a tool call, in characters.
@@ -159,14 +245,14 @@ mod tests {
 
     #[async_trait]
     impl ToolApprover for Recorder {
-        async fn approve(&self, server_tool: &str, _args: &str) -> bool {
-            self.0.lock().unwrap().push(server_tool.to_string());
-            true
-        }
-
-        async fn approve_command(&self, command: &str) -> bool {
-            self.0.lock().unwrap().push(format!("$ {command}"));
-            false
+        async fn approve(&self, question: Question<'_>) -> bool {
+            let (text, approved) = match question.about {
+                About::Tool(label) => (label.to_string(), true),
+                About::Command(command) => (format!("$ {command}"), false),
+                About::Edit(edit) => (format!("edit {}", edit.shown), true),
+            };
+            self.0.lock().unwrap().push(text);
+            approved
         }
     }
 
@@ -196,6 +282,7 @@ mod tests {
             memory: None,
             rag: None,
             agent_tools: true,
+            can_edit: false,
             skills: None,
         };
         let names: Vec<String> = toolbox
@@ -227,6 +314,57 @@ mod tests {
         context.agent_tools = false;
         assert!(toolbox.specs(&context).is_empty());
         assert!(toolbox.call(&context, &read).await.contains("unknown tool"));
+    }
+
+    #[tokio::test]
+    async fn rules_come_before_the_question() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join(".env"), "KEY=1\n").unwrap();
+        std::fs::write(temp.path().join("a.txt"), "text\n").unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let mut approvals = Approvals::default();
+        let rules = serde_json::json!({
+            "tools": {"read_file": "always", "find_files": "ask", "search_text": "never"},
+            "allow_commands": ["echo *"],
+            "deny_commands": ["echo secret*"],
+        });
+        approvals.add(&rules, true).unwrap();
+        let toolbox = Toolbox {
+            approver: Box::new(Recorder(asked.clone())),
+            approvals: Arc::new(approvals),
+            ..Default::default()
+        };
+        let offload = OffloadStore::default();
+        let context = ToolContext {
+            offload: &offload,
+            lsp: None,
+            root: temp.path(),
+            memory: None,
+            rag: None,
+            agent_tools: true,
+            can_edit: false,
+            skills: None,
+        };
+        let specs = toolbox.specs(&context);
+        assert!(specs.iter().all(|spec| spec.name != "search_text"));
+
+        let run = async |name: &str, arguments: &str| {
+            toolbox.call(&context, &call(name, arguments)).await
+        };
+        assert!(run("read_file", r#"{"path": "a.txt"}"#).await.ends_with("text\n"));
+        // `always` does not cover private files.
+        run("read_file", r#"{"path": ".env"}"#).await;
+        run("find_files", r#"{"pattern": "*.txt"}"#).await;
+        let search = run("search_text", r#"{"pattern": "text"}"#).await;
+        assert!(search.starts_with("Error: the user's rules"), "{search}");
+        assert!(run("run_command", r#"{"command": "echo hi"}"#).await.contains("hi"));
+        let denied = run("run_command", r#"{"command": "echo secret"}"#).await;
+        assert!(denied.starts_with("Error: the user's rules"), "{denied}");
+        run("run_command", r#"{"command": "echo hi > b"}"#).await;
+        assert_eq!(
+            *asked.lock().unwrap(),
+            ["read_file .env", "find_files", "$ echo hi > b"]
+        );
     }
 
     #[test]

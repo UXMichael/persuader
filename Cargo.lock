@@ -31,6 +31,7 @@ dependencies = [
  "rmcp",
  "roxmltree",
  "rustyline",
+ "serde",
  "serde_json",
  "similar",
  "tempfile",
