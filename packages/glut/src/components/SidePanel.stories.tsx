@@ -5,12 +5,12 @@ import { SidePanel } from "./SidePanel.tsx";
 const meta = {
   title: "Layout/SidePanel",
   component: SidePanel,
-  args: { title: "Project", collapsed: false, onToggle: () => {}, children: <p>Files in the chat</p> },
+  args: { title: "Project", collapsed: false, onToggle: () => {}, children: <p>Files in the chat appear here.</p> },
   render: function Controlled(args) {
     const [collapsed, setCollapsed] = useState(args.collapsed);
     return (
-      <div style={{ display: "flex", height: 240 }}>
-        <main style={{ flex: 1 }}>The content of the page</main>
+      <div style={{ display: "flex", height: 240, border: "1px solid var(--line)" }}>
+        <main className="body-sm" style={{ flex: 1, padding: 16 }}>The content of the page</main>
         <SidePanel {...args} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
       </div>
     );

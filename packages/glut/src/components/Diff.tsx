@@ -100,8 +100,10 @@ export function Diff({ title, path, oldText, newText, className, labels }: DiffP
         {diff && (
           <>
             {" "}
-            <span className="g-diff__count g-diff__count--added">+{diff.added}</span>{" "}
-            <span className="g-diff__count g-diff__count--removed">−{diff.removed}</span>
+            {diff.added > 0 && <span className="g-diff__count g-diff__count--added">+{diff.added}</span>}{" "}
+            {diff.removed > 0 && (
+              <span className="g-diff__count g-diff__count--removed">−{diff.removed}</span>
+            )}
           </>
         )}
         {oldText == null && <span className="g-diff__note"> {text.newFile}</span>}

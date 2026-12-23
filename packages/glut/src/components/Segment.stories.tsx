@@ -22,4 +22,7 @@ const meta = {
 } satisfies Meta<typeof Segment<string>>;
 export default meta;
 
-export const Default: StoryObj<typeof meta> = {};
+type Story = StoryObj<typeof meta>;
+
+export const Default: Story = {};
+export const Small: Story = { args: { small: true } };

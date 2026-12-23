@@ -14,12 +14,14 @@ const providers: TypeaheadOption[] = [
 const meta = {
   title: "Forms/Typeahead",
   component: Typeahead,
+  // The field around it is part of the example, not of the component.
+  parameters: { fieldLabel: "Provider" },
   args: { id: "provider", options: providers, value: "ollama", placeholder: "Search providers", onChange: () => {} },
-  render: function Controlled(args) {
+  render: function Controlled(args, { parameters }) {
     const [value, setValue] = useState(args.value);
     return (
       <div className="g-field" style={{ maxWidth: 420, minHeight: 320 }}>
-        <label htmlFor={args.id}>Provider</label>
+        <label htmlFor={args.id}>{parameters.fieldLabel as string}</label>
         <Typeahead {...args} value={value} onChange={setValue} />
       </div>
     );
@@ -30,17 +32,21 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 export const LongList: Story = {
+  parameters: { fieldLabel: "Model" },
   args: {
     id: "model",
+    placeholder: "Search models",
     value: "",
     options: Array.from({ length: 500 }, (_, index) => ({ value: `${index}`, label: `Model ${index}` })),
   },
 };
 export const FreeText: Story = {
   name: "Free text without a list",
+  parameters: { fieldLabel: "Model" },
   args: { id: "free", options: null, value: "my-model" },
 };
 export const German: Story = {
+  parameters: { fieldLabel: "Anbieter" },
   args: {
     id: "anbieter",
     placeholder: "Anbieter suchen",

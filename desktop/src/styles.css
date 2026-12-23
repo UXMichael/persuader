@@ -2,12 +2,7 @@
    @uxmichael/glut (packages/glut): use its components and tokens and add here
    only what arranges them. */
 :root {
-  color-scheme: light;
   background: var(--surface-page);
-}
-
-[data-theme="dark"] {
-  color-scheme: dark;
 }
 
 body {
