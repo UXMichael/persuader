@@ -13,6 +13,106 @@ use crate::prompts::ADDED_FILES;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// A slash command as `/help`, the completion and ACP clients show it.
+pub struct CommandInfo {
+    pub name: &'static str,
+    /// What to write after the name; empty for commands without arguments.
+    pub arguments: &'static str,
+    pub description: &'static str,
+    /// Needs a terminal: runs programs, asks there, or ends the session.
+    pub terminal_only: bool,
+}
+
+const fn command(
+    name: &'static str,
+    arguments: &'static str,
+    description: &'static str,
+) -> CommandInfo {
+    CommandInfo {
+        name,
+        arguments,
+        description,
+        terminal_only: false,
+    }
+}
+
+const fn terminal(
+    name: &'static str,
+    arguments: &'static str,
+    description: &'static str,
+) -> CommandInfo {
+    CommandInfo {
+        terminal_only: true,
+        ..command(name, arguments, description)
+    }
+}
+
+pub const COMMANDS: &[CommandInfo] = &[
+    command("add", "<files/globs>", "Add files to the chat"),
+    command("read-only", "<files/globs>", "Add files the model may not edit"),
+    command("drop", "<files>", "Remove files from the chat"),
+    command("ls", "", "List the files in the chat"),
+    command("clear", "", "Clear the chat history, keep the files"),
+    command("reset", "", "Clear the chat history and remove all files"),
+    command("tokens", "", "Show the estimated context size and usage"),
+    command("undo", "", "Take back the last edit: files and commit"),
+    command("diff", "", "Show the uncommitted changes"),
+    command("commit", "[message]", "Commit all changed files"),
+    terminal("run", "<command>", "Run a shell command"),
+    terminal("test", "[command]", "Run the tests"),
+    terminal("git", "<args>", "Run a git command"),
+    command("ask", "", "Answer questions without editing files"),
+    command("code", "", "Edit files"),
+    command("architect", "", "Plan changes, then let the editor model implement them"),
+    command("chat-mode", "[mode]", "Show or set the chat mode"),
+    command("model", "[name]", "Show or switch the main model"),
+    command("map", "", "Show the repository map"),
+    command("map-refresh", "", "Rebuild and show the repository map"),
+    command("mcp", "", "List the connected MCP servers and their tools"),
+    command("lsp", "", "Show the language servers"),
+    command("memory", "[query]", "List or search the memory notes"),
+    command("remember", "[--user] <text>", "Save a memory note"),
+    command("forget", "<name>", "Delete a memory note"),
+    command("docs", "[add|remove|search]", "List, add, remove or search documents"),
+    terminal("brave", "[on|off]", "Run tool calls without confirmation"),
+    command("help", "", "List the commands"),
+    terminal("exit", "", "End persuader"),
+];
+
+/// Where the commands write to: the terminal, or the chat of an ACP client.
+pub trait CommandOutput {
+    fn tool_output(&self, text: &str);
+    fn tool_warning(&self, text: &str);
+    /// Keeps a message that was added to the chat in the chat log.
+    fn log_chat(&self, _role: &str, _content: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl CommandOutput for InputOutput {
+    fn tool_output(&self, text: &str) {
+        InputOutput::tool_output(self, text);
+    }
+    fn tool_warning(&self, text: &str) {
+        InputOutput::tool_warning(self, text);
+    }
+    fn log_chat(&self, role: &str, content: &str) -> Result<()> {
+        InputOutput::log_chat(self, role, content)
+    }
+}
+
+pub fn help(with_terminal_commands: bool) -> String {
+    COMMANDS
+        .iter()
+        .filter(|command| with_terminal_commands || !command.terminal_only)
+        .map(|command| {
+            let usage = format!("/{} {}", command.name, command.arguments);
+            format!("{usage:<28} {}", command.description)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedCommand {
     pub name: String,
@@ -67,7 +167,8 @@ pub fn expand_paths(root: &Path, patterns: &str) -> Vec<PathBuf> {
     expanded
 }
 
-/// Handles a slash command; returns `true` when the session should end.
+/// Handles a slash command in the terminal; returns `true` when the session
+/// should end.
 pub fn handle_command(
     name: &str,
     arguments: &str,
@@ -77,7 +178,56 @@ pub fn handle_command(
 ) -> Result<bool> {
     match name {
         "exit" | "quit" => return Ok(true),
-        "help" => io.tool_output("/add /drop /ls /read-only /clear /reset /tokens /undo /diff /commit /run /test /git /ask /code /architect /chat-mode /model /map /map-refresh /mcp /lsp /memory /remember /forget /docs /brave /help /exit"),
+        "help" => io.tool_output(&help(true)),
+        "run" | "test" => {
+            let command = if name == "test" && arguments.is_empty() {
+                coder.test_cmd.clone().unwrap_or_else(|| "cargo test".to_string())
+            } else {
+                arguments.to_string()
+            };
+            if command.trim().is_empty() {
+                io.tool_warning("A command is required.");
+            } else if io.confirm_ask(&format!("Run `{command}`?"))? {
+                let output = run_shell_command("shell", &command, &coder.root, io)?;
+                add_output_to_chat(coder, io, &command, &output)?;
+            }
+        }
+        "git" => {
+            let Some(repo) = &coder.repo else { io.tool_warning("Git is unavailable."); return Ok(false); };
+            let args: Vec<&str> = arguments.split_whitespace().collect();
+            let output = match Command::new("git").arg("-C").arg(&repo.root).args(args).output() {
+                Ok(output) => output,
+                Err(_) => { io.tool_warning("/git requires a git executable in PATH; use /diff, /commit and /undo for built-in git support."); return Ok(false); }
+            };
+            io.tool_output(&String::from_utf8_lossy(&output.stdout));
+            if !output.status.success() { io.tool_error(&String::from_utf8_lossy(&output.stderr)); }
+        }
+        "brave" => {
+            let enabled = match arguments.trim().to_ascii_lowercase().as_str() {
+                "" => !brave.load(Ordering::Relaxed),
+                "on" | "true" | "yes" | "1" => true,
+                "off" | "false" | "no" | "0" => false,
+                _ => { io.tool_warning("Usage: /brave [on|off]"); return Ok(false); }
+            };
+            brave.store(enabled, Ordering::Relaxed);
+            if enabled { io.tool_warning("Brave mode on: tool calls run without confirmation."); }
+            else { io.tool_output("Brave mode off: tool calls require confirmation."); }
+        }
+        _ => if !run_command(name, arguments, coder, io)? {
+            io.tool_warning(&format!("Unknown command /{name}. Use /help for available commands."));
+        },
+    }
+    Ok(false)
+}
+
+/// Handles the commands that need no terminal; returns `false` for others.
+pub fn run_command(
+    name: &str,
+    arguments: &str,
+    coder: &mut Coder,
+    io: &dyn CommandOutput,
+) -> Result<bool> {
+    match name {
         "add" | "read-only" => {
             let paths = expand_paths(&coder.root, arguments);
             if paths.is_empty() { io.tool_warning("No matching files were found."); }
@@ -102,12 +252,18 @@ pub fn handle_command(
                 coder.add_file(path, read_only);
             }
             if !added_files.is_empty() {
+                io.tool_output(&format!("Added {}.", added_files.join(", ")));
                 let content = ADDED_FILES.text().replace("{fnames}", &added_files.join("\n"));
                 coder.messages.push(ChatMessage::new("user", &content));
                 io.log_chat("user", &content)?;
             }
         }
-        "drop" => for path in arguments.split_whitespace() { coder.drop_file(path); },
+        "drop" => for path in arguments.split_whitespace() {
+            let files = coder.files.len();
+            coder.drop_file(path);
+            if coder.files.len() < files { io.tool_output(&format!("Removed {path}.")); }
+            else { io.tool_warning(&format!("{path} is not in the chat.")); }
+        },
         "ls" => {
             if coder.files.is_empty() { io.tool_output("No files are in the chat."); }
             for file in &coder.files {
@@ -162,8 +318,13 @@ pub fn handle_command(
                 Err(error) => io.tool_warning(&format!("{error:#}")),
             },
         },
-        "clear" => coder.reset(),
-        "reset" => { coder.reset(); coder.files.clear(); coder.read_only_files.clear(); }
+        "clear" => { coder.reset(); io.tool_output("Cleared the chat history."); }
+        "reset" => {
+            coder.reset();
+            coder.files.clear();
+            coder.read_only_files.clear();
+            io.tool_output("Cleared the chat history and removed all files.");
+        }
         "tokens" => io.tool_output(&format!(
             "Estimated context: {} of {} tokens (files and repository map {}, chat history {}, tool definitions {}); last request usage: {} prompt + {} completion tokens",
             crate::utils::estimate_tokens(&coder.context_text())
@@ -176,12 +337,22 @@ pub fn handle_command(
             coder.last_prompt_tokens,
             coder.last_completion_tokens
         )),
-        "undo" => match &coder.repo {
-            Some(repo) => { repo.undo_last_persuader_commit()?; io.tool_output("Undid the last persuader commit."); }
-            None => io.tool_warning("Git is unavailable."),
+        "undo" => if coder.last_change().is_some() {
+            let change = coder.undo(None)?;
+            let commit = change.commit.map(|(id, _)| format!(" (commit {})", &id[..7])).unwrap_or_default();
+            io.tool_output(&format!("Undid the last change{commit}: {}", change.files.join(", ")));
+        } else if let Some(repo) = &coder.repo {
+            // A commit of an earlier session: only the commit is taken back.
+            repo.undo_last_persuader_commit()?;
+            io.tool_output("Undid the last persuader commit. Its changes are still in the files.");
+        } else {
+            io.tool_warning("There is no change to undo.");
         },
         "diff" => match &coder.repo {
-            Some(repo) => io.tool_output(&repo.diff()?),
+            Some(repo) => {
+                let diff = repo.diff()?;
+                io.tool_output(if diff.trim().is_empty() { "There are no uncommitted changes." } else { &diff });
+            }
             None => io.tool_warning("Git is unavailable."),
         },
         "commit" => match &coder.repo {
@@ -193,29 +364,6 @@ pub fn handle_command(
             }
             None => io.tool_warning("Git is unavailable."),
         },
-        "run" | "test" => {
-            let command = if name == "test" && arguments.is_empty() {
-                coder.test_cmd.clone().unwrap_or_else(|| "cargo test".to_string())
-            } else {
-                arguments.to_string()
-            };
-            if command.trim().is_empty() {
-                io.tool_warning("A command is required.");
-            } else if io.confirm_ask(&format!("Run `{command}`?"))? {
-                let output = run_shell_command("shell", &command, &coder.root, io)?;
-                add_output_to_chat(coder, io, &command, &output)?;
-            }
-        }
-        "git" => {
-            let Some(repo) = &coder.repo else { io.tool_warning("Git is unavailable."); return Ok(false); };
-            let args: Vec<&str> = arguments.split_whitespace().collect();
-            let output = match Command::new("git").arg("-C").arg(&repo.root).args(args).output() {
-                Ok(output) => output,
-                Err(_) => { io.tool_warning("/git requires a git executable in PATH; use /diff, /commit and /undo for built-in git support."); return Ok(false); }
-            };
-            io.tool_output(&String::from_utf8_lossy(&output.stdout));
-            if !output.status.success() { io.tool_error(&String::from_utf8_lossy(&output.stderr)); }
-        }
         "ask" | "code" | "architect" => { coder.chat_mode = name.to_string(); io.tool_output(&format!("Chat mode: {name}")); }
         "chat-mode" => {
             if ["ask", "code", "architect"].contains(&arguments) { coder.chat_mode = arguments.to_string(); }
@@ -237,25 +385,14 @@ pub fn handle_command(
             Some(lsp) => io.tool_output(&lsp.describe()),
             None => io.tool_output("Language servers are disabled or none is installed (see `lsp` in the config)."),
         },
-        "brave" => {
-            let enabled = match arguments.trim().to_ascii_lowercase().as_str() {
-                "" => !brave.load(Ordering::Relaxed),
-                "on" | "true" | "yes" | "1" => true,
-                "off" | "false" | "no" | "0" => false,
-                _ => { io.tool_warning("Usage: /brave [on|off]"); return Ok(false); }
-            };
-            brave.store(enabled, Ordering::Relaxed);
-            if enabled { io.tool_warning("Brave mode on: tool calls run without confirmation."); }
-            else { io.tool_output("Brave mode off: tool calls require confirmation."); }
-        }
-        other => io.tool_warning(&format!("Unknown command /{other}. Use /help for available commands.")),
+        _ => return Ok(false),
     }
-    Ok(false)
+    Ok(true)
 }
 
 /// `/docs`: lists, adds, removes and searches the documents of the semantic
 /// search (project: `.persuader/docs/`, global: `docs/` next to the user config).
-fn docs_command(arguments: &str, coder: &Coder, io: &mut InputOutput) {
+fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
     use crate::context::rag::{Filter, Source, supported_formats};
     let Some(rag) = &coder.rag else {
         io.tool_warning("The semantic search is disabled (--rag false).");
@@ -436,5 +573,44 @@ mod tests {
         fs::write(temp.path().join("src/main.rs"), "fn main() {}").unwrap();
         fs::write(temp.path().join("src/lib.py"), "pass").unwrap();
         assert_eq!(expand_paths(temp.path(), "src/*.rs").len(), 1);
+    }
+
+    /// Collects the output like an ACP client.
+    #[derive(Default)]
+    struct Lines(std::cell::RefCell<Vec<String>>);
+
+    impl CommandOutput for Lines {
+        fn tool_output(&self, text: &str) {
+            self.0.borrow_mut().push(text.to_string());
+        }
+        fn tool_warning(&self, text: &str) {
+            self.tool_output(text);
+        }
+    }
+
+    #[test]
+    fn listed_commands_exist_and_are_documented() {
+        let temp = tempfile::tempdir().unwrap();
+        let readme = include_str!("../../README.md");
+        for command in COMMANDS {
+            let mut coder = Coder::new(
+                temp.path().to_path_buf(),
+                ModelSettings::from_name("sonnet", Some("diff")),
+                Box::new(crate::llm::MockBackend::new(Vec::<String>::new())),
+                None,
+            );
+            let handled = run_command(command.name, "", &mut coder, &Lines::default());
+            // `/help` and the terminal's commands are handled by the caller.
+            let elsewhere = command.terminal_only || command.name == "help";
+            if let Ok(handled) = handled {
+                assert_eq!(handled, !elsewhere, "/{}", command.name);
+            }
+            assert!(
+                readme.contains(&format!("`/{}", command.name)),
+                "/{} is missing in README.md",
+                command.name
+            );
+        }
+        assert!(help(true).contains("/run <command>") && !help(false).contains("/run"));
     }
 }

@@ -212,24 +212,32 @@ impl MemoryStore {
         lines.join("\n")
     }
 
+    /// The note `name`. A file made by hand may have a name that is no slug.
+    fn find(&self, name: &str, scope: Option<Scope>) -> Option<Note> {
+        let mut notes = self.notes();
+        notes.retain(|note| scope.is_none_or(|scope| scope == note.scope));
+        let slug = slug(name);
+        let index = notes
+            .iter()
+            .position(|note| note.name == name)
+            .or_else(|| notes.iter().position(|note| note.name == slug))?;
+        Some(notes.swap_remove(index))
+    }
+
     /// The text of the note `name`; project notes win over user notes.
     pub fn read(&self, name: &str, scope: Option<Scope>) -> Result<String> {
-        let name = slug(name);
-        let note = self
-            .notes()
-            .into_iter()
-            .find(|note| note.name == name && scope.is_none_or(|scope| scope == note.scope))
-            .ok_or_else(|| {
-                let names: Vec<String> = self.notes().into_iter().map(|note| note.name).collect();
-                anyhow!(
-                    "no memory note `{name}`; available: {}",
-                    if names.is_empty() {
-                        "none".to_string()
-                    } else {
-                        names.join(", ")
-                    }
-                )
-            })?;
+        let note = self.find(name, scope).ok_or_else(|| {
+            let names: Vec<String> = self.notes().into_iter().map(|note| note.name).collect();
+            anyhow!(
+                "no memory note `{}`; available: {}",
+                slug(name),
+                if names.is_empty() {
+                    "none".to_string()
+                } else {
+                    names.join(", ")
+                }
+            )
+        })?;
         fs::read_to_string(&note.path)
             .with_context(|| format!("could not read {}", note.path.display()))
     }
@@ -266,12 +274,9 @@ impl MemoryStore {
 
     /// Deletes the note `name` and returns its path.
     pub fn remove(&self, name: &str, scope: Option<Scope>) -> Result<PathBuf> {
-        let name = slug(name);
         let note = self
-            .notes()
-            .into_iter()
-            .find(|note| note.name == name && scope.is_none_or(|scope| scope == note.scope))
-            .ok_or_else(|| anyhow!("no memory note `{name}`"))?;
+            .find(name, scope)
+            .ok_or_else(|| anyhow!("no memory note `{}`", slug(name)))?;
         fs::remove_file(&note.path)
             .with_context(|| format!("could not delete {}", note.path.display()))?;
         Ok(note.path)
@@ -420,7 +425,7 @@ fn rank(notes: Vec<Note>, scores: Vec<f32>, limit: usize, min: f32) -> Vec<Searc
 
 /// Splits a note into its description and body. Without front matter the
 /// first non-empty line is the description.
-fn parse_note(text: &str) -> (String, String) {
+pub fn parse_note(text: &str) -> (String, String) {
     let text = text.replace("\r\n", "\n");
     if let Some(rest) = text.strip_prefix("---\n")
         && let Some(end) = rest.find("\n---")

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "publisher": "UXMichael",
+    "homepage": "https://github.com/UXMichael/persuader",
+    "category": "DeveloperTool",
+    "shortDescription": "AI pair programming",
+    "licenseFile": "../../LICENSE",
+    "externalBin": ["binaries/persuader"],
+    "windows": {
+      "bundleVCRuntime": true,
+      "nsis": { "languages": ["English", "German"] }
+    }
+  }
+}

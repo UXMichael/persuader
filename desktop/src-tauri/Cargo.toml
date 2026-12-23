@@ -1,0 +1,28 @@
+[package]
+name = "persuader-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "Desktop app for persuader"
+license = "Apache-2.0"
+repository = "https://github.com/UXMichael/persuader"
+publish = false
+
+# cargo-dist builds only the CLI; Tauri has its own bundler.
+[package.metadata.dist]
+dist = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+persuader-config = { path = "../../crates/persuader-config" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"

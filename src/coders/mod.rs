@@ -1,6 +1,7 @@
 pub mod editblock;
 pub mod shell;
 pub mod udiff;
+pub mod undo;
 pub mod wholefile;
 
 use anyhow::{Context, Result, anyhow};
@@ -239,6 +240,8 @@ pub struct Coder {
     /// The agent's role in team mode (rendered `TEAM_LEAD` or `TEAM_MEMBER`
     /// prompt), appended to the system prompt; empty outside team mode.
     pub team_prompt: String,
+    /// The edits of this session that can be undone.
+    pub undo_log: undo::UndoLog,
 }
 
 impl Coder {
@@ -298,6 +301,7 @@ impl Coder {
             skip_rag_context: false,
             rag_warned: false,
             team_prompt: String::new(),
+            undo_log: undo::UndoLog::default(),
         }
     }
 
@@ -1398,13 +1402,24 @@ impl Coder {
             }
         }
         if !self.dry_run {
-            for (path, content) in changes {
+            let mut written = Vec::new();
+            let result: Result<()> = changes.into_iter().try_for_each(|(path, content)| {
+                let before = undo::content(&path)?;
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                fs::write(&path, content)
+                fs::write(&path, &content)
                     .with_context(|| format!("could not write {}", path.display()))?;
-            }
+                written.push(undo::FileChange {
+                    path,
+                    before,
+                    after: content.into_bytes(),
+                });
+                Ok(())
+            });
+            // What was written before a failure can be undone, too.
+            self.undo_log.record(written);
+            result?;
         }
         Ok(paths)
     }
@@ -1472,10 +1487,9 @@ impl Coder {
                 }
             }
         }
-        if self.git_commit_verify {
-            repo.commit(&files, &message)?;
-        } else {
-            repo.commit_with_verify(&files, &message, false)?;
+        let commit = repo.commit_with_verify(&files, &message, self.git_commit_verify)?;
+        if let Some(id) = commit {
+            self.undo_log.committed(id, files, &message);
         }
         Ok(())
     }

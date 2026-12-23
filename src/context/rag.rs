@@ -684,6 +684,12 @@ fn copy_into(from: &Path, to: &Path) -> Result<PathBuf> {
         fs::create_dir_all(parent)
             .with_context(|| format!("could not create {}", parent.display()))?;
     }
+    // Copying a file onto itself could empty it.
+    if let (Ok(from), Ok(to)) = (from.canonicalize(), to.canonicalize())
+        && from == to
+    {
+        return Ok(to);
+    }
     fs::copy(from, to)
         .with_context(|| format!("could not copy {} to {}", from.display(), to.display()))?;
     Ok(to.to_path_buf())

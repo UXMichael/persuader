@@ -7,6 +7,5 @@ pub mod commands;
 pub mod config;
 pub mod errors;
 pub mod io;
-pub mod jsonc;
 pub mod shell;
 pub mod spinner;

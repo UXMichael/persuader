@@ -1,0 +1,401 @@
+// The agent process of the open project: its state, the conversation with it
+// and the controls for it.
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  addFiles as addToChat,
+  answerPermission,
+  cancelPrompt,
+  chatFiles,
+  deleteSession,
+  dropFiles as dropFromChat,
+  lastChange,
+  listSessions,
+  sendPrompt,
+  setMode,
+  startAgent,
+  stopAgent,
+  undoChange,
+  type AgentError,
+  type AgentEvent,
+  type AgentInfo,
+  type Change,
+  type ChatFile,
+  type Command,
+  type Permission,
+  type SessionInfo,
+} from "./api";
+import { applyEvents, visible, type Item } from "./chat";
+import { Button } from "./ui";
+
+export type AgentStatus =
+  | { state: "stopped" }
+  | { state: "starting" }
+  | ({ state: "ready" } & AgentInfo)
+  | { state: "failed"; error: AgentError };
+
+/** Streamed text is shown in steps of this many milliseconds. */
+const FLUSH_INTERVAL = 50;
+
+export function useAgent() {
+  const [status, setStatus] = useState<AgentStatus>({ state: "stopped" });
+  const [outdated, setOutdated] = useState(false);
+  const [items, setItems] = useState<Item[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [files, setFiles] = useState<ChatFile[]>([]);
+  /** What "Undo" takes back; null while it runs, too. */
+  const [change, setChange] = useState<Change | null>(null);
+  const [commands, setCommands] = useState<Command[]>([]);
+  const [chats, setChats] = useState<SessionInfo[]>([]);
+  // The stored session of the conversation shown; a restart continues it.
+  const session = useRef<string | null>(null);
+  // The session of the running agent, stored once something is said in it.
+  const current = useRef<string | null>(null);
+  // What a stopped or replaced agent still reports is ignored.
+  const attempt = useRef(0);
+  const queue = useRef<AgentEvent[]>([]);
+  const timer = useRef<number | undefined>(undefined);
+
+  const flush = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    const events = queue.current;
+    queue.current = [];
+    if (events.length > 0) setItems((current) => applyEvents(current, events));
+  }, []);
+
+  const note = useCallback(
+    (text: string, error = false) => {
+      flush();
+      setItems((current) => [...current, { kind: "note", text, error }]);
+    },
+    [flush],
+  );
+
+  useEffect(() => {
+    // After a reload of the page an agent of the old page may still run.
+    void stopAgent();
+    return () => window.clearTimeout(timer.current);
+  }, []);
+
+  /** Shows what a request returns, unless the agent changed meanwhile. */
+  const update = useCallback(
+    async <T,>(request: Promise<T>, show: (result: T) => void) => {
+      const mine = attempt.current;
+      try {
+        const result = await request;
+        if (attempt.current === mine) show(result);
+      } catch (reason) {
+        if (attempt.current === mine) note(String(reason), true);
+      }
+    },
+    [note],
+  );
+
+  const showMode = useCallback((mode: string) => {
+    setStatus((current) =>
+      current.state === "ready"
+        ? { ...current, modes: { ...current.modes, currentModeId: mode } }
+        : current,
+    );
+  }, []);
+
+  /**
+   * Starts the agent. It continues the conversation shown if that is stored, or
+   * opens the session `open`; null begins a new one.
+   */
+  const start = useCallback(
+    async (project: string, open: string | null = session.current) => {
+      const mine = ++attempt.current;
+      // Replaces the conversation, but only once the session is open.
+      let replaying = open !== null;
+      let crash: AgentError | undefined;
+      let can = { files: false, undo: false, sessions: false };
+      flush();
+      setBusy(false);
+      setPermissions([]);
+      setFiles([]);
+      setChange(null);
+      setCommands([]);
+      setStatus({ state: "starting" });
+      setOutdated(false);
+      const onEvent = (event: AgentEvent) => {
+        if (attempt.current !== mine) return;
+        if (event.type === "exited") {
+          crash = event;
+          setPermissions([]);
+          setStatus({ state: "failed", error: event });
+          return;
+        }
+        if (event.type === "permission") {
+          flush();
+          setPermissions((current) => [...current, event]);
+          return;
+        }
+        if (event.type === "update") {
+          const { update } = event;
+          if (update.sessionUpdate === "available_commands_update") {
+            setCommands(update.availableCommands);
+            return;
+          }
+          if (update.sessionUpdate === "current_mode_update") {
+            showMode(update.currentModeId);
+            return;
+          }
+        }
+        queue.current.push(event);
+        if (event.type === "turnEnded") {
+          flush();
+          setBusy(false);
+          setPermissions([]);
+          // A full context window makes the agent drop files; edits change sizes.
+          if (can.files) void update(chatFiles(), setFiles);
+          if (can.undo) void update(lastChange(), setChange);
+          if (can.sessions) void update(listSessions(project), setChats);
+        } else if (!replaying) {
+          timer.current ??= window.setTimeout(flush, FLUSH_INTERVAL);
+        }
+      };
+      let next: AgentStatus;
+      try {
+        const info = await startAgent(project, open, onEvent);
+        // It may have crashed before this result arrived.
+        next = crash ? { state: "failed", error: crash } : { state: "ready", ...info };
+      } catch (reason) {
+        next = { state: "failed", error: reason as AgentError };
+      }
+      if (attempt.current !== mine) return;
+      setStatus(next);
+      if (next.state !== "ready") {
+        // The next start does not depend on this session.
+        if (replaying) session.current = null;
+        queue.current = [];
+        return;
+      }
+      if (replaying) {
+        session.current = open;
+        replaying = false;
+        setItems([]);
+        flush();
+      } else {
+        session.current = null;
+      }
+      current.current = next.sessions ? next.sessionId : null;
+      can = next;
+      // The config can name files, too.
+      if (can.files) void update(chatFiles(), setFiles);
+      if (can.sessions) void update(listSessions(project), setChats);
+      if (open !== null) return;
+      setItems((current) =>
+        current.length === 0
+          ? current
+          : [
+              ...current,
+              { kind: "note", text: "New session. The agent does not know the messages above." },
+            ],
+      );
+    },
+    [flush, showMode, update],
+  );
+
+  const stop = useCallback(async () => {
+    attempt.current++;
+    flush();
+    setBusy(false);
+    setPermissions([]);
+    setFiles([]);
+    setChange(null);
+    setCommands([]);
+    setStatus({ state: "stopped" });
+    await stopAgent();
+  }, [flush]);
+
+  const send = useCallback(
+    async (text: string) => {
+      flush();
+      setItems((current) => [...current, { kind: "user", text }]);
+      setBusy(true);
+      try {
+        await sendPrompt(text);
+        session.current = current.current;
+      } catch (reason) {
+        note(String(reason), true);
+        setBusy(false);
+      }
+    },
+    [flush, note],
+  );
+
+  const cancel = useCallback(() => {
+    // The backend rejects open requests together with the turn.
+    setPermissions([]);
+    void cancelPrompt().catch(() => {});
+  }, []);
+
+  const decide = useCallback(
+    async ({ id, title }: Permission, option: Permission["options"][number] | null) => {
+      setPermissions((current) => current.filter((other) => other.id !== id));
+      try {
+        await answerPermission(id, option?.optionId ?? null);
+        note(`${option?.name ?? "Reject"}: ${visible(title)}`);
+      } catch (reason) {
+        note(String(reason), true);
+      }
+    },
+    [note],
+  );
+
+  const changeMode = useCallback(
+    async (mode: string) => {
+      try {
+        await setMode(mode);
+        showMode(mode);
+      } catch (reason) {
+        note(String(reason), true);
+      }
+    },
+    [note, showMode],
+  );
+
+  const addFiles = useCallback(
+    (paths: string[], readOnly: boolean) => update(addToChat(paths, readOnly), setFiles),
+    [update],
+  );
+
+  const dropFiles = useCallback(
+    (paths: string[]) => update(dropFromChat(paths), setFiles),
+    [update],
+  );
+
+  const undo = useCallback(
+    async (undone: Change) => {
+      setChange(null);
+      await update(undoChange(undone.id), (next) => {
+        const commit = undone.commit ? ` (commit ${undone.commit.id.slice(0, 7)})` : "";
+        note(`Undone${commit}: ${undone.files.map(visible).join(", ")}`);
+        setChange(next);
+      });
+      // Shows the change again if it could not be undone, and the new sizes.
+      await update(lastChange(), setChange);
+      await update(chatFiles(), setFiles);
+    },
+    [note, update],
+  );
+
+  /** Forgets the conversation, for a new one or another project. */
+  const clear = useCallback(() => {
+    session.current = null;
+    setItems([]);
+    setChats([]);
+  }, []);
+
+  const newChat = useCallback(
+    (project: string) => {
+      clear();
+      return start(project);
+    },
+    [clear, start],
+  );
+
+  const deleteChat = useCallback(
+    (project: string, id: string) =>
+      update(
+        deleteSession(id).then(() => listSessions(project)),
+        setChats,
+      ),
+    [update],
+  );
+
+  /** The config changed; a running agent still uses the old one. */
+  const configChanged = useCallback(() => setOutdated(true), []);
+
+  return {
+    status,
+    outdated,
+    items,
+    busy,
+    permissions,
+    files,
+    addFiles,
+    dropFiles,
+    change,
+    undo,
+    commands,
+    chats,
+    newChat,
+    deleteChat,
+    start,
+    stop,
+    send,
+    cancel,
+    decide,
+    changeMode,
+    clear,
+    configChanged,
+  };
+}
+
+export type Agent = ReturnType<typeof useAgent>;
+
+export function AgentBar(props: { agent: Agent; project: string; onReview?: () => void }) {
+  const { agent, project, onReview } = props;
+  const { status, outdated, permissions, start, stop } = agent;
+  const running = status.state === "starting" || status.state === "ready";
+  const restart = status.state === "ready" && outdated;
+  return (
+    <section className="agent" aria-label="Agent">
+      <div className="row">
+        <span className="row" role="status">
+          Agent
+          {status.state === "stopped" && <span className="g-badge">stopped</span>}
+          {status.state === "starting" && <span className="g-badge g-badge--info">starting</span>}
+          {status.state === "ready" && (
+            <>
+              <span className="g-badge g-badge--ok">running</span>
+              <span className="origin">persuader {status.version}</span>
+            </>
+          )}
+          {status.state === "failed" && (
+            <>
+              <span className="g-badge g-badge--danger">failed</span>
+              <span>{status.error.message}</span>
+            </>
+          )}
+        </span>
+        {onReview && permissions.length > 0 && (
+          <Button small variant="primary" onClick={onReview}>
+            Review tool call
+          </Button>
+        )}
+        {restart && <span className="overridden">Restart it to use the changed settings.</span>}
+        {restart && (
+          <Button small onClick={() => start(project)}>
+            Restart agent
+          </Button>
+        )}
+        {running ? (
+          <Button small onClick={stop}>
+            Stop agent
+          </Button>
+        ) : (
+          <Button
+            small
+            variant="primary"
+            title="Starts the MCP and language servers of this project's config, too"
+            onClick={() => start(project)}
+          >
+            Start agent
+          </Button>
+        )}
+      </div>
+      {status.state === "failed" && status.error.log.length > 0 && (
+        <details className="g-disclosure">
+          <summary>Agent output</summary>
+          <div className="g-disclosure__body">
+            <pre className="g-codeblock g-codeblock--wrap">{status.error.log.join("\n")}</pre>
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}

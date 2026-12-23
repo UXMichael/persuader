@@ -39,10 +39,12 @@ cargo live-test                  # alias in .cargo/config.toml; live tests, see 
 ## Layout
 
 ```
+crates/persuader-config/  config files: paths, loading/merging, JSONC, comment-preserving edits
+desktop/           desktop app (Tauri 2, React, TypeScript, Vite), settings and chat
 src/main.rs        startup: args/config, MCP connect, REPL loop, one-shot mode, --acp dispatch
 src/acp/           ACP agent mode (--acp): JSON-RPC on stdio, sessions with their own Coder
-src/cli/           args.rs (clap; every flag has a PERSUADER_* env var), config.rs + jsonc.rs
-                   (JSONC loading/merging), commands.rs (/slash), io.rs (rustyline), shell.rs,
+src/cli/           args.rs (clap; every flag has a PERSUADER_* env var), config.rs
+                   (merged config -> options), commands.rs (/slash), io.rs (rustyline), shell.rs,
                    approver.rs (tool-call approval)
 src/coders/        Coder: chat/edit/reflect loop (mod.rs); edit formats editblock.rs, udiff.rs,
                    wholefile.rs; shell.rs

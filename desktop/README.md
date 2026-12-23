@@ -1,0 +1,65 @@
+# persuader desktop
+
+Desktop app for persuader (Tauri 2, React, TypeScript, Vite). It chats with the agent, which
+runs as a separate `persuader --acp` process, and manages the config files. What is
+missing is in [the plan](../docs/gui-implementation-plan.md).
+
+- Edits the user config and, with a project open, the configs of the project folder and its Git
+  root. Each setting shows where its value comes from and what overrides it.
+- Writes only the values you changed; comments and layout of the file stay.
+- The form is generated from `config/persuader.conf.schema.json`, so new options appear by themselves
+  (under "Other" until `src/sections.ts` names them).
+- "Overridden by PERSUADER_..." refers to the environment of the app, which can differ from that of
+  your terminal.
+
+- Starts the agent for the open project on request: the `persuader` next to the app, else the one on
+  the `PATH`. If it fails, the app shows what it wrote to stderr.
+
+- Lists the files in the chat with their size in tokens. Add project files by a part of their path or
+  any text file with "Browse…"; the model cannot edit those marked read-only. The list can change only
+  between two answers and starts anew (with `file` and `read` of the config) when the agent restarts.
+
+- Undoes the agent's last change, one after the other: the files get the content they had before, and
+  the commit is removed. It refuses when a file was changed since, or when the commit is not the
+  latest one or already pushed. Only changes of the running session can be undone.
+
+- Lists the earlier chats of the project, to continue or delete them. Restarting the agent continues
+  the chat shown; "New chat" begins another one.
+
+- "Knowledge" lists, searches, adds and deletes the memory notes and the documents of the semantic
+  search, for the project or for all projects. It needs the running agent.
+
+- Offers the slash commands of the terminal when a message starts with `/`, except `/run`, `/test`,
+  `/git`, `/brave` and `/exit`. Enter or Tab completes the name, Enter then sends it.
+
+- Asks before the agent calls an external tool. "Always allow" lasts until the agent stops; without a
+  decision the tool does not run. `yes-always` and `brave` in the config switch the questions off.
+
+## Development
+
+Needs Node.js, pnpm and the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+
+```sh
+pnpm install
+pnpm tauri dev                 # run with hot reload
+pnpm test                      # frontend tests
+pnpm build                     # type check and build the frontend into dist/
+cargo test -p persuader-desktop   # Rust side; needs dist/, so run `pnpm build` once before
+pnpm bundle                    # installer with the CLI inside, in target/release/bundle/
+```
+
+The look comes from the design system "Glut": `src/glut/tokens.css` and `src/glut/components.css` are
+copies of its `tokens.css` and `components/bundle.css` (without the `@import` of Google Fonts, the CSP
+forbids it). Change them there first and copy them here; `src/styles.css` only arranges the parts.
+The bundled fonts are under the SIL Open Font License, see `public/licenses/`.
+
+`pnpm bundle` builds the CLI, puts it next to the app and packs both, on Windows with the Visual C++
+runtime the CLI needs (`src-tauri/tauri.bundle.conf.json`). The Windows installer needs no
+administrator rights; it loads the WebView2 runtime if Windows lacks it. It is not signed, so
+SmartScreen warns when it was downloaded. macOS and Linux packages are untested. `pnpm tauri build`
+packs the app without the CLI.
+
+In development the agent is `target/debug/persuader`; build it with `cargo build` in the root.
+
+`PERSUADER_RUST_CONFIG_DIR=<dir>` makes the app use another user config directory, for trying things
+out without touching your own.

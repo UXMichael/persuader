@@ -131,6 +131,7 @@ impl GitRepo {
         Ok(self.open()?.head_id()?.to_string())
     }
 
+    #[cfg(test)]
     pub fn commit(&self, files: &[PathBuf], message: &str) -> Result<Option<String>> {
         self.commit_with_verify(files, message, true)
     }
@@ -294,6 +295,75 @@ impl GitRepo {
                 "the latest commit is not identified as an persuader commit"
             ));
         }
+        self.move_to_parent(&repo, &head)?;
+        Ok(())
+    }
+
+    /// Removes the commit `id` if it is the latest one and not pushed, and
+    /// resets the index entries of `files` to its parent. The files themselves
+    /// are left alone.
+    pub fn undo_commit(&self, id: &str, files: &[PathBuf]) -> Result<()> {
+        let repo = self.open()?;
+        let head = repo.head_commit()?;
+        if head.id != gix::ObjectId::from_hex(id.as_bytes())? {
+            return Err(anyhow!("the commit of this change is not the latest one"));
+        }
+        if repo.state().is_some() {
+            return Err(anyhow!("a merge, rebase or similar is in progress"));
+        }
+        for branch in repo.references()?.remote_branches()? {
+            let branch = branch.map_err(|error| anyhow!("could not read the branches: {error}"))?;
+            if branch.target().try_id() == Some(&head.id) {
+                return Err(anyhow!(
+                    "the commit was already pushed to {}",
+                    branch.name().shorten()
+                ));
+            }
+        }
+        let parent = self.move_to_parent(&repo, &head)?;
+        let (new, old) = (repo.find_commit(parent)?.tree()?, head.tree()?);
+        let snapshot = repo.index_or_empty()?;
+        let mut index: gix::index::File = (**snapshot).clone();
+        for path in files.iter().map(|file| self.relative_path(file)) {
+            use gix::index::entry::{Flags, Mode, Stage, Stat};
+            let rela_path: &BStr = path.as_bytes().as_bstr();
+            let committed = old
+                .lookup_entry_by_path(&path)?
+                .map(|entry| entry.id().detach());
+            let staged = index
+                .entry_by_path_and_stage(rela_path, Stage::Unconflicted)
+                .map(|entry| entry.id);
+            if staged != committed {
+                // Staged by the user after the commit.
+                continue;
+            }
+            index.remove_entries(|_, entry_path, _| entry_path == rela_path);
+            if let Some(entry) = new.lookup_entry_by_path(&path)? {
+                // Without file times Git compares the content.
+                index.dangerously_push_entry(
+                    Stat::default(),
+                    entry.id().detach(),
+                    Flags::empty(),
+                    Mode::from(entry.mode()),
+                    rela_path,
+                );
+                // `remove_entries` and lookups need the order.
+                index.sort_entries();
+            }
+        }
+        index.write(Default::default(), Default::default())?;
+        Ok(())
+    }
+
+    /// Moves the current branch from `head` to its parent, which is returned.
+    fn move_to_parent(
+        &self,
+        repo: &gix::Repository,
+        head: &gix::Commit<'_>,
+    ) -> Result<gix::ObjectId> {
+        if head.parent_ids().count() > 1 {
+            return Err(anyhow!("the latest commit is a merge"));
+        }
         let parent = head
             .parent_ids()
             .next()
@@ -311,7 +381,7 @@ impl GitRepo {
             )),
             "reset: moving to HEAD~1",
         )?;
-        Ok(())
+        Ok(parent)
     }
 
     pub fn is_ignored(&self, path: &Path) -> Result<bool> {

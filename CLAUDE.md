@@ -12,7 +12,9 @@ runs as an ACP agent for editors, uses language servers, keeps memory notes acro
 code and documents semantically (RAG) and has a team mode with several agents.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
-- A single crate (binary only, **no lib target**, no workspace members).
+- The root crate is binary only (**no lib target**). Workspace members: the library
+  `crates/persuader-config` (config files) and `desktop/src-tauri`, the Tauri desktop app that shares
+  it. The app is not a default member: plain `cargo build`/`test` skip it.
 - LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
 - Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
   URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
@@ -29,9 +31,14 @@ code and documents semantically (RAG) and has a team mode with several agents.
 
 ```sh
 cargo build                      # debug build -> target/debug/persuader(.exe)
-cargo test                       # all unit tests of the root crate (~250, live tests are #[ignore]d)
+cargo test                       # all unit tests of both crates (~270, live tests are #[ignore]d)
+cargo test -p persuader-config   # only the config crate (seconds)
 cargo test editblock             # filter by name
 cargo clippy                     # lint
+cd desktop && pnpm install && pnpm build && pnpm test   # desktop frontend (type check, tests)
+cargo test -p persuader-desktop  # its Rust side; needs desktop/dist from `pnpm build`
+cd desktop && pnpm tauri dev     # run the desktop app
+cd desktop && pnpm bundle        # installer of the desktop app with the CLI inside
 cargo fmt                        # format
 cargo run -- -m "say hi" --dry-run true --no-git true   # one-shot smoke test
 cargo live-test                  # live tests against local LLMs + IntelliJ MCP (alias in .cargo/config.toml)
@@ -41,7 +48,8 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
   Runtime from `cdn.pyke.io` at build time, which the proxy may block. Then use
   `cargo build --no-default-features` (same for `test`/`clippy`); code behind
   `#[cfg(feature = "embeddings")]` is not compiled there, so say so when you could not build it.
-- `cargo test --lib` and `cargo test --test <x>` do not apply (no lib, no `tests/` dir).
+- `cargo test --lib` covers only `persuader-config`; `cargo test --test <x>` does not apply (no
+  `tests/` dir).
 - `cargo live-test` also runs `live_lsp_*` (rust-analyzer, TypeScript, pyright; skipped when a server
   is not installed).
 - `cargo live-test` needs the author's LAN servers (LM Studio `192.168.178.22:1234`, Lemonade
@@ -55,16 +63,36 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 
 ```
 build.rs              linker arguments for the prebuilt ONNX Runtime on Apple Silicon
+crates/persuader-config/
+                      config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
+                      embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
+                      (`update_file`: changes single values and keeps the user's comments)
+desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
+                      src/: config.ts (schema, diff, validation), fields.tsx (form generated from
+                      the schema), sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
+                      (events -> conversation), ChatView.tsx (model output is untrusted: no raw
+                      HTML, no images, links only in the browser), DiffView.tsx,
+                      SidePanel.tsx (files in the chat, undo, chats), KnowledgeView.tsx (notes, documents); ui.tsx + glut/ (design system "Glut", copied: use its tokens
+                      and `g-` classes, see desktop/README.md);
+                      src-tauri/: config.rs (read and change config files), agent.rs (runs
+                      `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
+                      through `persuader --acp`, never around it
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
-                      their own Coder, editor approval, `CoderObserver` updates; tests in tests.rs
-src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs + jsonc.rs (JSONC
-                      loading/merging), commands.rs (/slash commands), io.rs (rustyline, output),
+                      their own Coder, editor approval, `CoderObserver` updates; files.rs: extension
+                      methods `_persuader/files/*` (files in the chat); undo.rs: `_persuader/undo/*`;
+                      commands.rs: slash commands as ACP commands;
+                      knowledge.rs: `_persuader/memory/*`, `_persuader/docs/*`;
+                      sessions.rs: stored sessions (`session/list`, `load`, `delete`);
+                      tests in tests.rs
+src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (merged
+                      config -> options), commands.rs (/slash commands), io.rs (rustyline, output),
                       shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs,
                       spinner.rs ("thinking" indicator on stderr, hides <think> output),
                       config_schema_tests.rs (schema/default config/options stay in sync)
 src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats editblock.rs (diff,
-                      SEARCH/REPLACE), udiff.rs, wholefile.rs; shell.rs; Coder tests in tests.rs
+                      SEARCH/REPLACE), udiff.rs, wholefile.rs; shell.rs; undo.rs (steps of the
+                      session for `/undo` and ACP); Coder tests in tests.rs
 src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
                       metadata download/cache + server context probing (model_info.rs);
@@ -150,14 +178,19 @@ DEVELOP.md            longer build/run/debug guide for humans
   matching top-level config key works through `config_to_args` in `src/cli/config.rs`, document it in
   `config/persuader.conf.json`, `config/persuader.conf.schema.json` (property with `description`)
   and the options table in `README.md`. The schema tests fail when an option has no schema entry.
+  The desktop app shows it under "Other" unless `desktop/src/sections.ts` puts it in a section.
 - **Integrated MCP servers** (`sap_adt`) have their own config sections; keys map to
   `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
   `sap_adt.password` come only from the environment.
+- **Writing config files:** only through `persuader_config::update_file`; never serialize a whole
+  config back, that would drop the user's comments.
 - **Config precedence:** CLI > env vars > project `.persuader.conf.json` (cwd beats git root, or
   `--config`) > user default config. The `llm` object is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.
 - **New model alias/settings:** `src/llm/models.rs` and the model table in `README.md`.
-- **New slash command:** `src/cli/commands.rs`, `/help` output and the README command table.
+- **New slash command:** `src/cli/commands.rs`: the handler and an entry in `COMMANDS` (`/help`,
+  completion, ACP), and the README command table. Handlers in `run_command` also run in ACP mode;
+  what needs a terminal goes into `handle_command` and is marked `terminal`.
 - **New built-in tool:** implement `BuiltinTool` in `src/tools/builtin/` and list it in `all()`.
   Built-ins must be local, read-only and safe to run without approval. Anything else is an external
   tool that goes through `ToolApprover`.

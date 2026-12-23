@@ -1,4 +1,6 @@
 use super::*;
+use crate::context::memory::MemoryStore;
+use crate::context::rag::RagIndex;
 use crate::llm::models::ModelSettings;
 use crate::llm::{ChatMessage, LlmBackend, LlmResponse, MockBackend, ToolSpec};
 use crate::tools::ToolExecutor;
@@ -65,6 +67,10 @@ struct TestSessions {
     editor_servers: Mutex<Vec<Map<String, Value>>>,
     /// Backend of the team member `coder`; the session runs in team mode.
     team_member: Option<Arc<MockBackend>>,
+    /// With memory notes and documents in folders of the project.
+    knowledge: bool,
+    /// Where sessions are stored.
+    sessions: Option<PathBuf>,
 }
 
 impl TestSessions {
@@ -75,12 +81,18 @@ impl TestSessions {
             auto_approve: false,
             editor_servers: Mutex::new(Vec::new()),
             team_member: None,
+            knowledge: false,
+            sessions: None,
         }
     }
 }
 
 #[async_trait(?Send)]
 impl SessionFactory for TestSessions {
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        self.sessions.clone()
+    }
+
     async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
         self.editor_servers.lock().unwrap().push(editor_mcp_servers);
         let backend: Box<dyn LlmBackend> = match &self.backend {
@@ -95,6 +107,16 @@ impl SessionFactory for TestSessions {
         );
         coder.auto_commits = false;
         coder.stream = true;
+        if self.knowledge {
+            let dir = |name: &str| Some(cwd.join(name));
+            coder.memory = Some(MemoryStore::new(dir("notes"), dir("user-notes")));
+            coder.rag = Some(Arc::new(RagIndex::new(
+                cwd.to_path_buf(),
+                dir("docs"),
+                dir("user-docs"),
+                None,
+            )));
+        }
         if let Some(calls) = &self.tool_calls {
             coder.tools.mcp = Some(Box::new(FakeTools {
                 calls: Arc::clone(calls),
@@ -554,6 +576,26 @@ async fn cancel_ends_the_turn_with_cancelled() {
 }
 
 #[tokio::test]
+async fn a_closed_connection_ends_the_running_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let factory = TestSessions::new(None);
+    let agent = with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "hang"}]}),
+            )
+            .await;
+        // Dropping the client closes the connection.
+    });
+    tokio::time::timeout(Duration::from_secs(10), agent)
+        .await
+        .expect("the agent kept working for a client that is gone");
+}
+
+#[tokio::test]
 async fn team_members_work_as_thoughts_and_ask_the_editor_for_their_tools() {
     let temp = tempfile::tempdir().unwrap();
     let lead = Arc::new(MockBackend::with_responses([
@@ -622,4 +664,354 @@ async fn team_members_work_as_thoughts_and_ask_the_editor_for_their_tools() {
     })
     .await;
     assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn chat_files_can_be_listed_added_protected_and_dropped() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::create_dir_all(temp.path().join("node_modules")).unwrap();
+    fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    fs::write(temp.path().join("src/a b.rs"), "12345678").unwrap();
+    fs::write(temp.path().join("image.png"), [0xff, 0xfe, 0x00]).unwrap();
+    fs::write(temp.path().join("node_modules/x.js"), "").unwrap();
+    let backend = Arc::new(MockBackend::new([EDIT, "ok"]));
+    let factory = TestSessions::new(Some(Arc::clone(&backend)));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client.request(id, method, params).await;
+            client.exchange(id, None).await.response
+        };
+        let project = call("_persuader/files/project", json!({})).await;
+        assert_eq!(
+            project["result"]["paths"],
+            json!(["image.png", "main.rs", "src/a b.rs"])
+        );
+
+        let absolute = temp.path().join("src").join("a b.rs");
+        let added = call("_persuader/files/add", json!({"paths": [absolute]})).await;
+        let file = json!({"path": "src/a b.rs", "readOnly": false, "tokens": 2});
+        assert_eq!(added["result"]["files"], json!([file]));
+
+        // One unusable file: nothing is added.
+        for bad in ["image.png", "missing.rs", "src"] {
+            let paths = json!({"paths": ["main.rs", bad]});
+            let error = call("_persuader/files/add", paths).await;
+            assert_eq!(error["error"]["code"], rpc::INVALID_PARAMS, "{error}");
+        }
+        let listed = call("_persuader/files/list", json!({})).await;
+        assert_eq!(listed["result"]["files"], json!([file]));
+
+        // The model cannot edit a read-only file.
+        let read_only = json!({"paths": ["main.rs"], "readOnly": true});
+        let added = call("_persuader/files/add", read_only).await;
+        assert_eq!(added["result"]["files"][1]["readOnly"], true);
+        let prompt = json!({"prompt": [{"type": "text", "text": "Rename"}]});
+        call("session/prompt", prompt).await;
+        let content = fs::read_to_string(temp.path().join("main.rs")).unwrap();
+        assert_eq!(content, "fn old() {}\n");
+
+        let both = json!({"paths": ["main.rs", "src/a b.rs"]});
+        let dropped = call("_persuader/files/drop", both).await;
+        assert_eq!(dropped["result"]["files"], json!([]));
+
+        let unknown = call("_persuader/files/rename", json!({})).await;
+        assert_eq!(unknown["error"]["code"], METHOD_NOT_FOUND);
+        let invalid = call("_persuader/files/add", json!({"paths": [1]})).await;
+        assert_eq!(invalid["error"]["code"], rpc::INVALID_PARAMS);
+    })
+    .await;
+    let requests = backend.requests.lock().unwrap();
+    assert!(
+        requests[0]
+            .iter()
+            .any(|message| message.content.contains("main.rs (read-only)"))
+    );
+}
+
+#[test]
+fn project_files_follow_git() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = std::path::absolute(temp.path()).unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    fs::create_dir(root.join("sub")).unwrap();
+    for file in ["gone.rs", "sub/tracked.rs", "sub/new.rs", "sub/secret.log"] {
+        fs::write(root.join(file), "x").unwrap();
+    }
+    fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    git(&["add", "gone.rs", "sub/tracked.rs"]);
+    fs::remove_file(root.join("gone.rs")).unwrap();
+    let repo = GitRepo::discover(&root).unwrap();
+    assert_eq!(
+        files::project_files(&root, Some(&repo)),
+        [".gitignore", "sub/new.rs", "sub/tracked.rs"]
+    );
+    // A session in a subfolder sees that folder only.
+    assert_eq!(
+        files::project_files(&root.join("sub"), Some(&repo)),
+        ["new.rs", "tracked.rs"]
+    );
+}
+
+#[tokio::test]
+async fn an_edit_can_be_undone_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("main.rs");
+    fs::write(&file, "fn old() {}\n").unwrap();
+    let factory = TestSessions::new(Some(Arc::new(MockBackend::new([EDIT]))));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client.request(id, method, params).await;
+            client.exchange(id, None).await.response
+        };
+        let none = call("_persuader/undo/next", json!({})).await;
+        assert_eq!(none["result"], json!({"change": null}));
+        let prompt = json!({"prompt": [{"type": "text", "text": "Rename"}]});
+        call("session/prompt", prompt).await;
+        let next = call("_persuader/undo/next", json!({})).await;
+        let change = &next["result"]["change"];
+        assert_eq!(change["files"], json!(["main.rs"]));
+        assert_eq!(change["commit"], Value::Null);
+        let run = json!({"id": change["id"]});
+        let undone = call("_persuader/undo/run", run.clone()).await;
+        assert_eq!(undone["result"], json!({"undone": change, "change": null}));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "fn old() {}\n");
+        let again = call("_persuader/undo/run", run).await;
+        assert_eq!(again["error"]["code"], rpc::INTERNAL_ERROR);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn slash_commands_are_announced_and_run_without_the_model() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("a_b.rs"), "x").unwrap();
+    let backend = Arc::new(MockBackend::new(["answer"]));
+    let factory = TestSessions::new(Some(Arc::clone(&backend)));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let mut id = 1;
+        let mut say = async |text: &str| {
+            id += 1;
+            let prompt = json!([{"type": "text", "text": text}]);
+            let params = json!({"sessionId": session, "prompt": prompt});
+            client.request(id, "session/prompt", params).await;
+            client.exchange(id, None).await
+        };
+        let first = say("/add a_b.rs").await;
+        let announced = first.updates[0]["availableCommands"].as_array().unwrap();
+        assert!(
+            announced
+                .iter()
+                .any(|command| command["name"] == "add" && command["input"]["hint"].is_string())
+        );
+        assert!(!announced.iter().any(|command| command["name"] == "run"));
+        assert_eq!(first.message_text(), "Added a\\_b.rs.");
+        assert_eq!(say("/ls").await.message_text(), "a\\_b.rs");
+        assert!(say("/help").await.message_text().starts_with("```\n/add"));
+
+        let mode = say("/ask").await;
+        let update = mode.updates_of("current_mode_update");
+        assert_eq!(update[0]["currentModeId"], "ask");
+
+        let run = say("/run echo hi").await;
+        assert!(run.message_text().contains("only in the terminal"));
+        // A failed command ends neither the turn with an error nor the agent.
+        let commit = say("/commit").await;
+        assert_eq!(commit.message_text(), "Git is unavailable.");
+        assert_eq!(commit.response["result"]["stopReason"], "end_turn");
+        // No command, so it goes to the model.
+        say("/home/me/x.rs is broken").await;
+    })
+    .await;
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn notes_and_documents_can_be_managed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for dir in ["notes", "import/sub"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    // Made by hand, so its name is no slug.
+    fs::write(root.join("notes/My Note.md"), "# By hand\n\nText").unwrap();
+    fs::write(
+        root.join("import/guide.md"),
+        "# Guide\n\nInstall the turbine.",
+    )
+    .unwrap();
+    fs::write(root.join("import/sub/guide.md"), "# Other\n\nNothing here.").unwrap();
+    let mut factory = TestSessions::new(None);
+    factory.knowledge = true;
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, root).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client
+                .request(id, &format!("_persuader/{method}"), params)
+                .await;
+            client.exchange(id, None).await.response
+        };
+        let new = json!({"scope": "user", "description": "Use tabs", "text": "Tabs, always."});
+        let written = call("memory/write", new.clone()).await;
+        assert_eq!(written["result"]["name"], "use-tabs");
+        // A new note never replaces another one, an edit does.
+        let again = call("memory/write", new).await;
+        assert_eq!(again["error"]["code"], rpc::INVALID_PARAMS);
+        let edit = json!({"scope": "user", "name": "use-tabs", "description": "Use spaces", "text": "Spaces."});
+        call("memory/write", edit).await;
+        let read = call("memory/read", json!({"scope": "user", "name": "use-tabs"})).await;
+        assert_eq!(
+            read["result"],
+            json!({"description": "Use spaces", "text": "Spaces."})
+        );
+        let found = call("memory/search", json!({"query": "spaces"})).await;
+        assert_eq!(found["result"]["notes"][0]["name"], "use-tabs");
+        assert_eq!(found["result"]["semantic"], false);
+        // Only the scope that was asked for.
+        let other = call("memory/delete", json!({"scope": "project", "name": "use-tabs"})).await;
+        assert!(other["error"].is_object());
+        let by_hand = json!({"scope": "project", "name": "My Note"});
+        assert!(call("memory/delete", by_hand).await["result"].is_object());
+        let notes = call("memory/list", json!({})).await;
+        assert_eq!(notes["result"]["notes"].as_array().unwrap().len(), 1);
+
+        let add = json!({"scope": "project", "paths": ["import"]});
+        assert_eq!(call("docs/add", add).await["result"]["added"], 2);
+        let bad = json!({"scope": "project", "paths": ["missing.md"]});
+        assert!(call("docs/add", bad).await["error"].is_object());
+        let found = call("docs/search", json!({"query": "turbine"})).await;
+        let text = found["result"]["excerpts"][0]["text"].as_str().unwrap();
+        assert!(text.contains("turbine"));
+        // Not the file with this name in a subfolder.
+        let vague = call("docs/delete", json!({"scope": "project", "name": "guide.md"})).await;
+        assert_eq!(vague["error"]["code"], rpc::INVALID_PARAMS);
+        let exact = json!({"scope": "project", "name": "import/guide.md"});
+        assert!(call("docs/delete", exact).await["result"].is_object());
+        let documents = call("docs/list", json!({})).await;
+        let documents = documents["result"]["documents"].as_array().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0]["name"], "import/sub/guide.md");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn sessions_are_listed_continued_and_deleted() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("main.rs"), "fn old() {}\n").unwrap();
+    let backend = Arc::new(MockBackend::new([EDIT, "It is done.", "Yes."]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
+    factory.sessions = Some(temp.path().join("sessions"));
+    let prompt = |session: &str, text: &str| json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+
+    let stored = Mutex::new(String::new());
+    with_agent(&factory, |mut client| {
+        let (project, stored) = (&project, &stored);
+        async move {
+            let session = client.new_session(1, project).await;
+            // Nothing was said in this one, so it is not stored.
+            client.new_session(2, project).await;
+            let add = json!({"sessionId": session, "paths": ["main.rs"]});
+            client.request(3, "_persuader/files/add", add).await;
+            client.exchange(3, None).await;
+            for (id, text) in [(4, "Rename old\nplease"), (5, "Done?")] {
+                client
+                    .request(id, "session/prompt", prompt(&session, text))
+                    .await;
+                client.exchange(id, None).await;
+            }
+            let mode = json!({"sessionId": session, "modeId": "ask"});
+            client.request(6, "session/set_mode", mode).await;
+            client.exchange(6, None).await;
+            *stored.lock().unwrap() = session;
+        }
+    })
+    .await;
+
+    // Another process of the agent.
+    let session = stored.into_inner().unwrap();
+    with_agent(&factory, |mut client| async move {
+        let mut id = 0;
+        let mut call = async |method: &str, params: Value| {
+            id += 1;
+            client.request(id, method, params).await;
+            client.exchange(id, None).await
+        };
+        let initialized = call("initialize", json!({})).await.response;
+        assert_eq!(
+            initialized["result"]["agentCapabilities"]["loadSession"],
+            true
+        );
+        let listed = call("session/list", json!({"cwd": project})).await.response;
+        let listed = listed["result"]["sessions"].as_array().unwrap().clone();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["sessionId"], json!(session));
+        assert_eq!(listed[0]["title"], "Rename old");
+        let other = call("session/list", json!({"cwd": temp.path()})).await;
+        assert_eq!(other.response["result"]["sessions"], json!([]));
+
+        let load = json!({"sessionId": session, "cwd": project, "mcpServers": []});
+        let loaded = call("session/load", load.clone()).await;
+        assert_eq!(loaded.response["result"]["modes"]["currentModeId"], "ask");
+        let kinds: Vec<&str> = loaded
+            .updates
+            .iter()
+            .map(|update| update["sessionUpdate"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "user_message_chunk",
+                "agent_message_chunk",
+                "tool_call",
+                "user_message_chunk",
+                "agent_message_chunk"
+            ]
+        );
+        assert_eq!(loaded.updates[2]["content"][0]["type"], "diff");
+        let files = call("_persuader/files/list", json!({"sessionId": session})).await;
+        assert_eq!(files.response["result"]["files"][0]["path"], "main.rs");
+        call("session/prompt", prompt(&session, "Really?")).await;
+
+        for _ in 0..2 {
+            let deleted = call("session/delete", json!({"sessionId": session})).await;
+            assert_eq!(deleted.response["result"], json!({}));
+        }
+        // It is still open, but not stored again.
+        call("session/prompt", prompt(&session, "/ls")).await;
+        let gone = call("session/load", load).await.response;
+        assert_eq!(gone["error"]["code"], rpc::RESOURCE_NOT_FOUND);
+        let bad = json!({"sessionId": "../x", "cwd": project});
+        assert!(call("session/load", bad).await.response["error"].is_object());
+    })
+    .await;
+    // The model knows what was said before.
+    let requests = backend.requests.lock().unwrap();
+    let last = requests.last().unwrap();
+    assert!(
+        last.iter()
+            .any(|message| message.content == "Rename old\nplease")
+    );
 }

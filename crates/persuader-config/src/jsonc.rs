@@ -15,14 +15,15 @@ pub fn parse(text: &str) -> Result<Value> {
 }
 
 /// Removes comments and trailing commas from JSONC text, leaving plain JSON.
-/// Removed characters become spaces (line breaks are kept), so line and column
-/// numbers in `serde_json` errors still match the original text.
+/// Removed bytes become spaces (line breaks are kept), so byte offsets, lines
+/// and columns still match the original text.
 pub fn strip(text: &str) -> String {
     let without_comments = strip_comments(text);
     strip_trailing_commas(&without_comments)
 }
 
-fn strip_comments(text: &str) -> String {
+/// Blanks the comments but keeps trailing commas; byte offsets stay the same.
+pub(crate) fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let mut in_string = false;
@@ -52,7 +53,7 @@ fn strip_comments(text: &str) -> String {
                     if next == '\n' || next == '\r' {
                         break;
                     }
-                    out.push(' ');
+                    push_blank(&mut out, next);
                     chars.next();
                 }
             }
@@ -65,11 +66,7 @@ fn strip_comments(text: &str) -> String {
                         out.push(' ');
                         break;
                     }
-                    out.push(if next == '\n' || next == '\r' {
-                        next
-                    } else {
-                        ' '
-                    });
+                    push_blank(&mut out, next);
                     previous = next;
                 }
             }
@@ -77,6 +74,15 @@ fn strip_comments(text: &str) -> String {
         }
     }
     out
+}
+
+/// Pushes a line break as it is, any other character as spaces of its length.
+fn push_blank(out: &mut String, c: char) {
+    if c == '\n' || c == '\r' {
+        out.push(c);
+    } else {
+        out.extend(std::iter::repeat_n(' ', c.len_utf8()));
+    }
 }
 
 /// Replaces a comma by a space when only whitespace separates it from the `}`
@@ -153,6 +159,14 @@ mod tests {
         assert_eq!(stripped.lines().count(), text.lines().count());
         let error = serde_json::from_str::<Value>(&stripped).unwrap_err();
         assert_eq!(error.line(), 5);
+    }
+
+    #[test]
+    fn byte_offsets_survive_stripping() {
+        let text = "{ // größer\n /* ü */ \"a\": 1, }";
+        let stripped = strip(text);
+        assert_eq!(stripped.len(), text.len());
+        assert_eq!(stripped.find("\"a\""), text.find("\"a\""));
     }
 
     #[test]

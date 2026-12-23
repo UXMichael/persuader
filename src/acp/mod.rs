@@ -19,14 +19,26 @@
 //! - The chat modes `code`, `ask` and `architect` are offered as session
 //!   modes. In architect mode the editor is asked whether the editor model
 //!   should implement the plan.
+//! - Slash commands that need no terminal are announced with
+//!   `available_commands_update` and arrive as a prompt `/name arguments`
+//!   ([`commands`]).
 //! - There is no terminal, so suggested shell commands are not run and
 //!   `--auto-test` does not apply.
 //! - In team mode ([`crate::team`]) each session gets its own team once its
 //!   observer and approver are set ([`SessionFactory::finish`]). Member
 //!   replies arrive as `agent_thought_chunk`; their tool calls nest inside the
 //!   lead's `team_ask` call, so running tool calls are kept as a stack.
+//! - Sessions are stored and can be listed, reopened and deleted
+//!   ([`sessions`]).
+//! - What ACP lacks are extension methods named `_persuader/...`: [`files`],
+//!   [`undo`], [`knowledge`].
 
+mod commands;
+mod files;
+mod knowledge;
 mod rpc;
+mod sessions;
+mod undo;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -45,7 +57,8 @@ use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::repo::GitRepo;
 use crate::tools::{TOOL_DECLINED, ToolApprover};
 use crate::utils::model_path;
-use rpc::{Connection, METHOD_NOT_FOUND, RpcError};
+use rpc::{Connection, METHOD_NOT_FOUND, RESOURCE_NOT_FOUND, RpcError};
+use sessions::{Recorder, Store, Stored};
 
 /// The ACP protocol version this agent speaks.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -92,6 +105,10 @@ pub trait SessionFactory {
     /// Whether external tool calls run without asking (`--yes-always`, `--brave`).
     fn auto_approve(&self) -> bool;
     fn api_key_configured(&self) -> bool;
+    /// Where sessions are stored; `None` does not store them.
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 #[async_trait(?Send)]
@@ -157,6 +174,10 @@ impl SessionFactory for AgentSetup {
     fn api_key_configured(&self) -> bool {
         self.api_key_configured
     }
+
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        Some(crate::context::embeddings::state_dir()?.join("sessions"))
+    }
 }
 
 /// Runs the ACP agent on stdin/stdout until the editor closes the connection.
@@ -167,6 +188,22 @@ pub async fn serve_stdio(setup: AgentSetup) -> Result<()> {
 struct Session {
     coder: Coder,
     updates: Arc<SessionUpdates>,
+}
+
+impl Session {
+    /// Stores the session; a failure must not end the conversation.
+    fn save(&self) {
+        let updates = &self.updates;
+        let next_tool_call = updates.next_tool_call.load(Ordering::Relaxed);
+        if let Err(error) = updates.recorder.save(
+            &updates.session_id,
+            &updates.root,
+            &self.coder,
+            next_tool_call,
+        ) {
+            eprintln!("Warning: {error:#}");
+        }
+    }
 }
 
 /// Runs the ACP agent on a byte stream until the client closes it.
@@ -182,16 +219,20 @@ where
     } = rpc::start(reader, writer);
     let mut sessions: BTreeMap<String, Session> = BTreeMap::new();
     let mut next_session = 0u64;
+    let store = factory.sessions_dir().map(Store);
     while let Some(mut request) = requests.recv().await {
         let params = &request.params;
+        let mut opened = None;
         let result = match request.method.as_str() {
-            "initialize" => Ok(initialize_result()),
+            "initialize" => Ok(initialize_result(store.is_some())),
             "authenticate" => Ok(json!({})),
             "session/new" => {
                 next_session += 1;
-                new_session(params, next_session, factory, &connection)
+                let id = new_session_id(next_session);
+                open_session(params, &id, None, &store, factory, &connection)
                     .await
-                    .map(|(id, session)| {
+                    .map(|session| {
+                        opened = Some(Arc::clone(&session.updates));
                         let result = json!({
                             "sessionId": id,
                             "modes": modes_state(&session.coder.chat_mode),
@@ -200,6 +241,39 @@ where
                         result
                     })
             }
+            "session/load" if store.is_some() => match stored_session(&store, params) {
+                Ok((id, stored)) => {
+                    // Opened again: the old one would go on using its servers.
+                    if let Some(mut old) = sessions.remove(&id) {
+                        crate::shutdown_mcp(&mut old.coder).await;
+                    }
+                    open_session(params, &id, Some(stored), &store, factory, &connection)
+                        .await
+                        .map(|session| {
+                            session.updates.replay();
+                            opened = Some(Arc::clone(&session.updates));
+                            let result = json!({"modes": modes_state(&session.coder.chat_mode)});
+                            sessions.insert(id, session);
+                            result
+                        })
+                }
+                Err(error) => Err(error),
+            },
+            "session/list" if store.is_some() => {
+                let cwd = params.get("cwd").and_then(Value::as_str).map(Path::new);
+                let listed = store.as_ref().map(|store| store.list(cwd));
+                Ok(json!({"sessions": listed.unwrap_or_default()}))
+            }
+            "session/delete" if store.is_some() => session_id(params).and_then(|id| {
+                if let Some(open) = sessions.get(id) {
+                    open.updates.recorder.forget();
+                }
+                store
+                    .as_ref()
+                    .map_or(Ok(()), |store| store.delete(id))
+                    .map(|()| json!({}))
+                    .map_err(|error| RpcError::internal(format!("{error:#}")))
+            }),
             "session/set_mode" => session_for(&mut sessions, params).and_then(|session| {
                 let mode = params.get("modeId").and_then(Value::as_str).unwrap_or("");
                 if MODES.iter().any(|(id, _, _)| *id == mode) {
@@ -216,12 +290,40 @@ where
                 }
                 Err(error) => Err(error),
             },
+            method if method.starts_with(files::PREFIX) => session_for(&mut sessions, params)
+                .and_then(|session| {
+                    files::handle(&mut session.coder, &method[files::PREFIX.len()..], params)
+                }),
+            method if method.starts_with(undo::PREFIX) => session_for(&mut sessions, params)
+                .and_then(|session| {
+                    undo::handle(&mut session.coder, &method[undo::PREFIX.len()..], params)
+                }),
+            method if knowledge::handles(method) => match session_for(&mut sessions, params) {
+                Ok(session) => knowledge::handle(&session.coder, method, params).await,
+                Err(error) => Err(error),
+            },
             method => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("method `{method}` is not supported"),
             )),
         };
+        // These change what is stored; a prompt has stored it itself.
+        if [
+            "session/set_mode",
+            "_persuader/files/add",
+            "_persuader/files/drop",
+            "_persuader/undo/run",
+        ]
+        .contains(&request.method.as_str())
+            && let Ok(session) = session_for(&mut sessions, params)
+        {
+            session.save();
+        }
         connection.respond(request.id, result);
+        // Only now the client knows the session.
+        if let Some(updates) = opened {
+            updates.update(commands::available());
+        }
     }
     for session in sessions.values_mut() {
         crate::shutdown_mcp(&mut session.coder).await;
@@ -232,13 +334,20 @@ where
     Ok(())
 }
 
-fn initialize_result() -> Value {
+fn initialize_result(stores_sessions: bool) -> Value {
+    let session_capabilities = if stores_sessions {
+        json!({"list": {}, "delete": {}})
+    } else {
+        json!({})
+    };
     json!({
         "protocolVersion": PROTOCOL_VERSION,
         "agentCapabilities": {
-            "loadSession": false,
+            "loadSession": stores_sessions,
+            "sessionCapabilities": session_capabilities,
             "promptCapabilities": {"image": false, "audio": false, "embeddedContext": true},
             "mcpCapabilities": {"http": true, "sse": true},
+            "_meta": {"persuader": {"files": true, "undo": true, "memory": true, "docs": true}},
         },
         "authMethods": [],
         "agentInfo": {
@@ -259,25 +368,52 @@ fn modes_state(current: &str) -> Value {
     })
 }
 
+fn session_id(params: &Value) -> Result<&str, RpcError> {
+    params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::invalid_params("`sessionId` is missing"))
+}
+
+/// An id that no other session has, also none of an earlier process.
+fn new_session_id(number: u64) -> String {
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis());
+    format!("persuader-{started:x}-{}-{number}", std::process::id())
+}
+
+/// Reads the session that `session/load` asks for.
+fn stored_session(store: &Option<Store>, params: &Value) -> Result<(String, Stored), RpcError> {
+    let id = session_id(params)?;
+    let stored = store
+        .as_ref()
+        .map_or(Ok(None), |store| store.load(id))
+        .map_err(|error| RpcError::internal(format!("{error:#}")))?;
+    stored
+        .map(|stored| (id.to_string(), stored))
+        .ok_or_else(|| RpcError::new(RESOURCE_NOT_FOUND, format!("there is no session `{id}`")))
+}
+
 fn session_for<'a>(
     sessions: &'a mut BTreeMap<String, Session>,
     params: &Value,
 ) -> Result<&'a mut Session, RpcError> {
-    let id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid_params("`sessionId` is missing"))?;
+    let id = session_id(params)?;
     sessions
         .get_mut(id)
         .ok_or_else(|| RpcError::invalid_params(format!("unknown session `{id}`")))
 }
 
-async fn new_session(
+/// Opens a new session, or continues a `stored` one.
+async fn open_session(
     params: &Value,
-    number: u64,
+    id: &str,
+    stored: Option<Stored>,
+    store: &Option<Store>,
     factory: &dyn SessionFactory,
     connection: &Arc<Connection>,
-) -> Result<(String, Session), RpcError> {
+) -> Result<Session, RpcError> {
     let cwd = params
         .get("cwd")
         .and_then(Value::as_str)
@@ -294,12 +430,16 @@ async fn new_session(
         .create(&cwd, servers)
         .await
         .map_err(|error| RpcError::internal(format!("{error:#}")))?;
-    let id = format!("persuader-{}-{number}", std::process::id());
+    let next_tool_call = stored.as_ref().map_or(0, Stored::next_tool_call);
+    if let Some(stored) = &stored {
+        stored.restore(&mut coder);
+    }
     let updates = Arc::new(SessionUpdates {
         connection: Arc::clone(connection),
-        session_id: id.clone(),
+        session_id: id.to_string(),
+        recorder: Recorder::new(store.clone(), stored),
         root: cwd,
-        next_tool_call: AtomicU64::new(0),
+        next_tool_call: AtomicU64::new(next_tool_call),
         running_tool_calls: Mutex::new(Vec::new()),
         auto_approve: factory.auto_approve(),
         always_allowed: Mutex::new(HashSet::new()),
@@ -310,7 +450,7 @@ async fn new_session(
         .finish(&mut coder)
         .await
         .map_err(|error| RpcError::internal(format!("{error:#}")))?;
-    Ok((id, Session { coder, updates }))
+    Ok(Session { coder, updates })
 }
 
 /// Converts the ACP `mcpServers` list into the `[mcp_servers]` config format.
@@ -464,11 +604,16 @@ async fn prompt(
             std::future::pending::<()>().await;
         }
     };
+    if !input.text.trim().is_empty() {
+        session.updates.user_message(&input.text);
+        // Stored before the turn, too: a crash must not lose the message.
+        session.save();
+    }
     let outcome = tokio::select! {
         result = run_turn(session, input, api_key_configured) => Some(result),
         () = cancelled => None,
     };
-    match outcome {
+    let result = match outcome {
         Some(Ok(())) => Ok(json!({"stopReason": "end_turn"})),
         Some(Err(message)) => Err(RpcError::internal(message)),
         None => {
@@ -482,10 +627,19 @@ async fn prompt(
                 coder.messages.pop();
             }
             coder.notices.clear();
-            session.updates.running().clear();
+            let running = std::mem::take(&mut *session.updates.running());
+            for id in running {
+                session.updates.update(json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": id,
+                    "status": "failed",
+                }));
+            }
             Ok(json!({"stopReason": "cancelled"}))
         }
-    }
+    };
+    session.save();
+    result
 }
 
 async fn run_turn(
@@ -501,6 +655,9 @@ async fn run_turn(
         if !input.files.is_empty() {
             updates.text(&format!("Added {} file(s) to the chat.", input.files.len()));
         }
+        return Ok(());
+    }
+    if commands::run(&input.text, coder, updates) {
         return Ok(());
     }
     if let Err(error) = coder.summarize_history().await {
@@ -543,6 +700,7 @@ async fn run_turn(
 struct SessionUpdates {
     connection: Arc<Connection>,
     session_id: String,
+    recorder: Recorder,
     root: PathBuf,
     next_tool_call: AtomicU64,
     /// ACP ids of the running tool calls, innermost last: a team lead's
@@ -555,6 +713,25 @@ struct SessionUpdates {
 
 impl SessionUpdates {
     fn update(&self, update: Value) {
+        self.recorder.record(&update);
+        self.send(update);
+    }
+
+    /// Shows a stored conversation again.
+    fn replay(&self) {
+        for update in self.recorder.replay() {
+            self.send(update);
+        }
+    }
+
+    /// The client shows the user's message itself, so it is only stored.
+    fn user_message(&self, text: &str) {
+        if let Some(title) = self.recorder.user_message(text) {
+            self.send(json!({"sessionUpdate": "session_info_update", "title": title}));
+        }
+    }
+
+    fn send(&self, update: Value) {
         self.connection.notify(
             "session/update",
             json!({"sessionId": self.session_id, "update": update}),
