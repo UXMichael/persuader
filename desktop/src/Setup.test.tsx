@@ -11,14 +11,9 @@ vi.mock("./api", async (original) => {
   return { ...stubs, guardClose: vi.fn(() => Promise.resolve(() => {})) };
 });
 
-const layer = (id: api.LayerId, exists: boolean, values: JsonObject = {}): api.Layer => ({
-  id,
-  path: `/${id}.json`,
-  exists,
-  legacy: false,
-  values,
-  error: null,
-});
+// Only what the setup reads.
+const layer = (id: api.LayerId, exists: boolean, values: JsonObject = {}) =>
+  ({ id, path: `/${id}.json`, exists, values, error: null }) as api.Layer;
 
 const userLayer = layer("user", true, { "chat-mode": "ask", llm: { model: "openai/base" } });
 const snapshot = (repository: string | null, ...layers: api.Layer[]): api.Snapshot => ({
