@@ -1,13 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import type { FileDiff } from "./api";
-import { compare, DiffView } from "./DiffView";
+import { compare, Diff } from "./Diff.tsx";
 
 afterEach(cleanup);
 
-const file = (oldText: string | null, newText: string): FileDiff => ({
-  type: "diff",
-  path: "/p/a.txt",
+const file = (oldText: string | null, newText: string): { oldText: string | null; newText: string } => ({
   oldText,
   newText,
 });
@@ -33,14 +30,14 @@ test("a missing line break at the end is a note, not a line", () => {
 });
 
 test("new files are marked, code is shown as text", () => {
-  render(<DiffView title="Edit a.html" file={file(null, "<img src=x>\n")} />);
+  render(<Diff title="Edit a.html" {...file(null, "<img src=x>\n")} />);
   expect(screen.getByText("new file")).toBeTruthy();
   expect(screen.getByText("+1")).toBeTruthy();
   expect(screen.getByText("<img src=x>").tagName).toBe("TD");
 });
 
 test("large diffs start collapsed and hopeless ones give up", () => {
-  render(<DiffView title="Edit big.txt" file={file(null, numbers(500).join(""))} />);
+  render(<Diff title="Edit big.txt" {...file(null, numbers(500).join(""))} />);
   expect(screen.getByRole<HTMLDetailsElement>("group", { name: "" }).open).toBe(false);
   const other = numbers(20000).map((line) => `x ${line}`);
   expect(compare(file(numbers(20000).join(""), other.join("")), 1)).toBeNull();

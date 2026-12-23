@@ -1,11 +1,7 @@
-/* Layout of the app. Colors, type, spacing and components come from the design
-   system "Glut" (glut/, a copy of its tokens.css and bundle.css): use its tokens
-   and `g-` classes and add here only what arranges them. */
+/* Layout of the app. Colors, type, spacing and components come from the package
+   @uxmichael/glut (packages/glut): use its components and tokens and add here
+   only what arranges them. */
 :root {
-  /* The bundled fonts carry these names. */
-  --font-display: "Schibsted Grotesk Variable", system-ui, sans-serif;
-  --font-text: "Public Sans Variable", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
   color-scheme: light;
   background: var(--surface-page);
 }
@@ -157,27 +153,7 @@ body {
   max-width: 72ch;
 }
 
-.g-message :is(h1, h2, h3, h4) {
-  margin: var(--space-5) 0 var(--space-2);
-  font: 600 19px/26px var(--font-display);
-}
-
-.g-message table {
-  border-collapse: collapse;
-  font: 400 14px/21px var(--font-text);
-}
-
-.g-message th {
-  background: var(--surface-sunken);
-}
-
-.g-message :is(th, td) {
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-}
-
-.thought {
+.thought > .g-disclosure__body {
   color: var(--ink-muted);
   white-space: pre-wrap;
 }
@@ -240,61 +216,20 @@ body {
 
 /* Files in the chat, last change */
 
-.side {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  width: 296px;
-  border-left: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.side--collapsed {
-  width: 48px;
-}
-
-.side-head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  padding: var(--space-2) 7px var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--line);
-  color: var(--ink-muted);
-  font: 600 13px/20px var(--font-text);
-}
-
-.side--collapsed > .side-head {
-  padding-left: 7px;
-  border-bottom: 0;
-}
-
-.side-toggle {
-  width: 32px;
-  margin-left: auto;
-  padding: 0;
-}
-
-.side-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-4);
-}
-
-.side h2 {
+.g-sidepanel h2 {
   margin: 0;
   font: 600 16px/22px var(--font-display);
 }
 
-.side .origin {
+.g-sidepanel .origin {
   margin: var(--space-1) 0 var(--space-3);
 }
 
-.side section > .g-files {
+.g-sidepanel section > .g-files {
   margin-bottom: var(--space-3);
 }
 
-.side section + section {
+.g-sidepanel section + section {
   margin-top: var(--space-5);
   padding-top: var(--space-4);
   border-top: 1px solid var(--line);
@@ -308,13 +243,6 @@ body {
 
 .earlier > .g-files__option {
   min-width: 0;
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
 }
 
 .picker {

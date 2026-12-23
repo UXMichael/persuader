@@ -138,6 +138,9 @@
 .g-textarea { display: block; width: 100%; padding: var(--space-2) var(--space-3); line-height: 21px; resize: vertical; }
 .g-check { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--brand-strong); }
 
+.g-check-label { display: flex; align-items: center; gap: 6px; font: 400 14px/21px var(--font-text); cursor: pointer; }
+.g-check-label:has(:disabled) { cursor: not-allowed; }
+
 /* Bereiche ohne eigene Adresse: Schaltfläche statt Link in der NavBar */
 .g-nav__link { height: 100%; padding: 0 var(--space-3); border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px;
   background: none; font: 500 14px/20px var(--font-text); color: var(--ink-muted); cursor: pointer; }
@@ -186,6 +189,7 @@
 .g-diff tr.removed .sign { color: var(--danger); }
 .g-diff tr.added .number, .g-diff tr.removed .number { color: var(--ink); }
 .g-diff tr.note { color: var(--ink-muted); }
+.g-diff__note { margin: 0; font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 
 /* ---------------------------------------------------------------- Gespräch */
 .g-message { max-width: 72ch; font: 400 16px/26px var(--font-text); color: var(--ink); overflow-wrap: anywhere; }
@@ -198,6 +202,11 @@
 .g-message pre { padding: var(--space-3); overflow-x: auto; border-radius: var(--radius-md); background: var(--surface-sunken);
   font: 450 13px/20px var(--font-mono); overflow-wrap: normal; }
 .g-message pre code { font: inherit; }
+.g-message :is(h1, h2, h3, h4) { margin: var(--space-5) 0 var(--space-2); font: 600 19px/26px var(--font-display); }
+.g-message > :is(h1, h2, h3, h4):first-child { margin-top: 0; }
+.g-message table { border-collapse: collapse; font: 400 14px/21px var(--font-text); }
+.g-message th { background: var(--surface-sunken); }
+.g-message :is(th, td) { padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); text-align: left; }
 
 /* ---------------------------------------------------------------- Dateiliste */
 .g-files { list-style: none; margin: 0; padding: 0; font: 400 14px/21px var(--font-text); color: var(--ink); }
@@ -252,6 +261,16 @@
 .g-typeahead__detail { flex: none; font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 .g-typeahead__note { margin: 0; padding: var(--space-2) var(--space-3); font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 .g-typeahead__list:not(:empty) + .g-typeahead__note { border-top: 1px solid var(--line); }
+
+/* ---------------------------------------------------------------- Seitenleiste */
+.g-sidepanel { display: flex; flex: none; flex-direction: column; width: 296px; border-left: 1px solid var(--line); background: var(--surface); }
+.g-sidepanel--collapsed { width: 48px; }
+.g-sidepanel__head { display: flex; flex: none; align-items: center; padding: var(--space-2) 7px var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line); color: var(--ink-muted); font: 600 13px/20px var(--font-text); }
+.g-sidepanel--collapsed > .g-sidepanel__head { padding-left: 7px; border-bottom: 0; }
+.g-sidepanel__toggle { width: 32px; margin-left: auto; padding: 0; }
+.g-sidepanel__body { flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; }
+.g-sidepanel__body[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .g-btn { transition: none; }

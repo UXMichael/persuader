@@ -17,8 +17,8 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
   `lsp_servers`), so the agent starts only when the user asks for it.
 - **Model output is untrusted.** Markdown is rendered without raw HTML, links open in the browser,
   and the CSP allows no foreign scripts.
-- **Design system "Glut"**. `desktop/src/glut/` holds a
-  copy of its styles; missing components are added to the system first. The fonts are bundled.
+- **Design system "Glut"**. `packages/glut` has its styles and React components, for this app and
+  others; missing components are added to the system first. The fonts are bundled.
 - **One project, one agent process.** The app has one project open at a time for now.
 - Tauri 2 until version 3 is stable. The egui window (`--gui`) is not developed further and goes
   away once the app can chat.

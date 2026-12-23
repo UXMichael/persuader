@@ -1,5 +1,19 @@
 // What the model knows beyond the code: memory notes and documents. Both are
 // read again when the view opens and after each answer, which may add notes.
+import {
+  Badge,
+  Button,
+  CodeBlock,
+  Disclosure,
+  Field,
+  FileActions,
+  FileList,
+  FileName,
+  Input,
+  Notice,
+  Segment,
+  Textarea,
+} from "@uxmichael/glut";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Agent } from "./agent";
 import {
@@ -22,26 +36,12 @@ import {
   type Scope,
 } from "./api";
 import { visible } from "./chat";
-import { Button, Notice } from "./ui";
 
 const SCOPES: Record<Scope, string> = { project: "This project", user: "All projects" };
-
-function ScopeChoice(props: { value: Scope; onChange: (scope: Scope) => void; label: string }) {
-  return (
-    <div className="g-segment" role="group" aria-label={props.label}>
-      {(["project", "user"] as const).map((scope) => (
-        <button
-          type="button"
-          key={scope}
-          aria-pressed={scope === props.value}
-          onClick={() => props.onChange(scope)}
-        >
-          {SCOPES[scope]}
-        </button>
-      ))}
-    </div>
-  );
-}
+const SCOPE_OPTIONS = (["project", "user"] as const).map((value) => ({
+  value,
+  label: SCOPES[value],
+}));
 
 /** Runs requests one at a time and keeps the reason when one fails. */
 function useRequests() {
@@ -77,9 +77,8 @@ function Search(props: {
   };
   return (
     <form className="row search" role="search" onSubmit={submit}>
-      <input
+      <Input
         type="search"
-        className="g-input"
         aria-label={props.label}
         placeholder={props.label}
         value={query}
@@ -133,29 +132,27 @@ function NoteForm(props: {
         props.onSave(scope, { description, text });
       }}
     >
-      {!note && <ScopeChoice label="Where the note applies" value={scope} onChange={setScope} />}
-      <div className="g-field">
-        <label htmlFor="note-description">Description</label>
-        <input
-          id="note-description"
-          className="g-input"
-          autoFocus
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-        />
-        <span className="g-hint">One line. The model sees it in every chat.</span>
-      </div>
-      <div className="g-field">
-        <label htmlFor="note-text">Text</label>
-        <textarea
-          id="note-text"
-          className="g-input g-textarea"
-          rows={6}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-        />
-        <span className="g-hint">The model reads it when it needs the note.</span>
-      </div>
+      {!note && <Segment options={SCOPE_OPTIONS} label="Where the note applies" value={scope} onChange={setScope} />}
+      <Field label="Description" hint="One line. The model sees it in every chat.">
+        {(control) => (
+          <Input
+            {...control}
+            autoFocus
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="Text" hint="The model reads it when it needs the note.">
+        {(control) => (
+          <Textarea
+            {...control}
+            rows={6}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+        )}
+      </Field>
       <div className="row">
         <Button
           type="submit"
@@ -183,42 +180,41 @@ function NoteEntry(props: {
   const [error, setError] = useState<string | null>(null);
   const name = visible(note.name);
   return (
-    <details
-      className="g-disclosure"
+    <Disclosure
+      summary={
+        <>
+          {visible(note.description)} <Badge>{SCOPES[note.scope]}</Badge>
+        </>
+      }
       onToggle={(event) => {
         if (!event.currentTarget.open) return setContent(null);
         setError(null);
         readNote(note).then(setContent, (reason) => setError(String(reason)));
       }}
     >
-      <summary>
-        {visible(note.description)} <span className="g-badge">{SCOPES[note.scope]}</span>
-      </summary>
-      <div className="g-disclosure__body">
-        <p className="origin">{visible(note.path)}</p>
-        {error && <p className="error">{error}</p>}
-        {content && <p className="note-text">{visible(content.text)}</p>}
-        <div className="row">
-          <Button
-            small
-            aria-label={`Edit ${name}`}
-            disabled={disabled || !content}
-            onClick={() => content && props.onEdit({ ...note, ...content })}
-          >
-            Edit
-          </Button>
-          <Button
-            small
-            variant="ghost"
-            aria-label={`Delete ${name}`}
-            disabled={disabled}
-            onClick={() => props.onDelete(note)}
-          >
-            Delete
-          </Button>
-        </div>
+      <p className="origin">{visible(note.path)}</p>
+      {error && <p className="error">{error}</p>}
+      {content && <p className="note-text">{visible(content.text)}</p>}
+      <div className="row">
+        <Button
+          small
+          aria-label={`Edit ${name}`}
+          disabled={disabled || !content}
+          onClick={() => content && props.onEdit({ ...note, ...content })}
+        >
+          Edit
+        </Button>
+        <Button
+          small
+          variant="ghost"
+          aria-label={`Delete ${name}`}
+          disabled={disabled}
+          onClick={() => props.onDelete(note)}
+        >
+          Delete
+        </Button>
       </div>
-    </details>
+    </Disclosure>
   );
 }
 
@@ -341,14 +337,17 @@ function DocumentList({ active, busy }: ListProps) {
         <Ranking found={found} count={found.excerpts.length} />
         <div className="entries">
           {found.excerpts.map((excerpt, index) => (
-            <details className="g-disclosure" key={index}>
-              <summary>
-                {visible(excerpt.location)} <span className="origin">{visible(excerpt.title)}</span>
-              </summary>
-              <div className="g-disclosure__body">
-                <pre className="g-codeblock g-codeblock--wrap">{visible(excerpt.text)}</pre>
-              </div>
-            </details>
+            <Disclosure
+              key={index}
+              summary={
+                <>
+                  {visible(excerpt.location)}{" "}
+                  <span className="origin">{visible(excerpt.title)}</span>
+                </>
+              }
+            >
+              <CodeBlock wrap>{visible(excerpt.text)}</CodeBlock>
+            </Disclosure>
           ))}
         </div>
       </>
@@ -357,7 +356,7 @@ function DocumentList({ active, busy }: ListProps) {
     entries = (
       <>
         <div className="row documents-head">
-          <ScopeChoice label="Documents of" value={scope} onChange={setScope} />
+          <Segment options={SCOPE_OPTIONS} label="Documents of" value={scope} onChange={setScope} />
           <Button small disabled={disabled} onClick={() => void add(false)}>
             Add files…
           </Button>
@@ -370,16 +369,15 @@ function DocumentList({ active, busy }: ListProps) {
           {list?.formats && ` Formats: ${list.formats}.`}
         </p>
         {list && documents.length === 0 && <p className="origin">No documents yet.</p>}
-        <ul className="g-files">
+        <FileList>
           {documents.map((document) => {
             const name = visible(document.name);
             return (
               <li key={document.name}>
-                <div className="g-files__row">
-                  <span className="g-files__name" title={visible(document.path)}>
-                    {name}
-                  </span>
-                  <span className="g-files__size">{size(document.bytes)}</span>
+                <FileActions
+                  name={<FileName name={name} title={visible(document.path)} />}
+                  size={size(document.bytes)}
+                >
                   <Button
                     small
                     variant="ghost"
@@ -395,11 +393,11 @@ function DocumentList({ active, busy }: ListProps) {
                   >
                     Delete
                   </Button>
-                </div>
+                </FileActions>
               </li>
             );
           })}
-        </ul>
+        </FileList>
       </>
     );
   }
@@ -446,14 +444,15 @@ export function KnowledgeView({ agent, hidden }: { agent: Agent; hidden: boolean
   }
   return (
     <main className="knowledge" hidden={hidden}>
-      <div className="g-segment" role="group" aria-label="Kind">
-        <button type="button" aria-pressed={tab === "notes"} onClick={() => setTab("notes")}>
-          Notes
-        </button>
-        <button type="button" aria-pressed={tab === "documents"} onClick={() => setTab("documents")}>
-          Documents
-        </button>
-      </div>
+      <Segment
+        label="Kind"
+        options={[
+          { value: "notes", label: "Notes" },
+          { value: "documents", label: "Documents" },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
       {busy && <p className="origin">They can be searched and changed after this answer.</p>}
       <section aria-label="Notes" hidden={tab !== "notes"}>
         <Notes active={!hidden && tab === "notes"} busy={busy} />

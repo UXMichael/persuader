@@ -1,13 +1,14 @@
 import { structuredPatch, type StructuredPatch } from "diff";
 import { useMemo } from "react";
-import type { FileDiff } from "./api";
+import { classes } from "../classes.ts";
 
 /** Larger diffs start collapsed. */
 const OPEN_LINES = 200;
 /** Milliseconds to look for the smallest diff before giving up. */
 const TIME_LIMIT = 500;
 
-export interface Line {
+/** A line of a comparison. */
+export interface DiffLine {
   kind: "added" | "removed" | "context" | "note";
   text: string;
   /** Line numbers in the old and the new file. */
@@ -15,14 +16,20 @@ export interface Line {
   new?: number;
 }
 
-export interface Diff {
-  hunks: Line[][];
+export interface Comparison {
+  hunks: DiffLine[][];
   added: number;
   removed: number;
 }
 
+export interface FileVersions {
+  /** Missing for a new file. */
+  oldText?: string | null;
+  newText: string;
+}
+
 /** The changed lines with some context, or null when that takes too long. */
-export function compare(file: FileDiff, timeout = TIME_LIMIT): Diff | null {
+export function compare(file: FileVersions, timeout = TIME_LIMIT): Comparison | null {
   const patch: StructuredPatch | undefined = structuredPatch(
     "",
     "",
@@ -36,7 +43,7 @@ export function compare(file: FileDiff, timeout = TIME_LIMIT): Diff | null {
   const hunks = patch.hunks.map((hunk) => {
     let before = hunk.oldStart;
     let after = hunk.newStart;
-    return hunk.lines.map((line): Line => {
+    return hunk.lines.map((line): DiffLine => {
       const text = line.slice(1);
       switch (line[0]) {
         case "+":
@@ -51,18 +58,44 @@ export function compare(file: FileDiff, timeout = TIME_LIMIT): Diff | null {
       }
     });
   });
-  const count = (kind: Line["kind"]) => hunks.flat().filter((line) => line.kind === kind).length;
+  const count = (kind: DiffLine["kind"]) => hunks.flat().filter((line) => line.kind === kind).length;
   return { hunks, added: count("added"), removed: count("removed") };
 }
 
 const SIGNS = { added: "+", removed: "\u2212", context: "", note: "" };
 
-export function DiffView({ title, file }: { title: string; file: FileDiff }) {
-  const diff = useMemo(() => compare(file), [file]);
+export interface DiffLabels {
+  newFile: string;
+  tooLarge: string;
+  unchanged: string;
+  /** Names the table for screen readers. */
+  changes: (title: string) => string;
+}
+
+const LABELS: DiffLabels = {
+  newFile: "new file",
+  tooLarge: "Too many changes to compare.",
+  unchanged: "No changes in the text.",
+  changes: (title) => `Changes: ${title}`,
+};
+
+export interface DiffProps extends FileVersions {
+  /** What was done, or the name of the file. */
+  title: string;
+  /** The full path, as a tooltip. */
+  path?: string;
+  className?: string;
+  labels?: Partial<DiffLabels>;
+}
+
+/** The changes to a text file. Large ones start collapsed. */
+export function Diff({ title, path, oldText, newText, className, labels }: DiffProps) {
+  const text = { ...LABELS, ...labels };
+  const diff = useMemo(() => compare({ oldText, newText }), [oldText, newText]);
   const lines = diff?.hunks.reduce((sum, hunk) => sum + hunk.length, 0) ?? 0;
   return (
-    <details className="g-disclosure g-diff" open={lines <= OPEN_LINES}>
-      <summary title={file.path}>
+    <details className={classes("g-disclosure g-diff", className)} open={lines <= OPEN_LINES}>
+      <summary title={path}>
         {title}
         {diff && (
           <>
@@ -71,12 +104,12 @@ export function DiffView({ title, file }: { title: string; file: FileDiff }) {
             <span className="g-diff__count g-diff__count--removed">−{diff.removed}</span>
           </>
         )}
-        {file.oldText == null && <span className="origin"> new file</span>}
+        {oldText == null && <span className="g-diff__note"> {text.newFile}</span>}
       </summary>
-      {!diff && <p className="origin g-disclosure__body">Too many changes to compare.</p>}
-      {diff && lines === 0 && <p className="origin g-disclosure__body">No changes in the text.</p>}
+      {!diff && <p className="g-diff__note g-disclosure__body">{text.tooLarge}</p>}
+      {diff && lines === 0 && <p className="g-diff__note g-disclosure__body">{text.unchanged}</p>}
       {diff && lines > 0 && (
-        <div className="g-diff__scroll" tabIndex={0} role="group" aria-label={`Changes: ${title}`}>
+        <div className="g-diff__scroll" tabIndex={0} role="group" aria-label={text.changes(title)}>
           <table>
             {diff.hunks.map((hunk, index) => (
               <tbody key={index}>

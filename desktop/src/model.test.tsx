@@ -6,7 +6,6 @@ import { listModels, listProviders } from "./api";
 import { schema, type Json, type JsonObject } from "./config";
 import { Field, Form, type LlmContext, type Source } from "./fields";
 import { modelName, providerChoices, providerOf } from "./providers";
-import { matching } from "./Typeahead";
 
 vi.mock("./api", () => ({ listProviders: vi.fn(), listModels: vi.fn() }));
 
@@ -177,9 +176,4 @@ test("ids map to providers and names", () => {
   expect(split("sonnet")).toEqual([undefined, "sonnet"]);
   expect(split("new/m")).toEqual([undefined, "new/m"]);
   expect(choices.filter(({ name }) => name === "ollama")).toHaveLength(1);
-});
-
-test("options that start with the text come first", () => {
-  const options = ["my gpt", "gpt-4", "llama"].map((label) => ({ value: label, label }));
-  expect(matching(options, "gpt").map(({ label }) => label)).toEqual(["gpt-4", "my gpt"]);
 });

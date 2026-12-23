@@ -1,0 +1,14 @@
+/* The fonts of Glut, shipped with the application instead of loaded from Google
+   Fonts. They are under the SIL Open Font License; its text is in each
+   @fontsource-variable package and has to be passed on with the application. */
+@import "@fontsource-variable/schibsted-grotesk";
+@import "@fontsource-variable/public-sans";
+@import "@fontsource-variable/public-sans/wght-italic.css";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* The variable fonts carry other names. `html:root` wins over tokens.css in any order. */
+html:root {
+  --font-display: "Schibsted Grotesk Variable", system-ui, sans-serif;
+  --font-text: "Public Sans Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
+}

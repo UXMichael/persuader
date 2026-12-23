@@ -1,13 +1,12 @@
 // The provider and the model of an `llm` object. The provider comes from
 // liter-llm's list or the custom `providers`; the model from the provider's
 // own list, or is typed if it has none.
+import { Button, Typeahead, type TypeaheadOption } from "@uxmichael/glut";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { listModels, listProviders, type Provider } from "./api";
 import { resolve, type Json, type JsonObject } from "./config";
 import { firstSet, Form, Frame, type FieldProps } from "./fields";
 import { addresses, modelName, providerChoices, providerOf } from "./providers";
-import { Typeahead, type Option } from "./Typeahead";
-import { Button } from "./ui";
 
 /** The keys that decide where the list comes from. */
 const CONNECTION = [
@@ -130,7 +129,7 @@ export function ModelFields(props: FieldProps & { llm: JsonObject; main: boolean
   );
 
   const models = listed?.state === "done" ? listed.models : null;
-  const options = useMemo<Option[] | null>(() => {
+  const options = useMemo<TypeaheadOption[] | null>(() => {
     const usable = (models ?? [])
       .map((id) => ({ value: `${provider?.prefix ?? ""}${id}`, label: id }))
       // Without a prefix to remove, other ids would go to another provider.

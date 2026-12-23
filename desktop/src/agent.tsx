@@ -25,7 +25,7 @@ import {
   type SessionInfo,
 } from "./api";
 import { applyEvents, visible, type Item } from "./chat";
-import { Button } from "./ui";
+import { Badge, Button, CodeBlock, Disclosure } from "@uxmichael/glut";
 
 export type AgentStatus =
   | { state: "stopped" }
@@ -347,17 +347,17 @@ export function AgentBar(props: { agent: Agent; project: string; onReview?: () =
       <div className="row">
         <span className="row" role="status">
           Agent
-          {status.state === "stopped" && <span className="g-badge">stopped</span>}
-          {status.state === "starting" && <span className="g-badge g-badge--info">starting</span>}
+          {status.state === "stopped" && <Badge>stopped</Badge>}
+          {status.state === "starting" && <Badge tone="info">starting</Badge>}
           {status.state === "ready" && (
             <>
-              <span className="g-badge g-badge--ok">running</span>
+              <Badge tone="ok">running</Badge>
               <span className="origin">persuader {status.version}</span>
             </>
           )}
           {status.state === "failed" && (
             <>
-              <span className="g-badge g-badge--danger">failed</span>
+              <Badge tone="danger">failed</Badge>
               <span>{status.error.message}</span>
             </>
           )}
@@ -389,12 +389,9 @@ export function AgentBar(props: { agent: Agent; project: string; onReview?: () =
         )}
       </div>
       {status.state === "failed" && status.error.log.length > 0 && (
-        <details className="g-disclosure">
-          <summary>Agent output</summary>
-          <div className="g-disclosure__body">
-            <pre className="g-codeblock g-codeblock--wrap">{status.error.log.join("\n")}</pre>
-          </div>
-        </details>
+        <Disclosure summary="Agent output">
+          <CodeBlock wrap>{status.error.log.join("\n")}</CodeBlock>
+        </Disclosure>
       )}
     </section>
   );

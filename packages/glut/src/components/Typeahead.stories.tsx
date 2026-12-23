@@ -1,0 +1,52 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
+import { Typeahead, type TypeaheadOption } from "./Typeahead.tsx";
+
+const providers: TypeaheadOption[] = [
+  { value: "anthropic", label: "Anthropic", detail: "anthropic" },
+  { value: "lm_studio", label: "LM Studio", detail: "lm_studio" },
+  { value: "mistral", label: "Mistral AI", detail: "mistral" },
+  { value: "ollama", label: "Ollama", detail: "ollama" },
+  { value: "openai", label: "OpenAI", detail: "openai" },
+  { value: "hosted", label: "Hosted", problem: "needs model_prefixes" },
+];
+
+const meta = {
+  title: "Forms/Typeahead",
+  component: Typeahead,
+  args: { id: "provider", options: providers, value: "ollama", placeholder: "Search providers", onChange: () => {} },
+  render: function Controlled(args) {
+    const [value, setValue] = useState(args.value);
+    return (
+      <div className="g-field" style={{ maxWidth: 420, minHeight: 320 }}>
+        <label htmlFor={args.id}>Provider</label>
+        <Typeahead {...args} value={value} onChange={setValue} />
+      </div>
+    );
+  },
+} satisfies Meta<typeof Typeahead>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Default: Story = {};
+export const LongList: Story = {
+  args: {
+    id: "model",
+    value: "",
+    options: Array.from({ length: 500 }, (_, index) => ({ value: `${index}`, label: `Model ${index}` })),
+  },
+};
+export const FreeText: Story = {
+  name: "Free text without a list",
+  args: { id: "free", options: null, value: "my-model" },
+};
+export const German: Story = {
+  args: {
+    id: "anbieter",
+    placeholder: "Anbieter suchen",
+    labels: {
+      noMatch: "Kein Treffer",
+      more: (count) => `${count} weitere, zum Eingrenzen tippen`,
+    },
+  },
+};

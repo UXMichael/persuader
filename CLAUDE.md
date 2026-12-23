@@ -15,6 +15,8 @@ code and documents semantically (RAG) and has a team mode with several agents.
 - The root crate is binary only (**no lib target**). Workspace members: the library
   `crates/persuader-config` (config files) and `desktop/src-tauri`, the Tauri desktop app that shares
   it. The app is not a default member: plain `cargo build`/`test` skip it.
+- JavaScript: a pnpm workspace (`pnpm-workspace.yaml`, one lockfile in the root) of `desktop` and
+  `packages/glut`, the component library `@uxmichael/glut` that other applications can use, too.
 - LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
 - Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
   URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
@@ -36,6 +38,7 @@ cargo test -p persuader-config   # only the config crate (seconds)
 cargo test editblock             # filter by name
 cargo clippy                     # lint
 cd desktop && pnpm install && pnpm build && pnpm test   # desktop frontend (type check, tests)
+cd packages/glut && pnpm storybook   # component library; also: pnpm typecheck, test, build-storybook
 cargo test -p persuader-desktop  # its Rust side; needs desktop/dist from `pnpm build`
 cd desktop && pnpm tauri dev     # run the desktop app
 cd desktop && pnpm bundle        # installer of the desktop app with the CLI inside
@@ -70,16 +73,19 @@ crates/persuader-config/
 desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
                       src/: config.ts (schema, diff, validation), fields.tsx (form generated from
                       the schema), model.tsx + providers.ts (provider and model of an `llm` object),
-                      Typeahead.tsx, sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
+                      sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
                       (events -> conversation), ChatView.tsx (model output is untrusted: no raw
-                      HTML, no images, links only in the browser), DiffView.tsx,
+                      HTML, no images, links only in the browser),
                       Setup.tsx (is the folder a project? stepper that creates its config);
-                      SidePanel.tsx (files in the chat, undo, chats), KnowledgeView.tsx (notes, documents); ui.tsx + glut/ (design system "Glut", copied: use its tokens
-                      and `g-` classes, see desktop/README.md);
+                      SidePanel.tsx (files in the chat, undo, chats), KnowledgeView.tsx (notes, documents);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for the settings only), agent.rs (runs
                       `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
                       through `persuader --acp`, never around it
+packages/glut/        component library of the design system "Glut" (React, `@uxmichael/glut`), also for
+                      other applications: components and their stories (Storybook), styles copied from
+                      the design system; must not depend on persuader. The desktop app uses its
+                      source; use its components there, not `g-` classes. See packages/glut/README.md
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
                       their own Coder, editor approval, `CoderObserver` updates; files.rs: extension

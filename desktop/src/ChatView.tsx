@@ -1,4 +1,15 @@
 import {
+  Badge,
+  Button,
+  CodeBlock,
+  Diff,
+  Disclosure,
+  Message as MessageFrame,
+  Select,
+  Textarea,
+  type BadgeProps,
+} from "@uxmichael/glut";
+import {
   memo,
   useEffect,
   useLayoutEffect,
@@ -13,9 +24,7 @@ import type { Agent } from "./agent";
 import { openLink, type Command, type Permission } from "./api";
 import { visible, type Item, type ToolItem } from "./chat";
 import type { Json } from "./config";
-import { DiffView } from "./DiffView";
 import { SidePanel } from "./SidePanel";
-import { Button } from "./ui";
 
 const plugins = [remarkGfm];
 
@@ -43,11 +52,11 @@ const TOOL_STATUS: Record<string, string> = {
   failed: "failed",
 };
 
-const TOOL_BADGE: Record<string, string> = {
-  pending: "g-badge--info",
-  in_progress: "g-badge--info",
-  completed: "g-badge--ok",
-  failed: "g-badge--danger",
+const TOOL_TONE: Record<string, BadgeProps["tone"]> = {
+  pending: "info",
+  in_progress: "info",
+  completed: "ok",
+  failed: "danger",
 };
 
 /** Arguments as text; see `visible` for why some characters are escaped. */
@@ -57,11 +66,11 @@ const showInput = (input: Json) =>
 function ToolCall({ item }: { item: ToolItem }) {
   const { title, status, input, output, diffs } = item;
   if (diffs.length > 0) {
-    return diffs.map((file) => <DiffView key={file.path} title={visible(title)} file={file} />);
+    return diffs.map(({ path, oldText, newText }) => (
+      <Diff key={path} title={visible(title)} path={path} oldText={oldText} newText={newText} />
+    ));
   }
-  const state = (
-    <span className={`g-badge ${TOOL_BADGE[status] ?? ""}`}>{TOOL_STATUS[status] ?? status}</span>
-  );
+  const state = <Badge tone={TOOL_TONE[status]}>{TOOL_STATUS[status] ?? status}</Badge>;
   const hasInput = input !== undefined && input !== null;
   if (!hasInput && output === "") {
     return (
@@ -71,25 +80,27 @@ function ToolCall({ item }: { item: ToolItem }) {
     );
   }
   return (
-    <details className="g-disclosure tool">
-      <summary>
-        {visible(title)} {state}
-      </summary>
-      <div className="g-disclosure__body">
-        {hasInput && (
-          <>
-            <h4>Arguments</h4>
-            <pre className="g-codeblock g-codeblock--wrap">{showInput(input)}</pre>
-          </>
-        )}
-        {output !== "" && (
-          <>
-            <h4>Output</h4>
-            <pre className="g-codeblock g-codeblock--wrap">{output}</pre>
-          </>
-        )}
-      </div>
-    </details>
+    <Disclosure
+      className="tool"
+      summary={
+        <>
+          {visible(title)} {state}
+        </>
+      }
+    >
+      {hasInput && (
+        <>
+          <h4>Arguments</h4>
+          <CodeBlock wrap>{showInput(input)}</CodeBlock>
+        </>
+      )}
+      {output !== "" && (
+        <>
+          <h4>Output</h4>
+          <CodeBlock wrap>{output}</CodeBlock>
+        </>
+      )}
+    </Disclosure>
   );
 }
 
@@ -98,24 +109,23 @@ const Message = memo(function Message({ item }: { item: Item }) {
   switch (item.kind) {
     case "user":
       return (
-        <article className="g-message g-message--user" aria-label="You">
+        <MessageFrame own aria-label="You">
           {item.text}
-        </article>
+        </MessageFrame>
       );
     case "agent":
       return (
-        <article className="g-message" aria-label="persuader">
+        <MessageFrame aria-label="persuader">
           <Markdown remarkPlugins={plugins} components={components}>
             {item.text}
           </Markdown>
-        </article>
+        </MessageFrame>
       );
     case "thought":
       return (
-        <details className="g-disclosure">
-          <summary>Thoughts</summary>
-          <div className="g-disclosure__body thought">{item.text}</div>
-        </details>
+        <Disclosure className="thought" summary="Thoughts">
+          {item.text}
+        </Disclosure>
       );
     case "tool":
       return <ToolCall item={item} />;
@@ -147,9 +157,9 @@ function Approval({ permission, onDecide }: { permission: Permission; onDecide: 
         <h3 className="title-3">{visible(title)}</h3>
       </div>
       {input !== null && (
-        <pre className="g-codeblock g-codeblock--wrap" tabIndex={0} aria-label="Arguments">
+        <CodeBlock wrap tabIndex={0} aria-label="Arguments">
           {showInput(input)}
-        </pre>
+        </CodeBlock>
       )}
       {always && (
         <p className="description">
@@ -292,12 +302,11 @@ export function ChatView(props: { agent: Agent; project: string; hidden: boolean
             ))}
           </ul>
         )}
-        <textarea
+        <Textarea
           ref={field}
           aria-autocomplete="list"
           aria-controls={matches.length > 0 ? "commands" : undefined}
           aria-activedescendant={matches[marked] && `command-${matches[marked].name}`}
-          className="g-input g-textarea"
           aria-label="Message"
           placeholder={`Message (Enter sends, Shift+Enter starts a new line${commands.length > 0 ? ", / shows the commands" : ""})`}
           rows={Math.min(10, Math.max(3, text.split("\n").length))}
@@ -309,8 +318,7 @@ export function ChatView(props: { agent: Agent; project: string; hidden: boolean
           {ready && (
             <label className="row mode">
               Mode
-              <select
-                className="g-select"
+              <Select
                 value={status.modes.currentModeId}
                 disabled={busy}
                 onChange={(event) => void changeMode(event.target.value)}
@@ -320,7 +328,7 @@ export function ChatView(props: { agent: Agent; project: string; hidden: boolean
                     {mode.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           {busy ? (
