@@ -3,5 +3,8 @@ packages:
   - desktop
   - packages/*
 # esbuild finds its binary without its install script.
-ignoredBuiltDependencies:
-  - esbuild
+allowBuilds:
+  esbuild: false
+# Minutes a version has to be public before it is installed. pnpm 11 has this
+# default; older ones would lock versions that pnpm 11 then refuses.
+minimumReleaseAge: 1440
