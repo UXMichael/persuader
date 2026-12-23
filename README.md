@@ -498,6 +498,50 @@ The config section `approvals` sets for each tool whether it asks. In the deskto
 - The config of a project can come from someone else, so it can only make the rules stricter:
   `always` and `allow_commands` count only in the user config or a file named with `--config`.
 
+## Agent profiles
+
+A profile bundles a model, a chat mode, instructions and rules about tools under a name. Everything it
+leaves out is as without a profile. In the desktop app the profiles are on the page *Agent profiles*.
+
+```jsonc
+"agent-profile": "careful",             // what a chat starts with; default: none
+"profiles": {
+    "careful": {
+        "description": "Asks before every edit",
+        "approvals": { "tools": { "edit_file": "ask", "write_file": "ask" } }
+    },
+    "reviewer": {
+        "description": "Reviews changes for bugs and missing tests",
+        "prompt": "You review code. Name the file and line of every finding.",
+        "model": "anthropic/claude-opus-4-7",
+        "mode": "ask",
+        "approvals": { "tools": { "*": "never", "read_file": "always", "search_text": "always" } },
+        "subagent": true
+    }
+}
+```
+
+- Choose a profile for the open chat with `/profile reviewer` (`/profile none` for none), in the chat of
+  the desktop app or in an editor that supports session config options. A stored chat keeps its profile.
+- The model and the mode of the start profile win over `model` and `chat-mode` in the config files, and
+  `--model` and `--chat-mode` win over the profile. You can still change both in the chat.
+- `prompt` is added to the system prompt; it does not replace it.
+- `approvals` has the form of the [section of the config](#approvals) and comes on top of it. `"*":
+  "never"` with rules for single tools gives the profile only these tools.
+- Only the mode `ask` makes sure that a profile edits nothing. The rules about `edit_file` and
+  `write_file` do not cover edits the model writes in its answer.
+- The config of a project can add profiles and name the one to start with, but like everywhere it can
+  only make the rules stricter: `always` and `allow_commands` in its profiles have no effect. If it
+  names a profile of your own config, that profile's stricter rules hold at once, and what it allows
+  only after you have chosen it yourself.
+
+**Subagents:** with `"subagent": true` the model can hand a task to the profile, for example a review or
+a search through many files, and gets only the result. A subagent has its own chat history and
+context window, and uses the model of the chat if the profile names none. It works with the rules of
+its profile, asks you like the chat does, and edits files only if both its own mode and that of the
+chat are `code`. The rules of a subagent that only a project defines come on top of those of the chat.
+In [team mode](#team-mode) the members of the team take the place of the subagents.
+
 ## Custom prompts
 
 All prompts persuader sends to the model (system prompts, edit-format rules, few-shot examples,
@@ -530,7 +574,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
 (`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{skills}` (`SKILLS_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
-(`TEAM_LEAD`, `TEAM_MEMBER`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
+(`TEAM_LEAD`, `TEAM_MEMBER`, `SUBAGENT`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
 (`EDITS_APPLIED_BEFORE_TOOLS`, `UNDONE`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
@@ -549,6 +593,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
+| `SUBAGENT`                                             | role of an [agent profile](#agent-profiles) that works as a subagent |
 | `EDITS_APPLIED_BEFORE_TOOLS`, `EDITS_FAILED_BEFORE_TOOLS` | note to the model when a reply with tool calls also held edits |
 
 ## MCP tools
@@ -934,6 +979,7 @@ search as a tool only.
 | `/ask`, `/code`, `/architect` | Switch the chat mode                                                |
 | `/chat-mode [mode]`           | Show or set the chat mode                                           |
 | `/model [name]`               | Show or switch the main model                                       |
+| `/profile [name\|none]`       | Show or choose the [agent profile](#agent-profiles)                 |
 | `/map`, `/map-refresh`        | Print the repository map                                            |
 | `/mcp [reset]`                | List connected MCP servers and their tools; `reset` forgets the choices about `.mcp.json` |
 | `/skills`                     | List Claude's skills of the project and your personal ones          |
@@ -1007,6 +1053,7 @@ How it behaves:
 - The model of a chat can be changed in editors that support session config options; offered are
   the configured model and the models described in the
   [model library](#model-library-provider-profiles-own-models-and-prices). The choice lasts for that chat and changes no config file.
+- [Agent profiles](#agent-profiles) from the config are a session config option, too.
 - In [team mode](#team-mode) every session gets its own team. The members' work shows up as the
   agent's thoughts, and their tool calls ask for approval in the editor like the lead's.
 - Clients can list, add, protect and drop the files in the chat with the extension methods
@@ -1119,6 +1166,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--init-prompts`                           | –                                           | write built-in prompts to edit |
 | `--edit-format <FMT>`                      | `PERSUADER_EDIT_FORMAT`                     | per model                      |
 | `--chat-mode <MODE>`                       | `PERSUADER_CHAT_MODE`                       | `code`                         |
+| `--agent-profile <NAME>`                   | `PERSUADER_AGENT_PROFILE`                   | `none` (see Agent profiles)    |
 | `--auto-commits <BOOL>`                    | `PERSUADER_AUTO_COMMITS`                    | `true`                         |
 | `--dirty-commits <BOOL>`                   | `PERSUADER_DIRTY_COMMITS`                   | `false`                        |
 | `--dry-run <BOOL>`                         | `PERSUADER_DRY_RUN`                         | `false`                        |
@@ -1233,7 +1281,7 @@ src/
     models.rs      model aliases and per-model settings
     model_info.rs  model metadata (context windows) from litellm and providers
     claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)
-  team/            team mode: config, team lead and members, the `team_ask` tool
+  team/            team mode and subagents: config, lead and members, the `team_ask` tool
   tools/           Toolbox: one entry point to offer and run tools, approval policy
     builtin/       built-in tools (read_offloaded_context, memory_read/search, semantic_search,
                    lsp_*, read_file, find_files, search_text, run_command, fetch_url)
@@ -1254,6 +1302,7 @@ src/
     map.rs         tree-sitter / regex tag extraction and PageRank repo map
     map/abap.rs    ABAP definitions for the repo map (statement scanner)
   coders/          Coder loop and the diff / whole / udiff edit formats
+  profiles.rs      agent profiles: model, mode, instructions and rules under a name
   prompts.rs       prompt loading: built-in defaults and user prompt files
   prompts/         built-in prompt texts (*.txt), examples in prompts/examples/
   utils.rs         helpers

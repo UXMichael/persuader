@@ -69,6 +69,16 @@ test("tells values nobody has entered from wrong ones", () => {
 });
 
 suite("rules across keys", () => {
+  test("a chat can only start with a profile that exists", () => {
+    const profiles = { reviewer: { mode: "ask" } };
+    expect(messages({ "agent-profile": "reviewer", profiles })).toEqual([]);
+    expect(messages({ "agent-profile": "none" })).toEqual([]);
+    expect(messages({ "agent-profile": "other", profiles })).toEqual([
+      "agent-profile: There is no agent profile “other”.",
+    ]);
+    expect(messages({ profiles: { none: {} } })).toHaveLength(1);
+  });
+
   test("team mode needs a lead and members with other names", () => {
     expect(messages({ team: { enabled: false } })).toEqual([]);
     expect(messages({ team: { enabled: true } })).toEqual([

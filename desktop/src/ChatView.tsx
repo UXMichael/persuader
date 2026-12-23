@@ -247,8 +247,8 @@ export function ChatView(props: {
   // Other tasks have a list, too.
   const list = `commands-${agent.task}`;
   const optionId = (name: string) => `${list}-${name}`;
-  const { status, items, busy, permissions, decide, send, cancel, changeMode, changeModel, commands } =
-    agent;
+  const { status, items, busy, permissions, decide, send, cancel, commands } = agent;
+  const { changeMode, changeModel, changeProfile } = agent;
   const [text, setText] = useState("");
   // The marked command; -1 when Escape closed the list.
   const [marked, setMarked] = useState(0);
@@ -257,6 +257,8 @@ export function ChatView(props: {
   // Follows the answer until the user scrolls up to read.
   const following = useRef(true);
   const ready = status.state === "ready";
+  // Offered only when the config has agent profiles.
+  const profiles = ready ? status.options.find(({ id }) => id === "profile") : undefined;
   const matches = marked < 0 ? [] : completions(commands, text);
 
   useLayoutEffect(() => {
@@ -384,6 +386,23 @@ export function ChatView(props: {
           onKeyDown={onKeyDown}
         />
         <div className="row">
+          {ready && profiles?.options && (
+            <label className="row mode">
+              Profile
+              <Select
+                value={String(profiles.currentValue)}
+                title={profiles.options.find(({ value }) => value === profiles.currentValue)?.description}
+                disabled={busy}
+                onChange={(event) => void changeProfile(event.target.value)}
+              >
+                {profiles.options.map(({ value, name, description }) => (
+                  <option key={value} value={value} title={description}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
           {ready && (
             <label className="row mode">
               Mode

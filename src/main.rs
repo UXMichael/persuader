@@ -8,6 +8,7 @@ mod live_tests;
 mod llm;
 mod lsp;
 mod mcp;
+mod profiles;
 mod prompts;
 mod repo;
 mod team;
@@ -179,6 +180,17 @@ fn configure_coder(coder: &mut Coder, args: &Args) {
     coder.max_tool_calls = args.max_tool_calls;
     coder.compaction_threshold = args.context_compaction_threshold;
     coder.tool_offload_tokens = args.tool_offload_tokens;
+}
+
+/// Gives `coder` the agent profiles and applies the one to start with. Not for
+/// team members, whose model and instructions come from the team.
+fn setup_profiles(coder: &mut Coder, args: &Args) -> Result<()> {
+    let base = profiles::Base {
+        model: args.base_model.as_deref().unwrap_or(&args.model),
+        mode: args.base_mode.as_deref().unwrap_or(&args.chat_mode),
+        rules: &args.approvals,
+    };
+    profiles::setup(coder, &args.profiles, &base)
 }
 
 /// Where the usage of all requests is written down (see [`llm::usage`]).
@@ -474,6 +486,7 @@ async fn run() -> Result<()> {
         repo,
     );
     configure_coder(&mut coder, &args);
+    setup_profiles(&mut coder, &args)?;
     // Terminal mode only (ACP configures its own coders); the spinner draws on stderr.
     coder.spinner = std::io::stderr().is_terminal();
     if let Some(dir) = usage_dir() {
@@ -524,18 +537,15 @@ async fn run() -> Result<()> {
     for file in &args.read {
         coder.add_file(file, true);
     }
-    if let Some(team) = &team {
-        team::setup(
-            &mut coder,
-            team,
-            &team::Defaults {
-                args: &args,
-                llm: &llm_config,
-                probe_context_window: true,
-                backend: &crate::team::provider_backend,
-            },
-        )
-        .await;
+    let defaults = team::Defaults {
+        args: &args,
+        llm: &llm_config,
+        probe_context_window: true,
+        backend: &crate::team::provider_backend,
+    };
+    match &team {
+        Some(team) => team::setup(&mut coder, team, &defaults).await,
+        None => team::setup_subagents(&mut coder, &defaults),
     }
 
     if let Some(message) = args.message {
@@ -549,6 +559,9 @@ async fn run() -> Result<()> {
         "persuader | model: {} | edit format: {}",
         coder.model.name, coder.model.edit_format
     ));
+    if let Some(profile) = coder.profiles.name() {
+        io.tool_output(&format!("Agent profile: {profile}"));
+    }
     if let Some(repo) = &coder.repo {
         io.tool_output(&format!("Git repository: {}", repo.root.display()));
     } else {
@@ -573,6 +586,9 @@ async fn run() -> Result<()> {
             coder.model.name,
             link.describe()
         ));
+    }
+    if let (Some(link), None) = (&coder.tools.team, &team) {
+        io.tool_output(&format!("Subagents: {}", link.describe()));
     }
     if brave.load(Ordering::Relaxed) {
         io.tool_warning("Brave mode is on: tool calls run without confirmation.");

@@ -415,3 +415,86 @@ async fn a_member_that_edits_and_asks_in_one_reply_shows_the_edited_file() {
         "fn new() {}\n"
     );
 }
+
+#[tokio::test]
+async fn subagents_follow_their_profile_and_never_get_more_than_the_chat() {
+    use crate::profiles::{Base, Profiles};
+    use crate::tools::approvals::Rule;
+
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    let mut profiles = Profiles::default();
+    let own = json!({
+        "careful": {"approvals": {"tools": {"fetch_url": "never"}}},
+        "coder": {
+            "description": "Writes code",
+            "prompt": "Write code.",
+            "model": "gpt-4o",
+            "subagent": true,
+            "approvals": {"tools": {"write_file": "always"}},
+        },
+    });
+    profiles.add(&own, true).unwrap();
+    profiles
+        .add(&json!({"theirs": {"subagent": true}}), false)
+        .unwrap();
+
+    let backend = Arc::new(MockBackend::with_responses([
+        call("call_1", "coder", "Rename old in main.rs."),
+        call("call_2", "theirs", "Look."),
+        text("Finished."),
+        call("call_3", "coder", "Rename old in main.rs."),
+        text("Finished again."),
+    ]));
+    let coder_backend = Arc::new(MockBackend::with_responses([text(EDIT), text(EDIT)]));
+    let mut main = coder(temp.path(), &backend);
+    let base = Base {
+        model: "sonnet",
+        mode: "code",
+        rules: &Arc::default(),
+    };
+    crate::profiles::setup(&mut main, &Arc::new(profiles), &base).unwrap();
+    let args = Args::try_parse_from(["persuader", "--stream", "false", "--auto-commits", "false"]);
+    setup_subagents(
+        &mut main,
+        &Defaults {
+            args: &args.unwrap(),
+            llm: &liter_llm::LlmConfig::default(),
+            probe_context_window: false,
+            backend: &move |name, _| match name {
+                "coder" => Box::new(Arc::clone(&coder_backend)),
+                _ => Box::new(MockBackend::new(["Nothing."])),
+            },
+        },
+    );
+    crate::profiles::choose(&mut main, "careful").unwrap();
+    main.model = ModelSettings::from_name("haiku", None);
+    let spec = main.tools.team.as_ref().unwrap().spec().unwrap();
+    let agents = &spec.parameters["properties"]["agent"]["enum"];
+    assert_eq!(*agents, json!(["coder", "theirs"]));
+    let main_file = temp.path().join("main.rs");
+
+    // The chat only answers, so the subagent does not edit either.
+    main.chat_mode = "ask".to_string();
+    main.send("rename").await.unwrap();
+    assert_eq!(fs::read_to_string(&main_file).unwrap(), "fn old() {}\n");
+    let team = main.tools.team.as_ref().unwrap().team().unwrap();
+    {
+        let coder = team.members[0].coder.try_lock().unwrap();
+        let theirs = team.members[1].coder.try_lock().unwrap();
+        let rule = |coder: &Coder, tool: &str| coder.tools.approvals.rule(tool, tool);
+        assert_eq!(coder.model.name, "gpt-4o");
+        assert_eq!(rule(&coder, "write_file"), Some(Rule::Always));
+        assert_eq!(rule(&coder, "fetch_url"), None);
+        // That of the project does not get around the profile of the chat.
+        assert_eq!(rule(&theirs, "fetch_url"), Some(Rule::Never));
+        assert_eq!(theirs.model.name, "anthropic/claude-haiku-4-5");
+        assert!(coder.tools.team.is_none());
+        let system = &coder.format_messages()[0].content;
+        assert!(system.contains("You are coder") && system.contains("Write code."));
+    }
+
+    main.chat_mode = "code".to_string();
+    main.send("rename").await.unwrap();
+    assert_eq!(fs::read_to_string(&main_file).unwrap(), "fn new() {}\n");
+}

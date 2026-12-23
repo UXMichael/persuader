@@ -59,6 +59,7 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
             || key == "mcp_servers"
             || key == "lsp_servers"
             || key == "approvals"
+            || key == "profiles"
             || key == LLM_TABLE
         {
             continue;
@@ -163,7 +164,7 @@ fn flatten_integrated_tools<'a>(
     items
 }
 
-fn has_explicit_value(matches: &ArgMatches, id: &str) -> bool {
+pub fn has_explicit_value(matches: &ArgMatches, id: &str) -> bool {
     matches
         .value_source(id)
         .is_some_and(|source| source != ValueSource::DefaultValue)

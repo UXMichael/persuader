@@ -169,6 +169,8 @@ export interface AgentInfo {
   modes: { currentModeId: string; availableModes: Mode[] };
   /** Null if this version cannot change it. */
   model: string | null;
+  /** What can be chosen for the chat; the agent profiles only if the config has some. */
+  options: ConfigOption[];
   /** Whether this version can manage the files in the chat. */
   files: boolean;
   /** Whether this version can take back its edits. */
@@ -179,6 +181,13 @@ export interface AgentInfo {
   /** Whether this version stores its sessions. */
   sessions: boolean;
   sessionId: string;
+}
+
+/** An ACP session config option, such as the agent profile. */
+export interface ConfigOption {
+  id: string;
+  currentValue: Json;
+  options?: { value: string; name: string; description?: string }[];
 }
 
 export interface ChatFile {
@@ -226,7 +235,7 @@ export type SessionUpdate =
       _meta?: { persuader?: { usage?: { answer: Usage; session: Usage } } };
     }
   | { sessionUpdate: "current_mode_update"; currentModeId: string }
-  | { sessionUpdate: "config_option_update"; configOptions: { id: string; currentValue: Json }[] }
+  | { sessionUpdate: "config_option_update"; configOptions: ConfigOption[] }
   | ({ sessionUpdate: "tool_call"; title: string } & ToolCall)
   | ({ sessionUpdate: "tool_call_update"; title?: string } & ToolCall);
 
@@ -326,6 +335,10 @@ export const setMode = (task: string, mode: string) => invoke<void>("set_mode", 
 /** Changes the model of the open chat and returns the one then in use. */
 export const setModel = (task: string, model: string) =>
   invoke<string>("set_model", { task, model });
+
+/** Chooses the agent profile of the open chat, which can bring another mode and model. */
+export const setProfile = (task: string, profile: string) =>
+  invoke<ConfigOption[]>("set_profile", { task, profile });
 
 // The next six work only between two answers of the agent. The first three
 // return the files then in the chat.

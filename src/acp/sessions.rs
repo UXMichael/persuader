@@ -157,8 +157,15 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 impl Stored {
-    /// Sets mode, files and messages; files that are gone are left out.
+    /// Sets profile, mode, files and messages; files that are gone are left out.
     pub fn restore(&self, coder: &mut Coder) {
+        if let Some(profile) = self.state["profile"].as_str()
+            && let Err(error) = crate::profiles::choose(coder, profile)
+        {
+            coder.notices.push(format!(
+                "This chat goes on without its agent profile: {error:#}"
+            ));
+        }
         if let Some(mode) = self.state["mode"].as_str() {
             coder.chat_mode = mode.to_string();
         }
@@ -358,9 +365,16 @@ impl Recorder {
             .iter()
             .map(|message| json!({"role": message.role, "content": message.content}))
             .collect();
+        // Like the model, a profile that is not the one of the config.
+        let profiles = &coder.profiles;
+        let profile = (profiles.name() != profiles.all.start())
+            .then(|| profiles.name().unwrap_or(crate::profiles::NONE));
+        let model = Some(&coder.model.name)
+            .filter(|model| *model != default_model || profile.is_some());
         let state = json!({
             "mode": coder.chat_mode,
-            "model": Some(&coder.model.name).filter(|model| *model != default_model),
+            "profile": profile,
+            "model": model,
             "files": files,
             "messages": messages,
             "nextToolCall": next_tool_call,

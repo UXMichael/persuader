@@ -64,6 +64,18 @@
       "default": "code"
     },
 
+    "agent-profile": {
+      "description": "Agent profile that a chat starts with: an entry of profiles, or none. A project config that names a profile of the user config gets only its stricter rules until you choose the profile yourself. --agent-profile / PERSUADER_AGENT_PROFILE.",
+      "type": "string",
+      "default": "none"
+    },
+    "profiles": {
+      "description": "Agent profiles by name (letters, digits, _ and -). Each bundles a model, a chat mode, instructions and rules about tools. Choose one in the chat or with /profile; what a profile leaves out is as without it.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/profile_name" },
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    },
+
     "auto-commits": {
       "description": "Commit every change made by the LLM automatically. --auto-commits / PERSUADER_AUTO_COMMITS.",
       "type": "boolean",
@@ -243,52 +255,7 @@
       "default": true
     },
     "approvals": {
-      "description": "Which tool calls run without a question, ask or are refused. Rules in a project config can only be stricter than those of the user config: always and allow_commands have no effect there.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "tools": {
-          "description": "What happens when the model calls a tool: \"always\" runs it without a question, \"ask\" asks you, also with yes-always and brave, and with \"never\" the model does not get the tool. MCP tools are named <server>/<tool>, and * stands for any characters: idea/*. After the name of edit_file, write_file and fetch_url a file or server can follow: \"edit_file docs/*\", \"fetch_url docs.rs\". The most specific rule decides. Private files, such as .env, and files that steer the agent, such as .mcp.json, ask in spite of always.",
-          "type": "object",
-          "properties": {
-            "read_file": { "description": "Reads a file of the project.", "$ref": "#/$defs/approval_rule", "default": "always" },
-            "find_files": { "description": "Lists files of the project by name.", "$ref": "#/$defs/approval_rule", "default": "always" },
-            "search_text": { "description": "Searches the text of the project.", "$ref": "#/$defs/approval_rule", "default": "always" },
-            "edit_file": { "description": "Replaces text in a file of the project.", "$ref": "#/$defs/approval_rule", "default": "ask" },
-            "write_file": { "description": "Creates a file of the project or replaces its content.", "$ref": "#/$defs/approval_rule", "default": "ask" },
-            "run_command": {
-              "description": "Runs a shell command. It cannot be set to always; allow_commands lists the commands that run without a question.",
-              "type": "string",
-              "enum": ["ask", "never"],
-              "default": "ask"
-            },
-            "fetch_url": { "description": "Reads a web page.", "$ref": "#/$defs/approval_rule", "default": "ask" },
-            "memory_write": { "description": "Saves a note for later chats.", "$ref": "#/$defs/approval_rule", "default": "ask" }
-          },
-          "propertyNames": { "$ref": "#/$defs/tool_pattern" },
-          "additionalProperties": { "$ref": "#/$defs/approval_rule" }
-        },
-        "allow_commands": {
-          "description": "Commands that run_command runs without a question, one pattern each: cargo test * also covers cargo test alone. Every part of a line such as a && b needs a pattern. Lines with variables, redirects or nested commands always ask. Only in the user config. Be careful with programs that start others or delete files.",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^\\s*[^\\s*]",
-            "patternErrorMessage": "Must start with the name of a program."
-          },
-          "examples": [["cargo test *", "git status"]]
-        },
-        "deny_commands": {
-          "description": "Commands that run_command refuses without a question, one pattern each. They win over allow_commands. This prevents mistakes; it is no protection against a command that hides what it does.",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "\\S",
-            "patternErrorMessage": "Must not be empty."
-          },
-          "examples": [["git push *", "rm -rf *"]]
-        }
-      }
+      "$ref": "#/$defs/approvals"
     },
     "max-tool-calls": {
       "description": "Maximum number of tool calls per message; after that the model must answer without tools. --max-tool-calls / PERSUADER_MAX_TOOL_CALLS.",
@@ -616,6 +583,87 @@
       }
     },
 
+    "approvals": {
+      "description": "Which tool calls run without a question, ask or are refused. Rules in a project config can only be stricter than those of the user config: always and allow_commands have no effect there.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "description": "What happens when the model calls a tool: \"always\" runs it without a question, \"ask\" asks you, also with yes-always and brave, and with \"never\" the model does not get the tool. MCP tools are named <server>/<tool>, and * stands for any characters: idea/*. After the name of edit_file, write_file and fetch_url a file or server can follow: \"edit_file docs/*\", \"fetch_url docs.rs\". The most specific rule decides. Private files, such as .env, and files that steer the agent, such as .mcp.json, ask in spite of always.",
+          "type": "object",
+          "properties": {
+            "read_file": { "description": "Reads a file of the project.", "$ref": "#/$defs/approval_rule", "default": "always" },
+            "find_files": { "description": "Lists files of the project by name.", "$ref": "#/$defs/approval_rule", "default": "always" },
+            "search_text": { "description": "Searches the text of the project.", "$ref": "#/$defs/approval_rule", "default": "always" },
+            "edit_file": { "description": "Replaces text in a file of the project.", "$ref": "#/$defs/approval_rule", "default": "ask" },
+            "write_file": { "description": "Creates a file of the project or replaces its content.", "$ref": "#/$defs/approval_rule", "default": "ask" },
+            "run_command": {
+              "description": "Runs a shell command. It cannot be set to always; allow_commands lists the commands that run without a question.",
+              "type": "string",
+              "enum": ["ask", "never"],
+              "default": "ask"
+            },
+            "fetch_url": { "description": "Reads a web page.", "$ref": "#/$defs/approval_rule", "default": "ask" },
+            "memory_write": { "description": "Saves a note for later chats.", "$ref": "#/$defs/approval_rule", "default": "ask" }
+          },
+          "propertyNames": { "$ref": "#/$defs/tool_pattern" },
+          "additionalProperties": { "$ref": "#/$defs/approval_rule" }
+        },
+        "allow_commands": {
+          "description": "Commands that run_command runs without a question, one pattern each: cargo test * also covers cargo test alone. Every part of a line such as a && b needs a pattern. Lines with variables, redirects or nested commands always ask. Only in the user config. Be careful with programs that start others or delete files.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\s*[^\\s*]",
+            "patternErrorMessage": "Must start with the name of a program."
+          },
+          "examples": [["cargo test *", "git status"]]
+        },
+        "deny_commands": {
+          "description": "Commands that run_command refuses without a question, one pattern each. They win over allow_commands. This prevents mistakes; it is no protection against a command that hides what it does.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S",
+            "patternErrorMessage": "Must not be empty."
+          },
+          "examples": [["git push *", "rm -rf *"]]
+        }
+      }
+    },
+    "profile_name": {
+      "description": "Letters, digits, _ and -, but not none, which stands for no profile.",
+      "type": "string",
+      "pattern": "^(?!none$)[A-Za-z0-9_-]+$",
+      "patternErrorMessage": "May only contain letters, digits, _ and -, and not be none."
+    },
+    "profile": {
+      "description": "An agent profile.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": { "description": "What the profile is for, in one line. You see it in the chat, the agent when it looks for a subagent. Default: the first line of prompt.", "type": "string" },
+        "prompt": {
+          "description": "Instructions, added to the system prompt.",
+          "type": "string",
+          "examples": ["You review changes for bugs and missing tests. Name the file and line of every finding."]
+        },
+        "model": { "description": "Model of the profile (<provider>/<model> or an alias). Default: the model of the chat.", "type": "string" },
+        "mode": {
+          "description": "Chat mode of the profile: code, ask or architect. Only ask makes sure that the agent edits nothing: the rules about edit_file and write_file do not cover edits it writes in its answer.",
+          "enum": ["code", "ask", "architect"]
+        },
+        "subagent": {
+          "description": "Lets the agent hand tasks to this profile with the team_ask tool, outside of team mode. It works with the rules of the profile and edits only when the chat may edit, too. For a profile of the user config it can only be turned on there.",
+          "type": "boolean",
+          "default": false
+        },
+        "approvals": {
+          "description": "Rules about tools that come on top of the approvals of the config. \"*\": \"never\" together with rules for single tools gives the profile only these.",
+          "$ref": "#/$defs/approvals"
+        }
+      }
+    },
     "team_agent": {
       "description": "A team member with its own chat history. It edits files, commits and uses tools like the lead.",
       "type": "object",

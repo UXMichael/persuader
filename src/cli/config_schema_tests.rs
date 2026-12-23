@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 /// Options that only make sense on the command line.
 const CLI_ONLY: [&str; 5] = ["config", "init-config", "init-prompts", "help", "version"];
 /// Top-level schema keys that are not options of their own.
-const STRUCTURAL_KEYS: [&str; 8] = [
+const STRUCTURAL_KEYS: [&str; 9] = [
     "$schema",
     "approvals",
     "file",
@@ -24,6 +24,7 @@ const STRUCTURAL_KEYS: [&str; 8] = [
     "llm",
     "mcp_servers",
     "lsp_servers",
+    "profiles",
     "sap_adt",
 ];
 
@@ -155,6 +156,7 @@ fn schema_uses_draft_2020_12_and_describes_every_key() {
         "lsp_server",
         "team_lead",
         "team_agent",
+        "profile",
     ] {
         for (key, property) in schema["$defs"][section]["properties"].as_object().unwrap() {
             check(format!("{section}.{key}"), property);
@@ -280,6 +282,26 @@ fn the_validator_reports_unknown_keys_and_wrong_types() {
 }
 
 #[test]
+fn a_profile_that_matches_the_schema_can_be_read() {
+    let config = json!({
+        "agent-profile": "reviewer",
+        "profiles": { "reviewer": {
+            "description": "Reviews changes",
+            "prompt": "Review.",
+            "model": "opus",
+            "mode": "ask",
+            "subagent": true,
+            "approvals": { "tools": { "*": "never", "read_file": "always" }, "allow_commands": ["git diff *"] },
+        }},
+    });
+    assert_eq!(violations(&config), Vec::<String>::new());
+    let known = schema()["$defs"]["profile"]["properties"].as_object().unwrap().len();
+    assert_eq!(known, config["profiles"]["reviewer"].as_object().unwrap().len());
+    let mut profiles = crate::profiles::Profiles::default();
+    assert!(profiles.add(&config["profiles"], true).unwrap().is_empty());
+}
+
+#[test]
 fn the_schema_key_is_not_reported_as_unknown() {
     let config = json!({ "$schema": "./config/persuader.conf.schema.json", "map-tokens": 5 });
     let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
@@ -292,7 +314,7 @@ fn the_schema_key_is_not_reported_as_unknown() {
 fn the_schema_lists_the_tools_that_can_ask_with_what_they_do_by_default() {
     use crate::tools::approvals::Approvals;
     let schema = schema();
-    let section = &schema["properties"]["approvals"];
+    let section = &schema["$defs"]["approvals"];
     let tools = section["properties"]["tools"]["properties"]
         .as_object()
         .unwrap();

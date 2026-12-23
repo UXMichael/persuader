@@ -165,6 +165,7 @@ impl SessionFactory for AgentSetup {
             repo,
         );
         crate::configure_coder(&mut coder, args);
+        crate::setup_profiles(&mut coder, args)?;
         let servers = self.configured_servers(&editor_mcp_servers);
         crate::connect_mcp(
             args,
@@ -198,18 +199,15 @@ impl SessionFactory for AgentSetup {
     }
 
     async fn finish(&self, coder: &mut Coder) -> Result<()> {
-        if let Some(team) = &self.team {
-            crate::team::setup(
-                coder,
-                team,
-                &crate::team::Defaults {
-                    args: &self.args,
-                    llm: &self.llm_config,
-                    probe_context_window: true,
-                    backend: &crate::team::provider_backend,
-                },
-            )
-            .await;
+        let defaults = crate::team::Defaults {
+            args: &self.args,
+            llm: &self.llm_config,
+            probe_context_window: true,
+            backend: &crate::team::provider_backend,
+        };
+        match &self.team {
+            Some(team) => crate::team::setup(coder, team, &defaults).await,
+            None => crate::team::setup_subagents(coder, &defaults),
         }
         Ok(())
     }
@@ -430,9 +428,12 @@ where
                 }
             }),
             "session/set_config_option" => match session_for(&mut sessions, params) {
-                Ok(session) => options::set(&mut session.coder, params, factory)
-                    .await
-                    .map(|()| json!({"configOptions": session.options(factory)})),
+                Ok(session) => {
+                    let mode = session.coder.chat_mode.clone();
+                    let result = options::set(&mut session.coder, params, factory).await;
+                    session.updates.changed(&session.coder, &mode);
+                    result.map(|()| json!({"configOptions": session.options(factory)}))
+                }
                 Err(error) => Err(error),
             },
             "session/prompt" => match session_for(&mut sessions, params) {
@@ -441,7 +442,8 @@ where
                     let state = |session: &Session| {
                         let Session { coder, .. } = session;
                         let default = session.default_model.name.clone();
-                        (coder.chat_mode.clone(), coder.model.name.clone(), default)
+                        let profile = coder.profiles.name().map(str::to_string);
+                        (coder.chat_mode.clone(), coder.model.name.clone(), default, profile)
                     };
                     let before = state(session);
                     let result = prompt(session, params, cancelled, factory).await;
@@ -601,10 +603,15 @@ async fn open_session(
         .await
         .map_err(|error| RpcError::internal(format!("{error:#}")))?;
     let next_tool_call = stored.as_ref().map_or(0, Stored::next_tool_call);
+    let default_model = coder.model.clone();
     let mut model = None;
     if let Some(stored) = &stored {
         stored.restore(&mut coder);
-        model = stored.model();
+        // The profile may have brought another one.
+        model = stored.model().or_else(|| {
+            let name = coder.model.name.clone();
+            (name != default_model.name).then_some(name)
+        });
     }
     let updates = Arc::new(SessionUpdates {
         connection: Arc::clone(connection),
@@ -615,11 +622,12 @@ async fn open_session(
         running_tool_calls: Mutex::new(Vec::new()),
         auto_approve: factory.auto_approve(),
         always_allowed: Mutex::new(HashSet::new()),
+        profile: Mutex::new(None),
         usage: Arc::clone(&coder.usage),
     });
     coder.observer = Some(updates.clone());
     coder.tools.approver = Box::new(EditorApprover(Arc::clone(&updates)));
-    let default_model = coder.model.clone();
+    updates.changed(&coder, &coder.chat_mode);
     if let Some(model) = model {
         factory.switch_model(&mut coder, &model).await;
     }
@@ -828,7 +836,7 @@ async fn prompt(
         session.incomplete = None;
     }
     let outcome = tokio::select! {
-        result = run_turn(session, input, factory.api_key_configured()) => Some(result),
+        result = run_turn(session, input, factory) => Some(result),
         () = &mut cancelled => None,
     };
     let result = match outcome {
@@ -865,8 +873,9 @@ async fn prompt(
 async fn run_turn(
     session: &mut Session,
     input: PromptInput,
-    api_key_configured: bool,
+    factory: &dyn SessionFactory,
 ) -> Result<(), String> {
+    let api_key_configured = factory.api_key_configured();
     let Session { coder, updates, .. } = session;
     for file in &input.files {
         coder.add_file(file, false);
@@ -877,7 +886,13 @@ async fn run_turn(
         }
         return Ok(());
     }
+    let model = coder.model.name.clone();
     if commands::run(&input.text, coder, updates) {
+        if coder.model.name != model {
+            // Only the factory can ask the server for the context window.
+            let model = coder.model.name.clone();
+            factory.switch_model(coder, &model).await;
+        }
         return Ok(());
     }
     if let Err(error) = coder.summarize_history().await {
@@ -937,6 +952,8 @@ struct SessionUpdates {
     auto_approve: bool,
     /// Tools the user allowed for the rest of the session.
     always_allowed: Mutex<HashSet<String>>,
+    /// The agent profile in use when they did.
+    profile: Mutex<Option<String>>,
     usage: Arc<UsageMeter>,
 }
 
@@ -957,6 +974,27 @@ impl SessionUpdates {
     fn user_message(&self, text: &str) {
         if let Some(title) = self.recorder.user_message(text) {
             self.send(json!({"sessionUpdate": "session_info_update", "title": title}));
+        }
+    }
+
+    /// Follows a change of the profile or the mode (from `mode`). What the user
+    /// allowed for the session ends with the profile: the next one may be meant
+    /// to ask.
+    fn changed(&self, coder: &Coder, mode: &str) {
+        let profile = coder.profiles.name().map(str::to_string);
+        let mut known = self.profile.lock().unwrap_or_else(PoisonError::into_inner);
+        if *known != profile {
+            *known = profile;
+            self.always_allowed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+        }
+        if coder.chat_mode != mode {
+            self.update(json!({
+                "sessionUpdate": "current_mode_update",
+                "currentModeId": coder.chat_mode,
+            }));
         }
     }
 
