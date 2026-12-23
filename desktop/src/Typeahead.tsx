@@ -1,0 +1,162 @@
+// A text field that filters a list while typing (`g-typeahead` of the design
+// system). Only entries of the list can be chosen; other text is dropped.
+import { useEffect, useRef, useState } from "react";
+
+export interface Option {
+  value: string;
+  label: string;
+  /** More text to find it by, shown next to the label. */
+  detail?: string;
+  /** Why it cannot be chosen. */
+  problem?: string;
+}
+
+/** Entries shown at once; typing narrows a longer list. */
+const MAX_SHOWN = 200;
+
+/** The options that contain all words, those starting with the text first. */
+export function matching(options: Option[], query: string): Option[] {
+  const text = query.trim().toLowerCase();
+  if (text === "") return options;
+  const words = text.split(/\s+/);
+  const found = options.filter(({ label, detail }) => {
+    const all = `${label} ${detail ?? ""}`.toLowerCase();
+    return words.every((word) => all.includes(word));
+  });
+  const first = ({ label, detail }: Option) =>
+    label.toLowerCase().startsWith(text) || detail?.toLowerCase().startsWith(text);
+  return [...found.filter(first), ...found.filter((option) => !first(option))];
+}
+
+export function Typeahead(props: {
+  id: string;
+  /** Without options any text can be typed. */
+  options: Option[] | null;
+  /** The chosen option's value, or the text without options. */
+  value: string;
+  /** Shown for a value that is no option. */
+  text?: string;
+  placeholder?: string;
+  describedBy?: string;
+  onFocus?: () => void;
+  onChange: (value: string) => void;
+}) {
+  const { id, options, value, placeholder, describedBy, onChange } = props;
+  // The typed text, null while the chosen value is shown.
+  const [query, setQuery] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [marked, setMarked] = useState(0);
+  const list = useRef<HTMLUListElement>(null);
+
+  const shown = options?.find((option) => option.value === value)?.label ?? props.text ?? value;
+  const matches = options ? matching(options, query ?? "") : [];
+  const visible = matches.slice(0, MAX_SHOWN);
+  const expanded = open && options !== null;
+
+  useEffect(() => {
+    if (expanded) list.current?.children[marked]?.scrollIntoView?.({ block: "nearest" });
+  }, [expanded, marked]);
+
+  const show = () => {
+    if (open || !options) return;
+    setMarked(Math.max(0, options.slice(0, MAX_SHOWN).findIndex((option) => option.value === value)));
+    setOpen(true);
+  };
+  const close = () => {
+    setOpen(false);
+    setQuery(null);
+  };
+  const choose = (option: Option | undefined) => {
+    if (!option || option.problem) return;
+    close();
+    if (option.value !== value) onChange(option.value);
+  };
+
+  return (
+    <div className="g-typeahead">
+      <input
+        id={id}
+        className="g-input"
+        role={options ? "combobox" : undefined}
+        aria-autocomplete={options ? "list" : undefined}
+        aria-expanded={options ? expanded : undefined}
+        aria-controls={expanded ? `${id}-list` : undefined}
+        aria-activedescendant={expanded && visible[marked] ? `${id}-${marked}` : undefined}
+        aria-describedby={describedBy}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={placeholder}
+        value={options ? (query ?? shown) : shown}
+        onFocus={(event) => {
+          props.onFocus?.();
+          if (options) event.target.select();
+          show();
+        }}
+        onClick={show}
+        onBlur={() => {
+          const text = query?.trim().toLowerCase();
+          const exact = options?.filter(
+            ({ label, detail }) => label.toLowerCase() === text || detail?.toLowerCase() === text,
+          );
+          if (text && exact?.length === 1) choose(exact[0]);
+          close();
+        }}
+        onChange={(event) => {
+          if (!options) return onChange(event.target.value);
+          setQuery(event.target.value);
+          setMarked(0);
+          setOpen(true);
+        }}
+        onKeyDown={(event) => {
+          if (!options) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            if (!open) return show();
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            setMarked(Math.min(visible.length - 1, Math.max(0, marked + step)));
+          } else if (event.key === "Enter" && expanded) {
+            event.preventDefault();
+            choose(visible[marked]);
+          } else if (event.key === "Escape" && expanded) {
+            event.preventDefault();
+            close();
+          }
+        }}
+      />
+      {expanded && (
+        <div
+          className="g-typeahead__popup"
+          // The field keeps the focus, also when the list is scrolled.
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <ul className="g-typeahead__list" id={`${id}-list`} role="listbox" ref={list}>
+            {visible.map((option, index) => (
+              <li
+                key={option.value}
+                id={`${id}-${index}`}
+                className="g-typeahead__option"
+                role="option"
+                aria-selected={index === marked}
+                aria-disabled={option.problem !== undefined}
+                data-chosen={option.value === value || undefined}
+                onMouseMove={() => index !== marked && setMarked(index)}
+                onClick={() => choose(option)}
+              >
+                <span>{option.label}</span>
+                {(option.problem ?? option.detail) && (
+                  <span className="g-typeahead__detail">{option.problem ?? option.detail}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {matches.length === 0 && <p className="g-typeahead__note">No match</p>}
+          {matches.length > MAX_SHOWN && (
+            <p className="g-typeahead__note">
+              {matches.length - MAX_SHOWN} more, type to narrow the list
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

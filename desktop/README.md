@@ -6,11 +6,21 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 
 - Edits the user config and, with a project open, the configs of the project folder and its Git
   root. Each setting shows where its value comes from and what overrides it.
+- "LLM client" has a provider field with all chat providers of liter-llm and the custom ones from
+  `providers`, and a model field with the models the provider lists. Both take only entries of the
+  list; without one the model is typed. Both are stored in `llm.model` as `<provider>/<model>`. A
+  server that only a project config names is asked when you press "Load models", because the request
+  carries the API key.
 - Writes only the values you changed; comments and layout of the file stay.
 - The form is generated from `config/persuader.conf.schema.json`, so new options appear by themselves
   (under "Other" until `src/sections.ts` names them).
 - "Overridden by PERSUADER_..." refers to the environment of the app, which can differ from that of
   your terminal.
+
+- Recognizes a project by the `.persuader.conf.json` in the opened folder or its Git root. A Git
+  repository without one can be set up in a few steps (`src/Setup.tsx`); the file is written with the
+  last one and holds only the values you chose. Skipping is remembered per folder, "Set up project"
+  in the header brings the form back.
 
 - Starts the agent for the open project on request: the `persuader` next to the app, else the one on
   the `PATH`. If it fails, the app shows what it wrote to stderr.
@@ -25,6 +35,9 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 
 - Lists the earlier chats of the project, to continue or delete them. Restarting the agent continues
   the chat shown; "New chat" begins another one.
+
+- The panel on the right (files, last change, chats) collapses to a narrow bar with the button at its
+  top. The app remembers that for the next start.
 
 - "Knowledge" lists, searches, adds and deletes the memory notes and the documents of the semantic
   search, for the project or for all projects. It needs the running agent.

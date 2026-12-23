@@ -8,6 +8,8 @@ import type { JsonObject } from "./config";
 vi.mock("./api", () => ({
   loadConfig: vi.fn(),
   saveConfig: vi.fn(),
+  listProviders: vi.fn(() => Promise.resolve([{ name: "openai", label: "OpenAI" }])),
+  listModels: vi.fn(() => Promise.resolve(["gpt-a", "gpt-b"])),
   startAgent: vi.fn(),
   stopAgent: vi.fn(() => Promise.resolve()),
   sendPrompt: vi.fn(() => Promise.resolve()),
@@ -44,7 +46,6 @@ const layer = (id: api.LayerId, values: JsonObject): api.Layer => ({
   id,
   path: `/${id}.json`,
   exists: true,
-  legacy: false,
   values,
   error: null,
 });
@@ -63,8 +64,8 @@ afterEach(cleanup);
 /** Renders the app with these files; saving returns them unchanged. */
 async function open(layers: api.Layer[], environment: string[] = []) {
   if (layers.length > 1) localStorage.setItem("persuader.project", "/project");
-  vi.mocked(api.loadConfig).mockResolvedValue({ layers, environment });
-  vi.mocked(api.saveConfig).mockResolvedValue({ layers, environment });
+  vi.mocked(api.loadConfig).mockResolvedValue({ layers, repository: null, environment });
+  vi.mocked(api.saveConfig).mockResolvedValue({ layers, repository: null, environment });
   render(<App />);
   if (layers.length > 1) await go(/^Settings/);
   await screen.findByRole("button", { name: "User config" });
@@ -118,6 +119,21 @@ test("saves only the changed keys to the selected file", async () => {
   await go("Save");
   expect(api.saveConfig).toHaveBeenCalledWith("/project", "project", [
     { kind: "set", path: ["llm"], value: { max_retries: 5 } },
+  ]);
+});
+
+test("a provider without a model cannot be saved", async () => {
+  await open([layer("user", { model: "top" })]);
+  await go("LLM client");
+  await user.type(field("llm.provider").getByRole("combobox"), "open{Enter}");
+  expect(screen.getByText("needs a model")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  // The option `model` wins, so the choice here would have no effect.
+  expect(field("llm.model").getByText("overridden by the model option")).toBeTruthy();
+  await user.type(await field("llm.model").findByRole("combobox"), "b{Enter}");
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith(null, "user", [
+    { kind: "set", path: ["llm"], value: { model: "openai/gpt-b" } },
   ]);
 });
 
@@ -213,7 +229,7 @@ test("a failed save keeps the changes and shows the reason", async () => {
 test("a remembered project that is gone falls back to the user config", async () => {
   localStorage.setItem("persuader.project", "/gone");
   vi.mocked(api.loadConfig).mockImplementation((project) =>
-    project ? Promise.reject("no folder") : Promise.resolve({ layers: [layer("user", {})], environment: [] }),
+    project ? Promise.reject("no folder") : Promise.resolve({ layers: [layer("user", {})], repository: null, environment: [] }),
   );
   render(<App />);
   await screen.findByRole("button", { name: "User config" });
@@ -415,6 +431,29 @@ test("files are searched, added, protected and removed", async () => {
   await go("Remove src/main.rs");
   expect(api.dropFiles).toHaveBeenLastCalledWith(["src/main.rs"]);
   expect(screen.getByRole("button", { name: "Add src/main.rs" })).toBeTruthy();
+});
+
+test("the side panel collapses, keeps its state and stays collapsed", async () => {
+  vi.mocked(api.projectFiles).mockResolvedValue(["src/main.rs"]);
+  await chat();
+  await go("Add files");
+  await user.type(screen.getByRole("searchbox", { name: "Project files" }), "main");
+  const toggle = () => screen.getByRole("button", { name: "Side panel" });
+  expect(toggle().getAttribute("aria-expanded")).toBe("true");
+
+  await user.click(toggle());
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(toggle());
+  expect(screen.queryByRole("heading", { name: "Files in the chat" })).toBeNull();
+  await user.click(toggle());
+  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Project files" }).value).toBe(
+    "main",
+  );
+
+  await user.click(toggle());
+  cleanup();
+  await chat();
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
 });
 
 test("files wait for the answer and are read again after it", async () => {

@@ -11,13 +11,14 @@ export interface Layer {
   id: LayerId;
   path: string;
   exists: boolean;
-  legacy: boolean;
   values: JsonObject;
   error: string | null;
 }
 
 export interface Snapshot {
   layers: Layer[];
+  /** The Git root the open project belongs to. */
+  repository: string | null;
   environment: string[];
 }
 
@@ -26,6 +27,21 @@ export const loadConfig = (project: string | null) =>
 
 export const saveConfig = (project: string | null, layer: LayerId, changes: ConfigChange[]) =>
   invoke<Snapshot>("save_config", { project, layer, changes });
+
+/** A built-in provider of liter-llm, chosen with the model prefix `<name>/`. */
+export interface Provider {
+  name: string;
+  label: string;
+}
+
+export const listProviders = () => invoke<Provider[]>("list_providers");
+
+/**
+ * The models the provider of an `llm` object offers, null if it has no list.
+ * `main`: the top-level object, which the CLI's variables apply to.
+ */
+export const listModels = (config: JsonObject, main: boolean) =>
+  invoke<string[] | null>("list_models", { config, main });
 
 export interface AgentError {
   message: string;

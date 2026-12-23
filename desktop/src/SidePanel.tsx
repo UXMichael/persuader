@@ -1,11 +1,11 @@
 // The side panel. The files in the chat: the model sees their full text and
 // edits those that are not read-only. Below them the last change, to undo it,
-// and the stored chats of the project.
+// and the stored chats of the project. It collapses to a narrow bar.
 import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "./agent";
 import { chooseFiles, confirmDelete, projectFiles, type ChatFile } from "./api";
 import { visible } from "./chat";
-import { Button } from "./ui";
+import { Button, PanelIcon } from "./ui";
 
 /** Most matches shown at once. */
 const MAX_MATCHES = 50;
@@ -297,13 +297,41 @@ function Chats({ agent, project }: { agent: Agent; project: string }) {
   );
 }
 
+const COLLAPSED_KEY = "persuader.side-panel-collapsed";
+
 export function SidePanel({ agent, project }: { agent: Agent; project: string }) {
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) !== null);
   if (agent.status.state !== "ready") return null;
+
+  const toggle = () => {
+    if (collapsed) localStorage.removeItem(COLLAPSED_KEY);
+    else localStorage.setItem(COLLAPSED_KEY, "true");
+    setCollapsed(!collapsed);
+  };
+
   return (
-    <aside className="side" aria-label="Project">
-      <Files agent={agent} project={project} />
-      <LastChange agent={agent} />
-      <Chats agent={agent} project={project} />
+    <aside className={collapsed ? "side side--collapsed" : "side"} aria-label="Project">
+      <div className="side-head">
+        {!collapsed && <span>Project</span>}
+        <Button
+          small
+          variant="ghost"
+          className="side-toggle"
+          aria-label="Side panel"
+          aria-expanded={!collapsed}
+          aria-controls="side-body"
+          title={collapsed ? "Expand side panel" : "Collapse side panel"}
+          onClick={toggle}
+        >
+          <PanelIcon collapsed={collapsed} />
+        </Button>
+      </div>
+      {/* Only hidden, so that an open file search keeps its text. */}
+      <div className="side-body" id="side-body" hidden={collapsed}>
+        <Files agent={agent} project={project} />
+        <LastChange agent={agent} />
+        <Chats agent={agent} project={project} />
+      </div>
     </aside>
   );
 }
