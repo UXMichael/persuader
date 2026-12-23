@@ -12,6 +12,11 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - "Overridden by PERSUADER_..." refers to the environment of the app, which can differ from that of
   your terminal.
 
+- Recognizes a project by the `.persuader.conf.json` in the opened folder or its Git root. A Git
+  repository without one can be set up in a few steps (`src/Setup.tsx`); the file is written with the
+  last one and holds only the values you chose. Skipping is remembered per folder, "Set up project"
+  in the header brings the form back.
+
 - Starts the agent for the open project on request: the `persuader` next to the app, else the one on
   the `PATH`. If it fails, the app shows what it wrote to stderr.
 
