@@ -26,3 +26,5 @@ export const Default: Story = {};
 export const ContentOnly: Story = {
   args: { title: undefined, subtitle: undefined, actions: undefined, footer: undefined },
 };
+/** For the parts of a page that has a title itself. */
+export const Small: Story = { args: { small: true, footer: undefined } };

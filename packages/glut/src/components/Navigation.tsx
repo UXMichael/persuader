@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import type { Choice } from "./Segment.tsx";
 
 export interface NavBarItem<Value extends string | number> extends Choice<Value> {
@@ -56,6 +56,8 @@ export function NavBar<Value extends string | number>(props: NavBarProps<Value>)
 export interface SideNavItem<Value extends string | number> extends Choice<Value> {
   /** How many mistakes the section has; shown when there are any. */
   errors?: number;
+  /** The topic of the section. Neighbors with the same one share a heading. */
+  group?: string;
 }
 
 export interface SideNavProps<Value extends string | number> {
@@ -67,28 +69,52 @@ export interface SideNavProps<Value extends string | number> {
   errorLabel?: (count: number) => string;
 }
 
-/** The sections of an area. Put it into a `<nav>` with a name. */
+/** The sections of an area, on request below headings. Put it into a `<nav>` with a name. */
 export function SideNav<Value extends string | number>(props: SideNavProps<Value>) {
   const { items, value, onChange } = props;
+  const id = useId();
   const errorLabel = props.errorLabel ?? ((count) => (count === 1 ? "1 error" : `${count} errors`));
+
+  const groups: { name: string | undefined; items: SideNavItem<Value>[] }[] = [];
+  for (const item of items) {
+    const last = groups.at(-1);
+    if (last && last.name === item.group) last.items.push(item);
+    else groups.push({ name: item.group, items: [item] });
+  }
+
+  const entry = (item: SideNavItem<Value>) => (
+    <li key={item.value}>
+      <button
+        type="button"
+        aria-current={item.value === value ? "page" : undefined}
+        onClick={() => onChange(item.value)}
+      >
+        {item.label}
+        {!!item.errors && (
+          <span className="g-count" role="img" aria-label={errorLabel(item.errors)}>
+            {item.errors}
+          </span>
+        )}
+      </button>
+    </li>
+  );
+
   return (
     <ul className="g-sidenav">
-      {items.map((item) => (
-        <li key={item.value}>
-          <button
-            type="button"
-            aria-current={item.value === value ? "page" : undefined}
-            onClick={() => onChange(item.value)}
-          >
-            {item.label}
-            {!!item.errors && (
-              <span className="g-count" role="img" aria-label={errorLabel(item.errors)}>
-                {item.errors}
-              </span>
-            )}
-          </button>
-        </li>
-      ))}
+      {groups.map(({ name, items }, index) =>
+        name === undefined ? (
+          items.map(entry)
+        ) : (
+          <li key={`group ${name}`} className="g-sidenav__group">
+            <span className="g-sidenav__title" id={`${id}-${index}`}>
+              {name}
+            </span>
+            <ul className="g-sidenav" aria-labelledby={`${id}-${index}`}>
+              {items.map(entry)}
+            </ul>
+          </li>
+        ),
+      )}
     </ul>
   );
 }

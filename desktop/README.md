@@ -6,15 +6,16 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 
 - Edits the user config and, with a project open, the configs of the project folder and its Git
   root. Each setting shows where its value comes from and what overrides it.
-- "LLM client" has a provider field with all chat providers of liter-llm and the custom ones from
+- The settings are spread over pages by topic; the search covers all of them. The page "Provider" has
+  a provider field with all chat providers of liter-llm and the custom ones from
   `providers`, and a model field with the models the provider lists. Both take only entries of the
   list; without one the model is typed. Both are stored in `llm.model` as `<provider>/<model>`. A
   server that only a project config names is asked when you press "Load models", because the request
   carries the API key.
 - Writes only the values you changed; comments and layout of the file stay.
 - The form is generated from `config/persuader.conf.schema.json`, so new options appear by themselves
-  (under "Other" until `src/sections.ts` names them).
-- Mistakes are shown at their field; the bar at the bottom and the sections lead to them, and "Save"
+  (on the page "Other" until `src/sections.ts` puts them on another one).
+- Mistakes are shown at their field; the bar at the bottom and the pages lead to them, and "Save"
   goes to the first new one instead of writing the file. The checks (`src/validation.ts`, Zod) come
   from the same schema, plus rules across keys that persuader checks when it starts. Mistakes that
   were already in the file do not keep you from saving something else.
@@ -40,8 +41,8 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Lists the earlier chats of the project, to continue or delete them. Restarting the agent continues
   the chat shown; "New chat" begins another one.
 
-- The panel on the right (files, last change, chats) collapses to a narrow bar with the button at its
-  top. The app remembers that for the next start.
+- The panel on the right has a tab each for the files, the last change and the chats. It collapses to a
+  narrow bar with the button at its top; the app remembers that for the next start.
 
 - "Knowledge" lists, searches, adds and deletes the memory notes and the documents of the semantic
   search, for the project or for all projects. It needs the running agent.

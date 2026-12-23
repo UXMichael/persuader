@@ -214,25 +214,20 @@ body {
   margin-left: auto;
 }
 
-/* Files in the chat, last change */
-
-.g-sidepanel h2 {
-  margin: 0;
-  font: 600 16px/22px var(--font-display);
-}
+/* Files, changes and chats at the side */
 
 .g-sidepanel .origin {
-  margin: var(--space-1) 0 var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+
+.commit {
+  margin: 0 0 var(--space-2);
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .g-sidepanel section > .g-files {
   margin-bottom: var(--space-3);
-}
-
-.g-sidepanel section + section {
-  margin-top: var(--space-5);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--line);
 }
 
 .earlier {
@@ -361,7 +356,10 @@ body {
 /* Settings */
 
 .layers {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: var(--space-4);
   padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--line);
 }
@@ -373,16 +371,27 @@ body {
 }
 
 .settings > nav {
+  display: flex;
   flex: none;
+  flex-direction: column;
   width: 232px;
-  overflow-y: auto;
-  padding: var(--space-4) var(--space-3);
+  padding: var(--space-4) var(--space-3) 0;
   border-right: 1px solid var(--line);
 }
 
 .settings > nav > .g-input {
-  width: 100%;
+  flex: none;
   margin-bottom: var(--space-3);
+}
+
+/* The search stays while the pages scroll. The margin leaves room for the focus ring. */
+.settings > nav > .g-sidenav {
+  align-content: start;
+  flex: 1;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--space-3));
+  overflow-y: auto;
+  padding: var(--space-1) var(--space-3) var(--space-4);
 }
 
 main {
@@ -401,10 +410,37 @@ main h3 {
   margin: 0;
 }
 
+/* Cut off at the start, like the path of the project. */
 .path {
-  margin: var(--space-1) 0 var(--space-4);
+  overflow: hidden;
+  min-width: 0;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink-muted);
-  overflow-wrap: anywhere;
+  font: 450 12.5px/18px var(--font-text);
+}
+
+.new-file {
+  flex: none;
+}
+
+.page-description {
+  margin: var(--space-1) 0 var(--space-5);
+  color: var(--ink-muted);
+}
+
+.settings main > h2 + fieldset {
+  margin-top: var(--space-5);
+}
+
+fieldset > * + *,
+.settings main > .g-notice {
+  margin-top: var(--space-4);
+}
+
+.settings main > .g-notice {
+  margin-bottom: var(--space-4);
 }
 
 fieldset {
@@ -421,6 +457,20 @@ fieldset:disabled {
 .field {
   padding: var(--space-4) 0;
   border-top: 1px solid var(--line);
+}
+
+.g-panel > .field:first-child,
+.g-panel__head + .field {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.g-panel > .field:last-child {
+  padding-bottom: 0;
+}
+
+.nested-head {
+  padding: var(--space-1) var(--space-3) var(--space-2);
 }
 
 .field-head {

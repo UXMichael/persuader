@@ -8,18 +8,21 @@ export interface PanelProps {
   actions?: ReactNode;
   /** Source and date of the data. */
   footer?: ReactNode;
+  /** With a smaller title, for the parts of a page that has a title itself. */
+  small?: boolean;
   className?: string;
   children: ReactNode;
 }
 
 /** A block of content on the page. */
-export function Panel({ title, subtitle, actions, footer, className, children }: PanelProps) {
+export function Panel({ title, subtitle, actions, footer, small, className, children }: PanelProps) {
+  const Title = small ? "h3" : "h2";
   return (
-    <section className={classes("g-panel", className)}>
+    <section className={classes("g-panel", small && "g-panel--sm", className)}>
       {(title || actions) && (
         <div className="g-panel__head">
           <div>
-            {title && <h2 className="g-panel__title">{title}</h2>}
+            {title && <Title className="g-panel__title">{title}</Title>}
             {subtitle && <p className="g-panel__sub">{subtitle}</p>}
           </div>
           {actions}

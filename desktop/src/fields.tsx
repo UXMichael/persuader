@@ -211,7 +211,7 @@ export function Frame(props: FrameProps) {
 }
 
 /** The problems of values that have no frame, such as entries of a list. */
-function Problems({ path, within }: { path: string; within?: boolean }) {
+export function Problems({ path, within }: { path: string; within?: boolean }) {
   const { problems } = useContext(Form);
   const id = useId();
   return problems
@@ -229,6 +229,34 @@ function ProblemCount({ path }: { path: string }) {
   const count = problems.filter((problem) => !problem.quiet && isWithin(problem.path, path)).length;
   if (count === 0) return null;
   return <Badge tone="danger">{count === 1 ? "1 error" : `${count} errors`}</Badge>;
+}
+
+/** An object inside of another one: closed, so that it does not hide what follows it. */
+function NestedObject(props: FieldProps & { node: Schema }) {
+  const { name, path, node, value, lower } = props;
+  const inherited = firstSet(lower);
+  return (
+    <div className="field" data-path={path}>
+      <Disclosure
+        bare
+        summary={
+          <>
+            <strong>{name}</strong>{" "}
+            <span className="origin">
+              {value !== undefined ? "set here" : inherited ? `from ${inherited.label}` : "not set"}
+            </span>{" "}
+            <ProblemCount path={path} />
+          </>
+        }
+      >
+        <div className="nested-head">
+          <p className="description">{describe(node)}</p>
+          <Problems path={path} />
+        </div>
+        <Properties {...props} id="" kind="object" fallback={undefined} secret={false} />
+      </Disclosure>
+    </div>
+  );
 }
 
 /** One key with its label, description, origin and control. */
@@ -523,27 +551,38 @@ function setKey(object: Json | undefined, key: string, value: Json | undefined):
 
 const orUnset = (object: JsonObject) => (Object.keys(object).length > 0 ? object : undefined);
 
+/** One key of an object, with the props of that object. */
+export function Property(props: FieldProps & { nested?: boolean }) {
+  const { name, path, value, lower, upper, nested, onChange } = props;
+  const node = resolve(props.node);
+  const property = node.properties![name]!;
+  const own: FieldProps = {
+    name,
+    path: `${path}.${name}`,
+    node: property,
+    value: isObject(value) ? value[name] : undefined,
+    lower: child(lower, name),
+    upper: child(upper, name),
+    onChange: (next) => onChange(orUnset(setKey(value, name, next))),
+  };
+  // The provider and the model share one key: `<provider>/<model>`.
+  if (name === "model" && node.properties === schema.$defs?.llm?.properties) {
+    return <ModelFields {...own} llm={effective(value, lower)} main={path === "llm"} />;
+  }
+  const resolved = resolve(property);
+  return nested && kindOf(resolved) === "object" ? (
+    <NestedObject {...own} node={resolved} />
+  ) : (
+    <Field {...own} />
+  );
+}
+
 function Properties({ path, node, value, lower, upper, onChange }: ControlProps) {
-  const isLlm = node.properties === schema.$defs?.llm?.properties;
   return (
     <div className="group">
-      {Object.entries(node.properties ?? {}).map(([key, property]) => {
-        const props: FieldProps = {
-          name: key,
-          path: `${path}.${key}`,
-          node: property,
-          value: isObject(value) ? value[key] : undefined,
-          lower: child(lower, key),
-          upper: child(upper, key),
-          onChange: (next) => onChange(orUnset(setKey(value, key, next))),
-        };
-        // The provider and the model share one key: `<provider>/<model>`.
-        return isLlm && key === "model" ? (
-          <ModelFields key={key} {...props} llm={effective(value, lower)} main={path === "llm"} />
-        ) : (
-          <Field key={key} {...props} />
-        );
-      })}
+      {Object.keys(node.properties ?? {}).map((name) => (
+        <Property key={name} nested {...{ name, path, node, value, lower, upper, onChange }} />
+      ))}
     </div>
   );
 }
