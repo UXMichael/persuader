@@ -477,11 +477,7 @@ async fn run() -> Result<()> {
     // Terminal mode only (ACP configures its own coders); the spinner draws on stderr.
     coder.spinner = std::io::stderr().is_terminal();
     if let Some(dir) = usage_dir() {
-        coder.usage.set_log(llm::usage::UsageLog {
-            dir,
-            project: root.clone(),
-            session: None,
-        });
+        coder.usage.set_log(llm::usage::UsageLog::new(dir, &root, None));
     }
     let brave = Arc::new(AtomicBool::new(args.brave));
     coder.tools.approver = Box::new(ConsoleToolApprover {

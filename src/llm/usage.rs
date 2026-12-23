@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::{ChatMessage, LlmBackend, LlmResponse, ToolSpec};
@@ -119,13 +119,26 @@ fn short(tokens: u64) -> String {
 /// per month (UTC): `usage/2026-12.jsonl` in the state directory. It names
 /// models and projects but holds nothing of the conversations.
 pub struct UsageLog {
-    pub dir: PathBuf,
-    pub project: PathBuf,
+    dir: PathBuf,
+    project: PathBuf,
     /// The stored session; `None` in the terminal.
-    pub session: Option<String>,
+    session: Option<String>,
 }
 
 impl UsageLog {
+    pub fn new(dir: PathBuf, folder: &Path, session: Option<&str>) -> Self {
+        // A worktree is removed when its task is done; what it cost belongs to
+        // the project.
+        let project = persuader_config::main_checkout(folder);
+        Self {
+            dir,
+            // Git writes `/` on Windows, too.
+            project: project
+                .map_or_else(|| folder.to_path_buf(), |main| main.components().collect()),
+            session: session.map(str::to_string),
+        }
+    }
+
     fn write(&self, model: &str, usage: &Usage) -> Result<()> {
         let time = now_iso_8601();
         let line = json!({
@@ -323,6 +336,20 @@ mod tests {
         assert_eq!(lines[0]["project"], "/project");
         assert_eq!(lines[1]["cost"], serde_json::Value::Null);
         assert_eq!(lines[1]["estimated"], true);
+    }
+
+    #[test]
+    fn a_worktree_is_logged_as_its_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let (main, task) = (temp.path().join("main"), temp.path().join("task"));
+        let admin = main.join(".git/worktrees/task");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        fs::create_dir(&task).unwrap();
+        fs::write(task.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        let project = |folder: &Path| UsageLog::new(PathBuf::new(), folder, None).project;
+        assert_eq!(project(&task), main);
+        assert_eq!(project(&main), main);
     }
 
     #[test]

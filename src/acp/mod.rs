@@ -630,11 +630,7 @@ async fn open_session(
         default_model,
     };
     if let Some(dir) = factory.usage_dir() {
-        session.coder.usage.set_log(UsageLog {
-            dir,
-            project: session.updates.root.clone(),
-            session: Some(id.to_string()),
-        });
+        session.coder.usage.set_log(UsageLog::new(dir, &session.updates.root, Some(id)));
     }
     if session.incomplete.is_none() {
         session.finish(factory).await?;

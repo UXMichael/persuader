@@ -318,8 +318,8 @@ also commit messages, summaries of the history and the members of a team.
 - When the server does not report tokens, they are estimated ("about"). Requests that fail or are
   cancelled are not counted.
 - Every request is written down in `~/.persuader/usage/<year>-<month>.jsonl` (`PERSUADER_STATE_DIR`), one
-  JSON object per line: time (UTC), project folder, session, model, tokens and costs in USD, nothing of
-  the conversation. The files stay on your computer; you can delete them at any time.
+  JSON object per line: time (UTC), project folder (for a Git worktree that of its main checkout), session,
+  model, tokens and costs in USD, nothing of the conversation. The files stay on your computer; you can delete them at any time.
 
 ### Model metadata and context window
 
