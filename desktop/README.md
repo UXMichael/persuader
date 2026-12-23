@@ -83,6 +83,11 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   A profile names the environment variable with its API key, never the key. Stars mark favorites, and
   hidden models are not offered in the chat.
 
+- "Extensions" installs packages of MCP servers, skills, commands, agent profiles and prompts from the
+  catalog, a folder or a Git repository, shows what they contain, and allows, turns off or removes
+  them. It works without a running agent; a change applies when the agent starts the next time. The chat
+  asks about an extension the project brings. See [Extensions](../README.md#extensions).
+
 - Shows below each answer its tokens and estimated costs, and below the message field those of the
   session and how full the context window is. The numbers in detail appear when the pointer rests on
   them. See [Tokens and costs](../README.md#tokens-and-costs).

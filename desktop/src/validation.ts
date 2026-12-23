@@ -236,19 +236,19 @@ function lspRules(config: JsonObject, report: Report) {
 export const profileNames = (config: JsonObject) => Object.keys(objectAt(config, "profiles"));
 
 /** `Profiles::start_with` in src/profiles.rs. */
-function profileRules(config: JsonObject, report: Report) {
+function profileRules(config: JsonObject, report: Report, others: string[]) {
   const chosen = config["agent-profile"];
   if (typeof chosen !== "string") return;
   const name = chosen.trim();
-  if (name === "" || name === "none" || profileNames(config).includes(name)) return;
+  if (name === "" || name === "none" || profileNames(config).includes(name) || others.includes(name)) return;
   report(["agent-profile"], `There is no agent profile “${name}”.`);
 }
 
-const rules = (environment: string[]) =>
+const rules = (environment: string[], extensionProfiles: string[]) =>
   z.any().superRefine((config: JsonObject, context) => {
     const report: Report = (path, message) => context.addIssue({ code: "custom", path, message });
     teamRules(config, report);
-    profileRules(config, report);
+    profileRules(config, report, extensionProfiles);
     mcpRules(config, report);
     sapRules(config, report, environment);
     lspRules(config, report);
@@ -269,8 +269,12 @@ function valueAt(value: Json | undefined, path: PropertyKey[]): Json | undefined
 }
 
 /** All mistakes of a whole config. `environment` names the variables that are set. */
-export function validate(config: JsonObject, environment: string[] = []): Problem[] {
-  return [toZod(schema), rules(environment)].flatMap((type) =>
+export function validate(
+  config: JsonObject,
+  environment: string[] = [],
+  extensionProfiles: string[] = [],
+): Problem[] {
+  return [toZod(schema), rules(environment, extensionProfiles)].flatMap((type) =>
     (type.safeParse(config).error?.issues ?? []).map(({ path, message }) => ({
       path: format(path),
       message,
@@ -279,9 +283,16 @@ export function validate(config: JsonObject, environment: string[] = []): Proble
   );
 }
 
-/** Problems of `config` on top of the files below it, as the CLI merges them. */
-export const problemsOf = (below: JsonObject, config: JsonObject, environment?: string[]): Problem[] =>
-  validate(merge(below, config) as JsonObject, environment);
+/**
+ * Problems of `config` on top of the files below it, as the CLI merges them.
+ * `extensionProfiles`: agent profiles that are not in the config.
+ */
+export const problemsOf = (
+  below: JsonObject,
+  config: JsonObject,
+  environment?: string[],
+  extensionProfiles?: string[],
+): Problem[] => validate(merge(below, config) as JsonObject, environment, extensionProfiles);
 
 export const sameProblem = (a: Problem, b: Problem) => a.path === b.path && a.message === b.message;
 

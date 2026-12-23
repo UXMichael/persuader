@@ -1182,13 +1182,14 @@ impl SessionUpdates {
     }
 
     /// A question whose answer can hold for later sessions. `names` are those of
-    /// the choices: once, always, not now, never.
+    /// the choices: once, always, not now, never. The conversation keeps the first
+    /// line of `title`; the question shows all of it.
     async fn ask_lasting(&self, kind: &str, title: &str, input: &Value, names: [&str; 4]) -> Choice {
         let id = self.new_id(kind);
         self.update(json!({
             "sessionUpdate": "tool_call",
             "toolCallId": id,
-            "title": title,
+            "title": title.lines().next(),
             "kind": "execute",
             "status": "pending",
             "rawInput": input,

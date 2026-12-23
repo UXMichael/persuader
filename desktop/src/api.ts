@@ -611,3 +611,58 @@ export const guardClose = (hasChanges: () => boolean, working: () => number) =>
     if (hasChanges() && !(await confirmDiscard())) event.preventDefault();
     else if (working() > 0 && !(await confirmStop(working()))) event.preventDefault();
   });
+
+export type ExtensionScope = "user" | "project";
+
+/** The manifest of an extension; its values are untrusted. */
+export interface ExtensionManifest {
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  /** Empty or an https address. */
+  homepage: string;
+  requires: string;
+  mcp_servers: JsonObject;
+  profiles: JsonObject;
+}
+
+export interface Extension extends ExtensionManifest {
+  scope: ExtensionScope;
+  dir: string;
+  /** `new` and `changed` wait for the user's decision. */
+  state: "new" | "changed" | "on" | "off";
+  /** Stands for the files as they are shown. */
+  fingerprint: string;
+  commands: string[];
+  skills: string[];
+  prompts: string[];
+  /** Keys of the manifest that have no effect. */
+  unknown: string[];
+}
+
+export interface ExtensionOverview {
+  installed: Extension[];
+  /** Folders that cannot be used and why. */
+  problems: string[];
+  catalog: ExtensionManifest[];
+}
+
+export const listExtensions = (project: string | null) =>
+  invoke<ExtensionOverview>("list_extensions", { project });
+
+/** `source`: a name in the catalog, a folder or the address of a Git repository. */
+export const installExtension = (project: string | null, source: string, scope: ExtensionScope) =>
+  invoke<ExtensionOverview>("install_extension", { project, source, scope });
+
+/** Fails if the files are no longer those with this fingerprint. */
+export const allowExtension = (project: string | null, dir: string, fingerprint: string) =>
+  invoke<ExtensionOverview>("allow_extension", { project, dir, fingerprint });
+
+export const turnOffExtension = (project: string | null, dir: string) =>
+  invoke<ExtensionOverview>("turn_off_extension", { project, dir });
+
+export const removeExtension = (project: string | null, dir: string) =>
+  invoke<ExtensionOverview>("remove_extension", { project, dir });
+
+export const chooseExtension = () => open({ directory: true, title: "Choose the folder of an extension" });

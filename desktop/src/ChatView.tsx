@@ -168,18 +168,24 @@ function Question(props: {
   const reject = options.filter((option) => option.kind.startsWith("reject"));
   const allow = options.filter((option) => option.kind.startsWith("allow"));
   const always = allow.find((option) => option.kind === "allow_always");
+  // Asked by persuader itself, about an MCP server or an extension of the project.
+  const lasting = options.some((option) => option.kind === "reject_always");
+  // The first line is the question, the others say what it is about.
+  const [question = "", ...about] = title.split("\n");
   const diffs = (content ?? []).filter((part) => part.type === "diff");
   const command = commandOf(permission);
   return (
     <Approval
       className="approval"
       label="Approval needed"
-      title={command === null ? visible(title) : "Run this command?"}
-      kind={kind?.label ?? "Tool"}
+      title={command === null ? visible(question) : "Run this command?"}
+      kind={lasting ? "New" : (kind?.label ?? "Tool")}
       tone={kind?.tone}
       note={
         always &&
-        (diffs.length > 0
+        (lasting
+          ? `“${always.name}” also holds for later chats, until something about it changes.`
+          : diffs.length > 0
           ? `“${always.name}” covers every later edit by a tool until the agent stops, except of private files and of files that steer the agent.`
           : `“${always.name}” covers every later “${visible(title)}”, with any arguments, until the agent stops.`)
       }
@@ -214,6 +220,10 @@ function Question(props: {
             newText={visibleFile(newText)}
           />
         ))
+      ) : about.length > 0 ? (
+        <CodeBlock wrap tabIndex={0} aria-label="Details">
+          {visibleFile(about.join("\n"))}
+        </CodeBlock>
       ) : command !== null ? (
         <CodeBlock wrap tabIndex={0} aria-label="Command">
           {visible(command)}

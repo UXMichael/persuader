@@ -177,7 +177,7 @@ const named: Page[] = [
     title: "MCP servers",
     group: "Agents and tools",
     description: "Servers that offer the model more tools.",
-    parts: [{ title: "Connection", keys: ["mcp", "claude-mcp"] }, { keys: ["mcp_servers"] }],
+    parts: [{ title: "Connection", keys: ["mcp", "claude-mcp", "extensions"] }, { keys: ["mcp_servers"] }],
   },
   {
     id: "sap",

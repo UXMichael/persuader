@@ -95,7 +95,8 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       app's own settings), testing.ts (stand-in for the tests);
                       Setup.tsx (is the folder a project? stepper that creates its config);
                       SidePanel.tsx (tabs: files in the chat, undo, chats), tasks.tsx (tasks that run at the same
-                      time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents);
+                      time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents),
+                      ExtensionsView.tsx (page "Extensions": installed ones, catalog);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for settings and library), library.rs (`models.json` and the models of
                       all sources), settings.rs (`gui.json`), worktrees.rs (creates, merges

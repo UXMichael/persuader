@@ -49,7 +49,9 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 9. **Workspace** (done): the steps of a task (ACP's `plan`), comments on changes, a terminal for each
    task, and the usage by day, model and project. Terminal and usage work without an agent, so they are on
    the app's Rust side; the usage is summed up in `persuader-models`.
-10. **Packaging**: the matching CLI bundled as a Tauri sidecar and the Windows installer (done:
+10. **Extensions** (done, without hooks and own UI): page to install, allow, turn off and remove
+   packages. Reading, installing and the choices are in `persuader-extensions`, which the CLI uses, too.
+11. **Packaging**: the matching CLI bundled as a Tauri sidecar and the Windows installer (done:
    `pnpm bundle`); macOS and Linux packages, own release workflow (cargo-dist builds only the CLI),
    signing.
 
