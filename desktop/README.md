@@ -26,6 +26,9 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Lists the earlier chats of the project, to continue or delete them. Restarting the agent continues
   the chat shown; "New chat" begins another one.
 
+- The panel on the right (files, last change, chats) collapses to a narrow bar with the button at its
+  top. The app remembers that for the next start.
+
 - "Knowledge" lists, searches, adds and deletes the memory notes and the documents of the semantic
   search, for the project or for all projects. It needs the running agent.
 
