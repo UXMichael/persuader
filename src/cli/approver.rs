@@ -1,4 +1,5 @@
-//! Console confirmation for tool calls and the commands of `run_command`.
+//! Console confirmation for tool calls, the commands of `run_command` and the
+//! servers of a project.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -6,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 
+use crate::mcp::project::{Choice, FILE, ProjectServer};
 use crate::tools::ToolApprover;
 use crate::utils::visible;
 
@@ -51,4 +53,44 @@ fn confirm(question: &str) -> bool {
         return false;
     }
     matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+/// Asks whether a server of the project's `.mcp.json` may start. Anything but
+/// a clear yes is a no.
+pub fn ask_project_server(server: &ProjectServer) -> Choice {
+    println!(
+        "This project wants to use an MCP server ({FILE}). It can run programs on your computer or send data to the address:\n  {}",
+        server.describe()
+    );
+    print!("Start it? [y]es, [a]lways, [N]o, ne[v]er: ");
+    let _ = std::io::stdout().flush();
+    let mut response = String::new();
+    match std::io::stdin().read_line(&mut response) {
+        Ok(_) => parse_choice(&response),
+        Err(_) => Choice::Reject,
+    }
+}
+
+fn parse_choice(response: &str) -> Choice {
+    match response.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Choice::Allow,
+        "a" | "always" => Choice::AlwaysAllow,
+        "v" | "never" => Choice::NeverAllow,
+        _ => Choice::Reject,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_clear_answer_starts_a_project_server() {
+        assert_eq!(parse_choice("Y\n"), Choice::Allow);
+        assert_eq!(parse_choice("always\r\n"), Choice::AlwaysAllow);
+        assert_eq!(parse_choice("v"), Choice::NeverAllow);
+        for response in ["", "\n", "n", "yep"] {
+            assert_eq!(parse_choice(response), Choice::Reject);
+        }
+    }
 }

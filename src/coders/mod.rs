@@ -14,6 +14,7 @@ use crate::cli::spinner::{Spinner, ThinkFilter};
 use crate::context::history::ChatSummary;
 use crate::context::memory::{self, MemoryStore};
 use crate::context::rag::{RagIndex, TurnContext};
+use crate::context::skills::SkillStore;
 use crate::context::{
     self, DEFAULT_COMPACTION_THRESHOLD, DEFAULT_OFFLOAD_TOKENS, OffloadStore, PREVIEW_TOKENS,
     READ_TOOL, evict_stale_tool_context, offload_reference,
@@ -230,6 +231,8 @@ pub struct Coder {
     skip_repo_map: bool,
     /// Notes kept across sessions; `None` when memory is disabled.
     pub memory: Option<MemoryStore>,
+    /// Claude's skills; `None` outside of a persuader project or when disabled.
+    pub skills: Option<SkillStore>,
     /// Semantic search over code and documents; `None` when disabled.
     pub rag: Option<std::sync::Arc<RagIndex>>,
     /// Most tokens of document excerpts added per turn (0: none).
@@ -300,6 +303,7 @@ impl Coder {
             turn_files: HashSet::new(),
             skip_repo_map: false,
             memory: None,
+            skills: None,
             rag: None,
             rag_context_tokens: 1024,
             rag_turn: TurnContext::default(),
@@ -494,6 +498,21 @@ impl Coder {
         if self.agent_tools && self.max_tool_calls > 0 {
             system.push_str("\n\n");
             system.push_str(prompts::AGENT_TOOLS.text().trim_end());
+        }
+        let skills = self
+            .skills
+            .as_ref()
+            .map(|skills| skills.index(self.model.context_window))
+            .unwrap_or_default();
+        if !skills.is_empty() {
+            system.push_str("\n\n");
+            system.push_str(
+                prompts::SKILLS_INDEX
+                    .text()
+                    .trim_end()
+                    .replace("{skills}", &skills)
+                    .as_str(),
+            );
         }
         if !self.team_prompt.trim().is_empty() {
             system.push_str("\n\n");
@@ -1005,6 +1024,7 @@ impl Coder {
             memory: self.memory.as_ref(),
             rag: self.rag.as_ref(),
             agent_tools: self.agent_tools,
+            skills: self.skills.as_ref(),
         });
         if self.compact_tool_specs {
             specs.iter().map(ToolSpec::compacted).collect()
@@ -1234,6 +1254,7 @@ impl Coder {
                         memory: self.memory.as_ref(),
                         rag: self.rag.as_ref(),
                         agent_tools: self.agent_tools,
+                        skills: self.skills.as_ref(),
                     };
                     let title = self.tools.title(call);
                     match &self.observer {

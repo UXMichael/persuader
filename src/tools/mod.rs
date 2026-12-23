@@ -3,7 +3,8 @@
 //! Several kinds of tools are combined in a [`Toolbox`]:
 //!
 //! - **Built-in tools** ([`builtin`]) work on the agent's own state, for
-//!   example the content offloaded from the context window, or ask the local
+//!   example the content offloaded from the context window, read notes and
+//!   skills, or ask the local
 //!   language servers about the code (definition, references, ...). They are local,
 //!   read-only and trusted, so they run without asking for approval, and they
 //!   are available whether or not MCP servers are connected.
@@ -26,6 +27,7 @@ use async_trait::async_trait;
 
 use crate::context::OffloadStore;
 use crate::context::memory::MemoryStore;
+use crate::context::skills::SkillStore;
 use crate::llm::ToolSpec;
 use crate::lsp::LspManager;
 
@@ -46,6 +48,8 @@ pub struct ToolContext<'a> {
     /// Whether the tools that read and search the project, run commands and
     /// fetch web pages are offered.
     pub agent_tools: bool,
+    /// Claude's skills, in a persuader project.
+    pub skills: Option<&'a SkillStore>,
 }
 
 /// A provider of external tools, such as the connected MCP servers.
@@ -56,6 +60,10 @@ pub trait ToolExecutor: Send + Sync {
     fn display_name(&self, exposed_name: &str) -> Option<String>;
     async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String>;
     fn describe(&self) -> String;
+    /// The MCP servers, if that is what this is and nobody shares it.
+    fn as_mcp_manager(&mut self) -> Option<&mut crate::mcp::McpManager> {
+        None
+    }
     async fn shutdown(&mut self) {}
 }
 

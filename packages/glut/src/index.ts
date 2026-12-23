@@ -60,6 +60,13 @@ export { Segment, type Choice, type SegmentProps } from "./components/Segment.ts
 export { SidePanel, type SidePanelLabels, type SidePanelProps } from "./components/SidePanel.tsx";
 export { Stat, StatGroup, type StatProps } from "./components/Stat.tsx";
 export { Stepper, type StepperProps } from "./components/Stepper.tsx";
+export {
+  TabPanel,
+  Tabs,
+  type TabItem,
+  type TabPanelProps,
+  type TabsProps,
+} from "./components/Tabs.tsx";
 export { DataTable, Table, type Column, type DataTableProps } from "./components/Table.tsx";
 export { Thinking, type ThinkingProps } from "./components/Thinking.tsx";
 export {

@@ -74,11 +74,11 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       src/: config.ts (schema, diff), validation.ts (Zod schema built from the
                       JSON Schema, rules across keys), fields.tsx (form generated from
                       the schema), model.tsx + providers.ts (provider and model of an `llm` object),
-                      sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
+                      sections.ts (pages by topic), App.tsx; agent.tsx (agent state), chat.ts
                       (events -> conversation), ChatView.tsx (model output is untrusted: no raw
                       HTML, no images, links only in the browser),
                       Setup.tsx (is the folder a project? stepper that creates its config);
-                      SidePanel.tsx (files in the chat, undo, chats), KnowledgeView.tsx (notes, documents);
+                      SidePanel.tsx (tabs: files in the chat, undo, chats), KnowledgeView.tsx (notes, documents);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for the settings only), agent.rs (runs
                       `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
@@ -115,6 +115,8 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       memory.rs: notes across sessions (.persuader/memory/, user memory/);
                       embeddings.rs: fastembed model (feature `embeddings`, default on) + vector
                       cache for memory_search; unit tests use a fake `Embedder`, never the model
+                      skills.rs: Claude's skills in persuader projects (`project_dirs`): index in the
+                      system prompt, `skill` tool, `/<skill>`; never runs anything from a skill
                       rag.rs: semantic search (minimal RAG) over code definitions, repo docs and
                       documents (.persuader/docs/, user docs/; `/docs`); per-turn excerpts and
                       repo map boost, `semantic_search` tool; vectors in the state dir
@@ -126,14 +128,15 @@ src/tools/            Toolbox (toolbox.rs) = built-in tools (approval only where
                       + team_ask (team mode, no approval) + external ToolExecutor (MCP, approval)
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(): offload.rs
                       (read_offloaded_context), memory.rs (memory_read/memory_search), rag.rs
-                      (semantic_search), lsp.rs (lsp_* tools), files.rs (read_file, find_files,
-                      search_text), command.rs (run_command), fetch.rs (fetch_url)
+                      (semantic_search), skill.rs (skill), lsp.rs (lsp_* tools), files.rs (read_file,
+                      find_files, search_text), command.rs (run_command), fetch.rs (fetch_url)
 src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull diagnostics, fake server
                       for tests), config.rs (built-in server list, [lsp_servers]), LspManager (mod.rs):
                       lazy start per language+root, baseline/new_errors around each edit;
                       uri.rs: path <-> file:// URI for Unix and Windows
 src/mcp/              McpManager (stdio + streamable HTTP), [mcp_servers] parsing, tool naming
-                      `<server>__<tool>`; sse.rs (legacy HTTP+SSE transport);
+                      `<server>__<tool>`; project.rs (servers of Claude's `.mcp.json`, started only
+                      after the user allowed the definition; choices in the state dir); sse.rs (legacy HTTP+SSE transport);
                       oauth.rs: OAuth 2.0/2.1 via rmcp for `mcp_servers` entries with `oauth`
                       (FileCredentialStore, loopback browser login, manual endpoints)
 src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over a duplex pipe):
@@ -191,7 +194,7 @@ DEVELOP.md            longer build/run/debug guide for humans
   matching top-level config key works through `config_to_args` in `src/cli/config.rs`, document it in
   `config/persuader.conf.json`, `config/persuader.conf.schema.json` (property with `description`)
   and the options table in `README.md`. The schema tests fail when an option has no schema entry.
-  The desktop app shows it under "Other" unless `desktop/src/sections.ts` puts it in a section.
+  The desktop app shows it under "Other" unless `desktop/src/sections.ts` puts it on a page.
 - **Config checks at startup** (`TeamConfig::parse`, `parse_mcp_config`, `apply_config`, ...): what a
   JSON Schema can express goes into `config/persuader.conf.schema.json` (`pattern` with
   `patternErrorMessage`), rules across keys into `rules` in `desktop/src/validation.ts`, so that the
@@ -225,6 +228,8 @@ DEVELOP.md            longer build/run/debug guide for humans
   `read_file`. Suggested shell commands and `run_command` always ask, even with `--yes-always` or in
   brave mode, and editors get no "Always allow" for them. Memory notes persist into every later session, so a write without approval
   would let injected text from tool results become a permanent instruction.
+- Servers of a project's `.mcp.json` start only after the user allowed their exact definition;
+  neither `--yes-always`, brave mode nor anything inside the project may answer that question.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
   report through `Coder::observer` or stderr.
 - Auto-commits must commit only the paths persuader changed and preserve the user's other staged

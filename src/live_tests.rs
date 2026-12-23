@@ -138,6 +138,7 @@ fn ide_server() -> (McpServerConfig, String) {
                     command,
                     args: vec!["stdioMcpServer".to_string()],
                     env,
+                    cwd: None,
                 },
                 label,
             )
@@ -160,8 +161,8 @@ fn ide_server() -> (McpServerConfig, String) {
 async fn connect_ide() -> McpManager {
     let (server, url) = ide_server();
     let servers = BTreeMap::from([("jetbrains".to_string(), server)]);
-    let (manager, warnings) =
-        McpManager::connect_all(servers, Duration::from_secs(MCP_TIMEOUT_SECS), &|_| {}).await;
+    let mut manager = McpManager::new(Duration::from_secs(MCP_TIMEOUT_SECS));
+    let warnings = manager.connect(servers, &|_| {}).await;
     assert!(
         warnings.is_empty() && !manager.is_empty(),
         "IntelliJ MCP server at {url} is not reachable: {warnings:?}"

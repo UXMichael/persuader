@@ -196,6 +196,7 @@ mod tests {
             memory: None,
             rag: None,
             agent_tools: true,
+            skills: None,
         };
         let names: Vec<String> = toolbox
             .specs(&context)

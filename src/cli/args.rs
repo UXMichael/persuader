@@ -173,6 +173,14 @@ pub struct Args {
     /// chat as read-only files.
     #[arg(long, env = "PERSUADER_PROJECT_INSTRUCTIONS", default_value_t = true, action = ArgAction::Set)]
     pub project_instructions: bool,
+    /// Offer Claude's skills (`.claude/skills/` of the project, personal
+    /// `~/.claude/skills/`) in projects with a `.persuader.conf.json`.
+    #[arg(long, env = "PERSUADER_CLAUDE_SKILLS", default_value_t = true, action = ArgAction::Set)]
+    pub claude_skills: bool,
+    /// Offer the MCP servers of Claude's `.mcp.json` in projects with a
+    /// `.persuader.conf.json`. Each one starts only after you allow it.
+    #[arg(long, env = "PERSUADER_CLAUDE_MCP", default_value_t = true, action = ArgAction::Set)]
+    pub claude_mcp: bool,
     /// Seconds to wait for a language server to start or finish checking an edit.
     #[arg(long, env = "PERSUADER_LSP_TIMEOUT", default_value_t = crate::lsp::DEFAULT_TIMEOUT_SECS)]
     pub lsp_timeout: u64,

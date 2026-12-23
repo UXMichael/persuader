@@ -1,8 +1,9 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use regex::Regex;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::acp::files::project_files;
 use crate::cli::io::InputOutput;
 use crate::cli::shell::{add_output_to_chat, run_shell_command};
 use crate::coders::Coder;
@@ -68,7 +69,8 @@ pub const COMMANDS: &[CommandInfo] = &[
     command("model", "[name]", "Show or switch the main model"),
     command("map", "", "Show the repository map"),
     command("map-refresh", "", "Rebuild and show the repository map"),
-    command("mcp", "", "List the connected MCP servers and their tools"),
+    command("mcp", "[reset]", "List the MCP servers, or forget choices about .mcp.json"),
+    command("skills", "", "List Claude's skills; /<skill> [arguments] uses one"),
     command("lsp", "", "Show the language servers"),
     command("memory", "[query]", "List or search the memory notes"),
     command("remember", "[--user] <text>", "Save a memory note"),
@@ -131,10 +133,31 @@ pub fn parse_command(input: &str) -> Option<ParsedCommand> {
     })
 }
 
+/// Whether `name` is one of persuader's own commands.
+pub fn is_command(name: &str) -> bool {
+    name == "quit" || COMMANDS.iter().any(|command| command.name == name)
+}
+
+/// The message for the model when `input` calls a skill (`/name arguments`).
+/// persuader's own commands win over skills of the same name.
+pub fn skill_message(input: &str, coder: &Coder) -> Option<String> {
+    let command = parse_command(input).filter(|command| !is_command(&command.name))?;
+    let store = coder.skills.as_ref()?;
+    let skill = store.find(&command.name).filter(|skill| skill.for_user)?;
+    Some(store.render(&skill, &command.arguments))
+}
+
 pub fn expand_paths(root: &Path, patterns: &str) -> Vec<PathBuf> {
+    match_paths(root, patterns).0
+}
+
+/// The files that `patterns` name, and the patterns that name none.
+fn match_paths<'a>(root: &Path, patterns: &'a str) -> (Vec<PathBuf>, Vec<&'a str>) {
     let files = walk_files(root);
     let mut expanded = Vec::new();
+    let mut unmatched = Vec::new();
     for pattern in patterns.split_whitespace() {
+        let found = expanded.len();
         if pattern.contains('*') || pattern.contains('?') {
             let regex = glob_regex(pattern);
             expanded.extend(
@@ -161,10 +184,58 @@ pub fn expand_paths(root: &Path, patterns: &str) -> Vec<PathBuf> {
                 expanded.push(candidate);
             }
         }
+        if expanded.len() == found {
+            unmatched.push(pattern);
+        }
     }
     expanded.sort();
     expanded.dedup();
-    expanded
+    (expanded, unmatched)
+}
+
+/// Says why `pattern` added nothing, with the files it may have meant.
+fn no_match_message(root: &Path, pattern: &str, files: &[String]) -> String {
+    if pattern.contains(['*', '?']) {
+        return format!("No files match {pattern}.");
+    }
+    if crate::utils::resolve_path(root, pattern).is_dir() {
+        let folder = pattern.trim_end_matches(['/', '\\']);
+        return format!("{pattern} is a folder; add its files with {folder}/**.");
+    }
+    let similar = similar_files(pattern, files);
+    if similar.is_empty() {
+        format!("{pattern} does not exist.")
+    } else {
+        format!("{pattern} does not exist. Similar files: {}.", similar.join(", "))
+    }
+}
+
+/// Files called like `path`: the same name in another folder first, then the
+/// same name up to the first dot (`SideNav.stories.tsx` for `SideNav.tsx`).
+fn similar_files<'a>(path: &str, files: &'a [String]) -> Vec<&'a str> {
+    const MAX_SIMILAR: usize = 5;
+    let file_name = |path: &str| {
+        path.rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .to_lowercase()
+    };
+    let stem = |name: &str| name.split('.').next().unwrap_or_default().to_string();
+    let wanted = file_name(path);
+    let wanted_stem = stem(&wanted);
+    if wanted_stem.is_empty() {
+        return Vec::new();
+    }
+    let mut similar: Vec<(bool, &str)> = files
+        .iter()
+        .filter_map(|file| {
+            let name = file_name(file);
+            (stem(&name) == wanted_stem).then_some((name != wanted, file.as_str()))
+        })
+        .collect();
+    similar.sort();
+    similar.truncate(MAX_SIMILAR);
+    similar.into_iter().map(|(_, file)| file).collect()
 }
 
 /// Handles a slash command in the terminal; returns `true` when the session
@@ -229,8 +300,14 @@ pub fn run_command(
 ) -> Result<bool> {
     match name {
         "add" | "read-only" => {
-            let paths = expand_paths(&coder.root, arguments);
-            if paths.is_empty() { io.tool_warning("No matching files were found."); }
+            if arguments.is_empty() { io.tool_warning(&format!("Usage: /{name} <files/globs>")); }
+            let (paths, unmatched) = match_paths(&coder.root, arguments);
+            if !unmatched.is_empty() {
+                let files = project_files(&coder.root, coder.repo.as_ref());
+                for pattern in unmatched {
+                    io.tool_warning(&no_match_message(&coder.root, pattern, &files));
+                }
+            }
             let mut added_files = Vec::new();
             for path in paths {
                 let ignored = coder.repo.as_ref()
@@ -376,6 +453,29 @@ pub fn run_command(
         "map" | "map-refresh" => {
             let paths = coder.repo.as_ref().and_then(|repo| repo.tracked_files().ok()).unwrap_or_default();
             io.tool_output(&crate::repo::map::RepoMap::build(&coder.root, &paths)?.render(coder.map_tokens));
+        }
+        "mcp" if arguments.trim() == "reset" => {
+            let dirs = crate::claude_dirs(&coder.root).unwrap_or_default();
+            let state_dir = crate::context::embeddings::state_dir().context("there is no state directory")?;
+            let count = crate::mcp::project::forget_choices(&dirs, &state_dir)?;
+            io.tool_output(&format!("Forgot {count} choice(s) about the servers of .mcp.json. The next session asks again."));
+        }
+        "mcp" if !arguments.trim().is_empty() => io.tool_warning("Usage: /mcp [reset]"),
+        "skills" => {
+            let skills = coder.skills.as_ref().map(|store| store.skills()).unwrap_or_default();
+            if skills.is_empty() {
+                io.tool_output("No skills. In a project with a .persuader.conf.json persuader reads .claude/skills/ and ~/.claude/skills/.");
+            }
+            for skill in skills {
+                let usage = format!("/{} {}", skill.name, skill.argument_hint);
+                let note = match (skill.for_user && !is_command(&skill.name), skill.for_model) {
+                    (true, true) => "",
+                    (true, false) => ", only on request",
+                    (false, true) => ", only for the model",
+                    (false, false) => ", off",
+                };
+                io.tool_output(&format!("{} ({}{note}): {}", usage.trim_end(), skill.scope.name(), skill.description));
+            }
         }
         "mcp" => match &coder.tools.mcp {
             Some(mcp) => io.tool_output(&mcp.describe()),
@@ -586,6 +686,73 @@ mod tests {
         fn tool_warning(&self, text: &str) {
             self.tool_output(text);
         }
+    }
+
+    #[test]
+    fn skills_are_commands_unless_persuader_has_one_of_that_name() {
+        let temp = tempfile::tempdir().unwrap();
+        for (name, front) in [("Review", ""), ("add", ""), ("inner", "user-invocable: false")] {
+            let dir = temp.path().join(".claude/skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("SKILL.md"), format!("---\n{front}\n---\nLook at $0.")).unwrap();
+        }
+        let mut coder = Coder::new(
+            temp.path().to_path_buf(),
+            ModelSettings::from_name("sonnet", Some("diff")),
+            Box::new(crate::llm::MockBackend::new(Vec::<String>::new())),
+            None,
+        );
+        assert_eq!(skill_message("/review PR", &coder), None);
+        coder.skills = Some(crate::context::skills::SkillStore::new(
+            None,
+            vec![temp.path().to_path_buf()],
+        ));
+        let message = skill_message("/review PR", &coder).unwrap();
+        assert!(message.ends_with("Look at PR."), "{message}");
+        for other in ["/add x", "/inner", "/missing", "review"] {
+            assert_eq!(skill_message(other, &coder), None, "{other}");
+        }
+        let system = &coder.format_messages()[0].content;
+        assert!(system.contains("- Review: Look at $0."), "{system}");
+        let lines = Lines::default();
+        assert!(run_command("skills", "", &mut coder, &lines).unwrap());
+        let lines = lines.0.into_inner();
+        assert!(lines[0].starts_with("/Review (project)"), "{lines:?}");
+        assert!(lines[1].starts_with("/add (project, only for the model)"));
+    }
+
+    #[test]
+    fn add_names_what_it_did_not_find() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("ui")).unwrap();
+        fs::create_dir_all(root.join("old")).unwrap();
+        for file in ["ui/SideNav.stories.tsx", "old/SideNav.tsx", "ui/Panel.tsx"] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        let mut coder = Coder::new(
+            root.to_path_buf(),
+            ModelSettings::from_name("sonnet", Some("diff")),
+            Box::new(crate::llm::MockBackend::new(Vec::<String>::new())),
+            None,
+        );
+        let mut add = |arguments: &str| {
+            let lines = Lines::default();
+            assert!(run_command("add", arguments, &mut coder, &lines).unwrap());
+            lines.0.into_inner()
+        };
+        assert_eq!(
+            add("ui/SideNav.tsx ui/Panel.tsx"),
+            [
+                "ui/SideNav.tsx does not exist. Similar files: old/SideNav.tsx, \
+                 ui/SideNav.stories.tsx.",
+                "Added ui/Panel.tsx.",
+            ]
+        );
+        assert_eq!(add("ui/Other.tsx"), ["ui/Other.tsx does not exist."]);
+        assert_eq!(add("ui/"), ["ui/ is a folder; add its files with ui/**."]);
+        assert_eq!(add("*.py"), ["No files match *.py."]);
+        assert_eq!(add(""), ["Usage: /add <files/globs>"]);
     }
 
     #[test]

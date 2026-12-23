@@ -5,10 +5,11 @@ import {
   environmentVariable,
   merge,
   normalize,
+  resolve,
   schema,
   type JsonObject,
 } from "./config";
-import { sections } from "./sections";
+import { keysOf, pageOf, pages, splitKey } from "./sections";
 
 suite("diff", () => {
   test("names only the keys that changed", () => {
@@ -44,11 +45,26 @@ test("descriptions lose the command line part, which names the variable", () => 
   expect(describe(node)).toBe("Token budget for the repository map (0 disables the map).");
 });
 
-test("every schema key is in exactly one section", () => {
-  const keys = sections.flatMap((section) => section.keys);
+test("every schema key is on exactly one page", () => {
+  const keys = pages.flatMap(keysOf);
   expect(new Set(keys).size).toBe(keys.length);
-  const expected = Object.keys(schema.properties!).filter(
-    (key) => key !== "$schema" && key !== "no-git",
-  );
+  const spread = new Set(keys.map(splitKey).flatMap(([top, name]) => (name ? [top] : [])));
+  const expected = Object.keys(schema.properties!)
+    .filter((key) => key !== "$schema" && key !== "no-git")
+    .flatMap((key) =>
+      spread.has(key)
+        ? Object.keys(resolve(schema.properties![key]!).properties!).map((name) => `${key}.${name}`)
+        : [key],
+    );
   expect([...keys].sort()).toEqual(expected.sort());
+});
+
+test("a path leads to the page with its field", () => {
+  expect(pageOf("llm.max_retries")?.id).toBe("requests");
+  expect(pageOf("llm.provider")?.id).toBe("provider");
+  expect(pageOf("llm.providers[1].name")?.id).toBe("provider");
+  expect(pageOf("team.agents.a.llm.model")?.id).toBe("members");
+  // The object as a whole is wrong.
+  expect(pageOf("llm")?.id).toBe("provider");
+  expect(pageOf("unknown")).toBeUndefined();
 });

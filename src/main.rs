@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use cli::approver::ConsoleToolApprover;
+use cli::approver::{ConsoleToolApprover, ask_project_server};
 use cli::args::Args;
 use cli::commands::{self, handle_command};
 use cli::config;
@@ -30,13 +30,19 @@ use cli::io::InputOutput;
 use cli::shell::{add_output_to_chat, run_shell_command};
 use coders::Coder;
 use context::memory::{MemoryStore, PROJECT_INSTRUCTION_FILES};
+use context::skills::{SkillStore, project_dirs};
 use llm::models::ModelSettings;
 use llm::{ChatMessage, ProviderBackend, claude_cli, connection, model_info};
+use mcp::project::ProjectMcp;
 use prompts::RUN_OUTPUT;
 use repo::GitRepo;
 
 /// MCP timeout when `--timeout` is not given.
 const MCP_TIMEOUT_SECS: u64 = 120;
+
+fn mcp_timeout(args: &Args) -> Duration {
+    Duration::from_secs(args.timeout.unwrap_or(MCP_TIMEOUT_SECS))
+}
 
 /// Connects the configured MCP servers and the enabled integrated ones
 /// (SAP ADT) to `coder`. `servers` is the `[mcp_servers]` table.
@@ -52,7 +58,7 @@ async fn connect_mcp(
     if !args.mcp {
         return;
     }
-    let timeout = Duration::from_secs(args.timeout.unwrap_or(MCP_TIMEOUT_SECS));
+    let timeout = mcp_timeout(args);
     let servers = match mcp::parse_mcp_config(servers) {
         Ok(servers) => servers,
         Err(error) => {
@@ -60,9 +66,9 @@ async fn connect_mcp(
             Default::default()
         }
     };
-    let (mut manager, warnings) = mcp::McpManager::connect_all(servers, timeout, notify).await;
-    for warning in warnings {
-        warn(&warning);
+    let mut manager = mcp::McpManager::new(timeout);
+    for (name, error) in manager.connect(servers, notify).await {
+        warn(&mcp::unavailable(&name, &error));
     }
     // The integrated server is off by default; an entry with the same name
     // in `[mcp_servers]` replaces it.
@@ -81,6 +87,44 @@ async fn connect_mcp(
     }
     if !manager.is_empty() {
         coder.tools.mcp = Some(Box::new(manager));
+    }
+}
+
+/// The servers of Claude's `.mcp.json` for a session in `cwd`; none outside
+/// of a persuader project. `configured` are the servers from elsewhere.
+fn project_mcp(
+    args: &Args,
+    cwd: &Path,
+    configured: &serde_json::Value,
+    warn: &dyn Fn(&str),
+) -> ProjectMcp {
+    if !args.mcp || !args.claude_mcp {
+        return ProjectMcp::default();
+    }
+    let Some(dirs) = claude_dirs(cwd) else {
+        return ProjectMcp::default();
+    };
+    let configured = configured.as_object().cloned().unwrap_or_default();
+    let state_dir = context::embeddings::state_dir();
+    let (servers, warnings) = ProjectMcp::find(&dirs, &configured, state_dir.as_deref());
+    for warning in warnings {
+        warn(&warning);
+    }
+    servers
+}
+
+/// The directories whose Claude files apply in `cwd`, see [`project_dirs`].
+/// Also without git (`--no-git`) up to the root of the repository, like the
+/// project config.
+fn claude_dirs(cwd: &Path) -> Option<Vec<PathBuf>> {
+    let git_root = GitRepo::discover(cwd).map(|repo| repo.root);
+    project_dirs(cwd, git_root.as_deref())
+}
+
+/// Offers Claude's skills in a persuader project.
+fn setup_skills(args: &Args, coder: &mut Coder) {
+    if args.claude_skills {
+        coder.skills = claude_dirs(&coder.root).map(SkillStore::for_project);
     }
 }
 
@@ -427,8 +471,31 @@ async fn run() -> Result<()> {
         &|message| io.tool_output(message),
     )
     .await;
+    let mut project = project_mcp(&args, &root, &args.mcp_servers, &|warning| {
+        io.tool_warning(warning)
+    });
+    for server in project.undecided() {
+        if !std::io::stdin().is_terminal() {
+            io.tool_warning(&format!(
+                "MCP server `{}` of .mcp.json was not started: start persuader in a terminal to allow it.",
+                server.name
+            ));
+            continue;
+        }
+        if let Err(error) = project.decide(&server.name, ask_project_server(&server)) {
+            io.tool_warning(&format!("{error:#}"));
+        }
+    }
+    let notify = |message: &str| io.tool_output(message);
+    for warning in project
+        .connect(&mut coder.tools, mcp_timeout(&args), &notify)
+        .await
+    {
+        io.tool_warning(&warning);
+    }
     setup_lsp(&args, &mut coder, &|warning| io.tool_warning(warning));
     setup_memory(&args, &mut coder);
+    setup_skills(&args, &mut coder);
     for file in &args.files {
         coder.add_file(file, false);
     }
@@ -468,6 +535,12 @@ async fn run() -> Result<()> {
     if let Some(mcp) = &coder.tools.mcp {
         io.tool_output(&format!("MCP tools available: {}", mcp.tool_specs().len()));
     }
+    if let Some(skills) = &coder.skills {
+        let count = skills.skills().len();
+        if count > 0 {
+            io.tool_output(&format!("Skills available: {count} (/skills lists them)"));
+        }
+    }
     if let Some(lsp) = &coder.lsp {
         io.tool_output(&format!("Language servers: {}", lsp.server_names()));
     }
@@ -492,7 +565,10 @@ async fn run() -> Result<()> {
         if line.is_empty() {
             continue;
         }
-        if let Some(command) = commands::parse_command(line) {
+        let skill = commands::skill_message(line, &coder);
+        if skill.is_none()
+            && let Some(command) = commands::parse_command(line)
+        {
             match handle_command(
                 &command.name,
                 &command.arguments,
@@ -514,7 +590,7 @@ async fn run() -> Result<()> {
             ));
         }
         let response_mode = coder.chat_mode.clone();
-        let result = coder.send(line).await;
+        let result = coder.send(skill.as_deref().unwrap_or(line)).await;
         show_notices(&mut coder, &io);
         match result {
             Ok(response) => {
@@ -543,7 +619,8 @@ async fn run_message(
     io.log_chat("user", message)?;
     coder.summarize_history().await?;
     let response_mode = coder.chat_mode.clone();
-    let result = coder.send(message).await;
+    let skill = commands::skill_message(message, coder);
+    let result = coder.send(skill.as_deref().unwrap_or(message)).await;
     show_notices(coder, io);
     match result {
         Ok(response) => {

@@ -7,13 +7,13 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 
 use super::SessionUpdates;
-use crate::cli::commands::{COMMANDS, CommandOutput, help, parse_command, run_command};
+use crate::cli::commands::{COMMANDS, CommandOutput, help, is_command, parse_command, run_command};
 use crate::coders::{Coder, CoderObserver};
 use crate::utils::fence_for;
 
-/// The `available_commands_update` for a new session.
-pub fn available() -> Value {
-    let commands: Vec<Value> = COMMANDS
+/// The `available_commands_update` for a new session: commands and skills.
+pub fn available(coder: &Coder) -> Value {
+    let mut commands: Vec<Value> = COMMANDS
         .iter()
         .filter(|command| !command.terminal_only)
         .map(|command| {
@@ -24,6 +24,17 @@ pub fn available() -> Value {
             value
         })
         .collect();
+    let skills = coder.skills.as_ref().map(|store| store.skills());
+    for skill in skills.unwrap_or_default() {
+        if !skill.for_user || is_command(&skill.name) {
+            continue;
+        }
+        let mut value = json!({"name": skill.name, "description": skill.description});
+        if !skill.argument_hint.is_empty() {
+            value["input"] = json!({"hint": skill.argument_hint});
+        }
+        commands.push(value);
+    }
     json!({"sessionUpdate": "available_commands_update", "availableCommands": commands})
 }
 

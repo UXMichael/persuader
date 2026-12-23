@@ -86,6 +86,10 @@
   margin-bottom: var(--space-4); }
 .g-panel__title { margin: 0; font: 650 24px/30px var(--font-display); letter-spacing: -0.01em; }
 .g-panel__sub { margin: 2px 0 0; font: 400 14px/21px var(--font-text); color: var(--ink-muted); }
+/* Teile einer Seite, die selbst schon einen Titel hat */
+.g-panel--sm { padding: var(--space-4) var(--space-5); }
+.g-panel--sm > .g-panel__head { margin-bottom: var(--space-3); }
+.g-panel--sm .g-panel__title { font: 600 19px/26px var(--font-display); letter-spacing: normal; }
 .g-panel__foot { display: flex; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap;
   margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line);
   font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
@@ -185,6 +189,22 @@
 .g-count { flex: none; min-width: 20px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--danger-tint); color: var(--danger);
   font: 600 12.5px/20px var(--font-text); text-align: center; }
 .g-sidenav button[aria-current] { background: var(--brand-tint); color: var(--brand-text); font-weight: 600; }
+/* Themen: Überschriften über den Abschnitten, keine zweite Ebene. */
+.g-sidenav__group:not(:first-child) { margin-top: var(--space-4); }
+.g-sidenav__title { display: block; padding: 0 var(--space-3) var(--space-1); font: 600 12.5px/18px var(--font-text); color: var(--ink-muted); }
+
+/* ---------------------------------------------------------------- Reiter */
+.g-tabs { display: flex; gap: var(--space-1); }
+.g-tabs button { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-md); padding: 0 var(--space-2);
+  border: 0; background: none; color: var(--ink-muted); font: 500 14px/20px var(--font-text); white-space: nowrap; cursor: pointer; }
+.g-tabs button:is(:hover, [aria-selected="true"]) { color: var(--ink); }
+/* Der Strich liegt auf der Haarlinie der Leiste, wie in der Navigation. */
+.g-tabs button[aria-selected="true"]::after { content: ""; position: absolute; right: 0; bottom: -1px; left: 0; height: 3px; background: var(--brand); }
+.g-tabs button:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: -4px; border-radius: var(--radius-md); }
+.g-tabs__count { min-width: 20px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--surface-sunken); color: var(--ink-muted);
+  font: 600 12.5px/20px var(--font-text); font-variant-numeric: tabular-nums; text-align: center; }
+.g-tabpanel:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; border-radius: var(--radius-sm); }
+.g-tabpanel[hidden] { display: none; }
 
 /* ---------------------------------------------------------------- Aufklappen */
 .g-disclosure { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface);
@@ -304,6 +324,8 @@
 .g-sidepanel__head { display: flex; flex: none; align-items: center; padding: var(--space-2) 7px var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line); color: var(--ink-muted); font: 600 14px/20px var(--font-text); }
 .g-sidepanel--collapsed > .g-sidepanel__head { padding-left: 7px; border-bottom: 0; }
+.g-sidepanel__toolbar { flex: none; padding: 0 var(--space-2); border-bottom: 1px solid var(--line); }
+.g-sidepanel__toolbar[hidden] { display: none; }
 .g-sidepanel__toggle { width: var(--control-sm); margin-left: auto; padding: 0; }
 .g-sidepanel__body { flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; font: 400 14px/21px var(--font-text); }
 .g-sidepanel__body > :first-child { margin-top: 0; }

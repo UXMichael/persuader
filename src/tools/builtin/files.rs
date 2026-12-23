@@ -597,6 +597,7 @@ mod tests {
             memory: None,
             rag: None,
             agent_tools: true,
+            skills: None,
         }
     }
 
