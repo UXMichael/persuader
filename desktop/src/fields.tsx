@@ -29,8 +29,8 @@ export interface FormContext {
   shared: boolean;
   /** Reports text that is no valid value yet (null: resolved). */
   reportInvalid: (path: string, message: string | null) => void;
-  /** What outside of the `llm` object decides about its model. */
-  llm: LlmContext;
+  /** What outside of the `llm` object decides about its model; for forms that show it. */
+  llm?: LlmContext;
 }
 
 export interface LlmContext {
@@ -47,7 +47,6 @@ export const Form = createContext<FormContext>({
   environment: [],
   shared: false,
   reportInvalid: () => {},
-  llm: { overridden: false, addresses: [] },
 });
 
 export interface FieldProps {

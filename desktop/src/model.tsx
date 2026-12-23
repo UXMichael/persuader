@@ -4,7 +4,7 @@
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { listModels, listProviders, type Provider } from "./api";
 import { resolve, type Json, type JsonObject } from "./config";
-import { firstSet, Form, Frame, type FieldProps } from "./fields";
+import { firstSet, Form, Frame, type FieldProps, type LlmContext } from "./fields";
 import { addresses, modelName, providerChoices, providerOf } from "./providers";
 import { Typeahead, type Option } from "./Typeahead";
 import { Button } from "./ui";
@@ -19,6 +19,9 @@ type Listed =
   | { state: "loading" }
   | { state: "done"; models: string[] | null }
   | { state: "failed"; reason: string };
+
+/** No address is known, so each one is asked only on request. */
+const OUTSIDE: LlmContext = { overridden: false, addresses: [] };
 
 /** Addresses the user agreed to ask since the app started. */
 const agreed = new Set<string>();
@@ -79,7 +82,7 @@ function useModels(connection: JsonObject | null, main: boolean, known: string[]
 export function ModelFields(props: FieldProps & { llm: JsonObject; main: boolean }) {
   const { path, value, lower, llm, main, onChange } = props;
   const node = resolve(props.node);
-  const { reportInvalid, llm: outside } = useContext(Form);
+  const { reportInvalid, llm: outside = OUTSIDE } = useContext(Form);
   const providerId = useId();
   const modelId = useId();
   const [builtIn, setBuiltIn] = useState<Provider[] | null>(null);
