@@ -28,7 +28,7 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 3. **Chat** (done): prompt input, streamed Markdown, thoughts, stop button (`session/cancel`), chat modes.
 4. **Approvals** (done): `session/request_permission` with tool name and arguments; allow once, always for
    this session, or reject.
-5. **Tool calls and diffs**: collapsible calls with their output, one diff per edited file.
+5. **Tool calls and diffs** (done): collapsible calls with their output, one diff per edited file.
 6. **ACP extensions** for what the protocol lacks: files in the chat, slash commands, undo, memory
    notes, documents, repo map, team members. Each gets a method in `src/acp/` with tests.
 7. **Sessions**: several at a time, reopening old ones (`session/load`, not supported yet).

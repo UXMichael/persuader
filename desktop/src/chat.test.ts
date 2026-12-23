@@ -12,15 +12,23 @@ test("chunks of one kind are joined, tool calls separate them", () => {
     chunk("thought", "hm"),
     chunk("message", "a"),
     chunk("message", "b"),
-    update({ sessionUpdate: "tool_call", toolCallId: "tool-0", title: "fs/read" }),
-    update({ sessionUpdate: "tool_call_update", toolCallId: "tool-0", status: "completed" }),
+    update({ sessionUpdate: "tool_call", toolCallId: "tool-0", title: "fs/read", rawInput: { path: "x" } }),
+    update({ sessionUpdate: "tool_call_update", toolCallId: "tool-0", status: "completed", content: [{ type: "content", content: { type: "text", text: "text" } }] }),
     chunk("message", "c"),
   ]);
   expect(items).toEqual([
     { kind: "user", text: "hi" },
     { kind: "thought", text: "hm" },
     { kind: "agent", text: "ab" },
-    { kind: "tool", id: "tool-0", title: "fs/read", status: "completed" },
+    {
+      kind: "tool",
+      id: "tool-0",
+      title: "fs/read",
+      status: "completed",
+      input: { path: "x" },
+      output: "text",
+      diffs: [],
+    },
     { kind: "agent", text: "c" },
   ]);
   expect(items[0]).toBe(before[0]);

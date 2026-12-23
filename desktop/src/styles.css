@@ -8,6 +8,9 @@
   --accent: light-dark(#1f5c52, #7cc4b4);
   --on-accent: light-dark(#ffffff, #10201c);
   --danger: light-dark(#a3271d, #f29a8f);
+  --added: light-dark(#1b6b35, #85d79c);
+  --added-line: light-dark(#dff3e3, #1d3a27);
+  --removed-line: light-dark(#fbe3e0, #452421);
   --warn: light-dark(#805300, #e8bd62);
   font: 14px/1.5 system-ui, sans-serif;
   color: var(--text);
@@ -163,6 +166,84 @@ footer {
 .thought {
   color: var(--muted);
   white-space: pre-wrap;
+}
+
+.tool h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
+
+.tool pre {
+  max-height: 300px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: 13px/1.5 ui-monospace, Consolas, monospace;
+}
+
+.diff .added {
+  color: var(--added);
+}
+
+.diff .removed {
+  color: var(--danger);
+}
+
+.diff-scroll {
+  max-height: 60vh;
+  margin: 8px -12px -8px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+
+.diff table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font: 13px/1.5 ui-monospace, Consolas, monospace;
+}
+
+.diff tbody + tbody {
+  border-top: 1px solid var(--line);
+}
+
+.diff td {
+  padding: 0 8px;
+  vertical-align: top;
+  white-space: pre;
+}
+
+.diff td.number {
+  width: 1%;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+
+.diff td.sign {
+  width: 1%;
+  padding-right: 0;
+  user-select: none;
+}
+
+.diff td.code {
+  tab-size: 4;
+}
+
+.diff tr.added,
+.diff tr.removed {
+  color: inherit;
+}
+
+.diff tr.added {
+  background: var(--added-line);
+}
+
+.diff tr.removed {
+  background: var(--removed-line);
+}
+
+.diff tr.note {
+  color: var(--muted);
 }
 
 .note:not(.error) {

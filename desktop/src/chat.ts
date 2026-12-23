@@ -1,10 +1,31 @@
 // The conversation as a list of items, built from the agent's events.
-import type { AgentEvent, SessionUpdate } from "./api";
+import type { AgentEvent, FileDiff, SessionUpdate, ToolContent } from "./api";
+import type { Json } from "./config";
 
 export type Item =
   | { kind: "user" | "agent" | "thought"; text: string }
-  | { kind: "tool"; id: string; title: string; status: string }
+  | ToolItem
   | { kind: "note"; text: string; error?: boolean };
+
+export interface ToolItem {
+  kind: "tool";
+  id: string;
+  title: string;
+  status: string;
+  input?: Json;
+  output: string;
+  diffs: FileDiff[];
+}
+
+/** Splits the content of a tool call into its text and the edited files. */
+function details(content: ToolContent[]): Pick<ToolItem, "output" | "diffs"> {
+  return {
+    output: content
+      .flatMap((part) => (part.type === "content" ? [part.content.text ?? ""] : []))
+      .join("\n"),
+    diffs: content.filter((part) => part.type === "diff"),
+  };
+}
 
 export function applyEvents(items: Item[], events: AgentEvent[]): Item[] {
   const next = [...items];
@@ -40,6 +61,8 @@ function applyUpdate(items: Item[], update: SessionUpdate) {
         id: update.toolCallId,
         title: update.title,
         status: update.status ?? "pending",
+        input: update.rawInput,
+        ...details(update.content ?? []),
       });
       break;
     case "tool_call_update": {
@@ -53,6 +76,8 @@ function applyUpdate(items: Item[], update: SessionUpdate) {
         ...item,
         title: update.title ?? item.title,
         status: update.status ?? item.status,
+        input: update.rawInput ?? item.input,
+        ...(update.content && details(update.content)),
       };
       break;
     }

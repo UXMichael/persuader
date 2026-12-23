@@ -52,8 +52,28 @@ export type SessionUpdate =
       sessionUpdate: "agent_message_chunk" | "agent_thought_chunk";
       content: { type: string; text?: string };
     }
-  | { sessionUpdate: "tool_call"; toolCallId: string; title: string; status?: string }
-  | { sessionUpdate: "tool_call_update"; toolCallId: string; title?: string; status?: string };
+  | ({ sessionUpdate: "tool_call"; title: string } & ToolCall)
+  | ({ sessionUpdate: "tool_call_update"; title?: string } & ToolCall);
+
+interface ToolCall {
+  toolCallId: string;
+  status?: string;
+  rawInput?: Json;
+  content?: ToolContent[];
+}
+
+export type ToolContent =
+  | { type: "content"; content: { type: string; text?: string } }
+  | FileDiff
+  | { type: "terminal" };
+
+/** The whole file before (null: it is new) and after an edit. */
+export interface FileDiff {
+  type: "diff";
+  path: string;
+  oldText?: string | null;
+  newText: string;
+}
 
 /** A tool call the agent runs only if the user allows it. */
 export interface Permission {

@@ -3,7 +3,9 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Agent } from "./agent";
 import { openLink, type Permission } from "./api";
-import { visible, type Item } from "./chat";
+import { visible, type Item, type ToolItem } from "./chat";
+import type { Json } from "./config";
+import { DiffView } from "./DiffView";
 
 const plugins = [remarkGfm];
 
@@ -31,6 +33,47 @@ const TOOL_STATUS: Record<string, string> = {
   failed: "failed",
 };
 
+/** Arguments as text; see `visible` for why some characters are escaped. */
+const showInput = (input: Json) =>
+  visible(typeof input === "string" ? input : JSON.stringify(input, null, 2));
+
+function ToolCall({ item }: { item: ToolItem }) {
+  const { title, status, input, output, diffs } = item;
+  if (diffs.length > 0) {
+    return diffs.map((file) => <DiffView key={file.path} title={visible(title)} file={file} />);
+  }
+  const state = (
+    <span className={status === "failed" ? "error" : "origin"}>{TOOL_STATUS[status] ?? status}</span>
+  );
+  const hasInput = input !== undefined && input !== null;
+  if (!hasInput && output === "") {
+    return (
+      <p>
+        {visible(title)} {state}
+      </p>
+    );
+  }
+  return (
+    <details className="tool">
+      <summary>
+        {visible(title)} {state}
+      </summary>
+      {hasInput && (
+        <>
+          <h4>Arguments</h4>
+          <pre>{showInput(input)}</pre>
+        </>
+      )}
+      {output !== "" && (
+        <>
+          <h4>Output</h4>
+          <pre>{output}</pre>
+        </>
+      )}
+    </details>
+  );
+}
+
 /** Memoized, so a growing answer does not render the older ones again. */
 const Message = memo(function Message({ item }: { item: Item }) {
   switch (item.kind) {
@@ -56,14 +99,7 @@ const Message = memo(function Message({ item }: { item: Item }) {
         </details>
       );
     case "tool":
-      return (
-        <p className="tool">
-          {item.title}{" "}
-          <span className={item.status === "failed" ? "error" : "origin"}>
-            {TOOL_STATUS[item.status] ?? item.status}
-          </span>
-        </p>
-      );
+      return <ToolCall item={item} />;
     case "note":
       return <p className={item.error ? "note error" : "note"}>{item.text}</p>;
   }
@@ -93,7 +129,7 @@ function Approval({ permission, onDecide }: { permission: Permission; onDecide: 
       </div>
       {input !== null && (
         <pre tabIndex={0} aria-label="Arguments">
-          {visible(typeof input === "string" ? input : JSON.stringify(input, null, 2))}
+          {showInput(input)}
         </pre>
       )}
       {always && (

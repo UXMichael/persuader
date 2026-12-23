@@ -325,3 +325,36 @@ test("the settings view points to a waiting question", async () => {
   expect(screen.getByRole("region", { name: "Approval needed" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Review tool call" })).toBeNull();
 });
+
+test("tool calls show their arguments and output, edits their diff", async () => {
+  const report = await chat();
+  report(
+    {
+      type: "update",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-0",
+        title: "fs/read",
+        rawInput: { path: "a.txt" },
+        content: [{ type: "content", content: { type: "text", text: "the output" } }],
+        status: "completed",
+      },
+    },
+    {
+      type: "update",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "edit-1",
+        title: "Edit a.txt",
+        content: [{ type: "diff", path: "/p/a.txt", oldText: "one\n", newText: "two\n" }],
+        status: "completed",
+      },
+    },
+    ended,
+  );
+  expect(screen.getByText("the output")).toBeTruthy();
+  expect(screen.getByText(/"path": "a.txt"/)).toBeTruthy();
+  const changes = within(screen.getByRole("group", { name: "Changes: Edit a.txt" }));
+  expect(changes.getByText("one").parentElement!.className).toBe("removed");
+  expect(changes.getByText("two").parentElement!.className).toBe("added");
+});
