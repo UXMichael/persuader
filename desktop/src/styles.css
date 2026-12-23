@@ -467,6 +467,23 @@ fieldset:disabled {
   min-width: 200px;
 }
 
+.errors {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.errors:not(:empty) {
+  margin-top: var(--space-2);
+}
+
+.g-disclosure > .group.entry-name {
+  margin-bottom: 0;
+}
+
+.entry-name + .group > .field:first-child {
+  border-top: 1px solid var(--line);
+}
+
 .group {
   padding-left: var(--space-4);
   border-left: 1px solid var(--line);
@@ -530,8 +547,4 @@ footer {
   flex: 1;
   max-height: 84px;
   overflow-y: auto;
-}
-
-.problems p {
-  margin: 0;
 }

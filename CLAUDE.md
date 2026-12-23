@@ -71,7 +71,8 @@ crates/persuader-config/
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
                       (`update_file`: changes single values and keeps the user's comments)
 desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
-                      src/: config.ts (schema, diff, validation), fields.tsx (form generated from
+                      src/: config.ts (schema, diff), validation.ts (Zod schema built from the
+                      JSON Schema, rules across keys), fields.tsx (form generated from
                       the schema), model.tsx + providers.ts (provider and model of an `llm` object),
                       sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
                       (events -> conversation), ChatView.tsx (model output is untrusted: no raw
@@ -189,6 +190,10 @@ DEVELOP.md            longer build/run/debug guide for humans
   `config/persuader.conf.json`, `config/persuader.conf.schema.json` (property with `description`)
   and the options table in `README.md`. The schema tests fail when an option has no schema entry.
   The desktop app shows it under "Other" unless `desktop/src/sections.ts` puts it in a section.
+- **Config checks at startup** (`TeamConfig::parse`, `parse_mcp_config`, `apply_config`, ...): what a
+  JSON Schema can express goes into `config/persuader.conf.schema.json` (`pattern` with
+  `patternErrorMessage`), rules across keys into `rules` in `desktop/src/validation.ts`, so that the
+  settings show the mistake at its field before persuader refuses the config.
 - **Integrated MCP servers** (`sap_adt`) have their own config sections; keys map to
   `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
   `sap_adt.password` come only from the environment.

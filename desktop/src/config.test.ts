@@ -6,7 +6,6 @@ import {
   merge,
   normalize,
   schema,
-  validate,
   type JsonObject,
 } from "./config";
 import { sections } from "./sections";
@@ -37,45 +36,6 @@ test("merge works key by key and replaces lists", () => {
   expect(
     merge({ llm: { model: "a", max_retries: 3 }, read: ["x"] }, { llm: { model: "b" }, read: [] }),
   ).toEqual({ llm: { model: "b", max_retries: 3 }, read: [] });
-});
-
-suite("validate", () => {
-  const messages = (config: JsonObject) =>
-    validate(schema, config).map(({ path, message }) => `${path}: ${message}`);
-
-  test("accepts what persuader accepts", () => {
-    expect(
-      messages({
-        read: "README.md",
-        "context-compaction-threshold": 1,
-        mcp_servers: { docs: { url: "https://example.com", oauth: { scopes: "a b" } } },
-        lsp_servers: { rust: { settings: { any: [1] } } },
-      }),
-    ).toEqual([]);
-  });
-
-  test("explains mistakes", () => {
-    expect(
-      messages({
-        "map-tokens": -1,
-        "lsp-timeout": 1.5,
-        "context-compaction-threshold": 0,
-        "chat-mode": "chat",
-        typo: 1,
-        mcp_servers: { docs: { oauth: { redirect_port: 70000 } } },
-        team: { agents: { reviewer: {} } },
-      }),
-    ).toEqual([
-      "map-tokens: must be at least 0",
-      "lsp-timeout: expected a whole number",
-      "context-compaction-threshold: must be greater than 0",
-      "chat-mode: must be one of code, ask, architect",
-      "typo: is not a known key",
-      "mcp_servers.docs: needs command or url",
-      "mcp_servers.docs.oauth.redirect_port: must be at most 65535",
-      "team.agents.reviewer: needs prompt",
-    ]);
-  });
 });
 
 test("descriptions lose the command line part, which names the variable", () => {

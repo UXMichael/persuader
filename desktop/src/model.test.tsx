@@ -34,7 +34,8 @@ function open(start: JsonObject, lower: Source[] = [], context: Partial<LlmConte
         value={{
           environment: [],
           shared: false,
-          reportInvalid,
+        problems: [],
+        reportInvalid,
           llm: { overridden: false, addresses: [], ...context },
         }}
       >
@@ -73,7 +74,7 @@ test("the provider is picked from the list, other text is dropped", async () => 
   expect(labels()).toEqual(["Ollamaollama"]);
   await user.keyboard("{Enter}");
   expect(value()).toEqual({ model: "ollama/" });
-  expect(reportInvalid).toHaveBeenLastCalledWith("llm.model", "needs a model");
+  expect(reportInvalid).toHaveBeenLastCalledWith("llm.model", "Choose a model.");
 });
 
 test("custom providers come first and need a prefix", async () => {

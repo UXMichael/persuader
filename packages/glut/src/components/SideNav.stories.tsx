@@ -22,3 +22,13 @@ const meta = {
 export default meta;
 
 export const Default: StoryObj<typeof meta> = {};
+/** Sections with mistakes show how many there are. */
+export const WithErrors: StoryObj<typeof meta> = {
+  args: {
+    items: [
+      { value: "Model", label: "Model" },
+      { value: "Changes", label: "Changes", errors: 2 },
+      { value: "Context", label: "Context" },
+    ],
+  },
+};

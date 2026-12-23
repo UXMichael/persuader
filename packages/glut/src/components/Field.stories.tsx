@@ -1,12 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "./Button.tsx";
-import { Checkbox, Field, Input, Radio, Select, Textarea } from "./Field.tsx";
+import { Checkbox, Field, FieldError, Input, Radio, Select, Textarea } from "./Field.tsx";
 import { Segment } from "./Segment.tsx";
 
 const meta = {
   title: "Forms/Field",
   component: Field,
-  subcomponents: { Input, Textarea, Select, Checkbox, Radio },
+  subcomponents: { FieldError, Input, Textarea, Select, Checkbox, Radio },
   args: {
     label: "Description",
     hint: "One line that everyone sees.",
@@ -29,6 +29,18 @@ export const WithError: Story = {
     label: "Port",
     error: "Enter a number from 1 to 65535.",
     children: (control) => <Input {...control} defaultValue="80a" />,
+  },
+};
+export const ChoiceWithError: Story = {
+  args: {
+    label: "Interval",
+    error: "This is required.",
+    children: (control) => (
+      <Select {...control}>
+        <option>Not set</option>
+        <option>Hour</option>
+      </Select>
+    ),
   },
 };
 export const Multiline: Story = {

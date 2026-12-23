@@ -1,5 +1,5 @@
-// Config logic without UI: the schema, where a value comes from, validation
-// and the changes between two versions of a config file.
+// Config logic without UI: the schema, where a value comes from and the
+// changes between two versions of a config file. Validation is in validation.ts.
 import rawSchema from "../../config/persuader.conf.schema.json";
 
 export type Json = null | boolean | number | string | Json[] | JsonObject;
@@ -27,6 +27,10 @@ export interface Schema {
   minimum?: number;
   exclusiveMinimum?: number;
   maximum?: number;
+  pattern?: string;
+  /** What to say when `pattern` does not match (an extension VS Code knows, too). */
+  patternErrorMessage?: string;
+  propertyNames?: Schema;
 }
 
 export const schema = rawSchema as unknown as Schema;
@@ -116,76 +120,3 @@ export function describe(node: Schema): string {
     .replace(/\s*--[a-z-]+(?: \/ PERSUADER_[A-Z_]+)?\.\s*$/, "")
     .trim();
 }
-
-export interface Problem {
-  path: string;
-  message: string;
-}
-
-/** Checks a value the way the editor would with the same schema. */
-export function validate(node: Schema, value: Json, path = ""): Problem[] {
-  const rule = resolve(node);
-  const problem = (message: string) => [{ path, message }];
-  if (rule.type && !hasType(rule.type, value)) {
-    return problem(`expected ${rule.type === "integer" ? "a whole number" : rule.type}`);
-  }
-  if (rule.enum && !rule.enum.includes(value as string)) {
-    return problem(`must be one of ${rule.enum.join(", ")}`);
-  }
-  const problems: Problem[] = [];
-  if (typeof value === "number") {
-    if (rule.minimum !== undefined && value < rule.minimum) {
-      problems.push(...problem(`must be at least ${rule.minimum}`));
-    }
-    if (rule.exclusiveMinimum !== undefined && value <= rule.exclusiveMinimum) {
-      problems.push(...problem(`must be greater than ${rule.exclusiveMinimum}`));
-    }
-    if (rule.maximum !== undefined && value > rule.maximum) {
-      problems.push(...problem(`must be at most ${rule.maximum}`));
-    }
-  }
-  if (rule.anyOf && !rule.anyOf.some((option) => validate(option, value, path).length === 0)) {
-    const required = rule.anyOf.flatMap((option) => option.required ?? []);
-    // The alternative of the same type explains best what is wrong.
-    const closest = rule.anyOf
-      .map(resolve)
-      .find((option) => option.type && hasType(option.type, value));
-    if (required.length > 0) problems.push(...problem(`needs ${required.join(" or ")}`));
-    else if (closest) problems.push(...validate(closest, value, path));
-    else problems.push(...problem("has the wrong type"));
-  }
-  if (isObject(value)) {
-    for (const key of rule.required ?? []) {
-      if (!Object.hasOwn(value, key)) problems.push(...problem(`needs ${key}`));
-    }
-    for (const [key, item] of Object.entries(value)) {
-      const here = path ? `${path}.${key}` : key;
-      const property = rule.properties?.[key] ?? rule.additionalProperties;
-      if (property === false) problems.push({ path: here, message: "is not a known key" });
-      else if (typeof property === "object") problems.push(...validate(property, item, here));
-    }
-  }
-  if (Array.isArray(value) && rule.items) {
-    for (const [index, item] of value.entries()) {
-      problems.push(...validate(rule.items, item, `${path}[${index + 1}]`));
-    }
-  }
-  return problems;
-}
-
-function hasType(type: NonNullable<Schema["type"]>, value: Json): boolean {
-  switch (type) {
-    case "object":
-      return isObject(value);
-    case "array":
-      return Array.isArray(value);
-    case "integer":
-      return Number.isInteger(value);
-    default:
-      return typeof value === type;
-  }
-}
-
-/** Problems of `config` on top of the files below it, as the CLI merges them. */
-export const problemsOf = (below: JsonObject, config: JsonObject): Problem[] =>
-  validate(schema, merge(below, config) ?? {});

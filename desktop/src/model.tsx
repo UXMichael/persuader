@@ -1,11 +1,11 @@
 // The provider and the model of an `llm` object. The provider comes from
 // liter-llm's list or the custom `providers`; the model from the provider's
 // own list, or is typed if it has none.
-import { Button, Typeahead, type TypeaheadOption } from "@uxmichael/glut";
+import { Button, Typeahead, type TypeaheadOption, type TypeaheadProps } from "@uxmichael/glut";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { listModels, listProviders, type Provider } from "./api";
 import { resolve, type Json, type JsonObject } from "./config";
-import { firstSet, Form, Frame, type FieldProps, type LlmContext } from "./fields";
+import { firstSet, Form, Frame, useAttributes, type FieldProps, type LlmContext } from "./fields";
 import { addresses, modelName, providerChoices, providerOf } from "./providers";
 
 /** The keys that decide where the list comes from. */
@@ -78,6 +78,18 @@ function useModels(connection: JsonObject | null, main: boolean, known: string[]
   };
 }
 
+/** A typeahead that shows the state of the frame around it. */
+function FrameTypeahead({ describedBy, ...props }: TypeaheadProps) {
+  const attributes = useAttributes();
+  return (
+    <Typeahead
+      {...props}
+      describedBy={[attributes["aria-describedby"], describedBy].filter(Boolean).join(" ")}
+      invalid={attributes["aria-invalid"]}
+    />
+  );
+}
+
 export function ModelFields(props: FieldProps & { llm: JsonObject; main: boolean }) {
   const { path, value, lower, llm, main, onChange } = props;
   const node = resolve(props.node);
@@ -111,7 +123,7 @@ export function ModelFields(props: FieldProps & { llm: JsonObject; main: boolean
 
   const incomplete = own !== undefined && provider?.start === own && !provider.complete;
   useEffect(() => {
-    reportInvalid(path, incomplete ? "needs a model" : null);
+    reportInvalid(path, incomplete ? "Choose a model." : null);
     return () => reportInvalid(path, null);
   }, [path, incomplete, reportInvalid]);
 
@@ -160,9 +172,8 @@ export function ModelFields(props: FieldProps & { llm: JsonObject; main: boolean
         kind="string"
         description="Who runs the model: your own entries in providers below, or a provider built into liter-llm."
       >
-        <Typeahead
+        <FrameTypeahead
           id={providerId}
-          describedBy={`${providerId}-description`}
           options={choices.map((choice) => ({
             value: choice.name,
             label: choice.label,
@@ -193,9 +204,9 @@ export function ModelFields(props: FieldProps & { llm: JsonObject; main: boolean
         overriding={main && outside.overridden ? "the model option" : undefined}
         onReset={() => onChange(undefined)}
       >
-        <Typeahead
+        <FrameTypeahead
           id={modelId}
-          describedBy={`${modelId}-description ${modelId}-status`}
+          describedBy={`${modelId}-status`}
           options={options}
           value={own === undefined ? "" : options ? own : name}
           text={own === undefined ? "" : name}
