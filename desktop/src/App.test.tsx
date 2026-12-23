@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as api from "./api";
@@ -8,6 +8,9 @@ import type { JsonObject } from "./config";
 vi.mock("./api", () => ({
   loadConfig: vi.fn(),
   saveConfig: vi.fn(),
+  startAgent: vi.fn(),
+  stopAgent: vi.fn(() => Promise.resolve()),
+  onAgentExited: vi.fn(() => Promise.resolve(() => {})),
   chooseFolder: vi.fn(),
   confirmDiscard: vi.fn(),
   guardClose: vi.fn(() => Promise.resolve(() => {})),
@@ -111,7 +114,9 @@ test("unfinished JSON blocks saving", async () => {
   await user.click(screen.getByText("rust"));
   const settings = field("lsp_servers.rust.settings").getByRole("textbox");
   await user.type(settings, "{{");
-  expect(screen.getByRole("status").textContent).toContain("is not valid JSON");
+  expect(screen.getByText("lsp_servers.rust.settings").parentElement?.textContent).toContain(
+    "is not valid JSON",
+  );
   await user.type(settings, '"a": 1}');
   await go("Save");
   expect(api.saveConfig).toHaveBeenCalledWith(null, "user", [
@@ -152,4 +157,41 @@ test("a remembered project that is gone falls back to the user config", async ()
   await screen.findByRole("button", { name: "User config" });
   expect(screen.getByText("No project open")).toBeTruthy();
   expect(localStorage.getItem("persuader.project")).toBeNull();
+});
+
+test("the agent starts on request and offers a restart after a config change", async () => {
+  await open([layer("user", {}), layer("project", {})]);
+  expect(api.startAgent).not.toHaveBeenCalled();
+  vi.mocked(api.startAgent).mockResolvedValue({ id: 1, version: "0.8.1" });
+  await go("Start agent");
+  expect(await screen.findByText("Agent running (persuader 0.8.1)")).toBeTruthy();
+  await user.type(field("model").getByRole("textbox"), "x");
+  await go("Save");
+  await go("Restart agent");
+  expect(api.startAgent).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("button", { name: "Restart agent" })).toBeNull();
+});
+
+test("a crash shows the output of the agent, one of an older process does not", async () => {
+  await open([layer("user", {}), layer("project", {})]);
+  vi.mocked(api.startAgent).mockResolvedValue({ id: 2, version: "0.8.1" });
+  await go("Start agent");
+  await screen.findByText(/Agent running/);
+  const report = vi.mocked(api.onAgentExited).mock.calls[0]![0];
+  act(() => report({ id: 1, message: "old", log: [] }));
+  expect(screen.getByText(/Agent running/)).toBeTruthy();
+  act(() => report({ id: 2, message: "ended", log: ["panicked"] }));
+  expect(screen.getByText("Agent failed: ended")).toBeTruthy();
+  expect(screen.getByText("panicked")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Start agent" })).toBeTruthy();
+});
+
+test("an agent stopped while starting stays stopped", async () => {
+  await open([layer("user", {}), layer("project", {})]);
+  let fail = (_: api.AgentError) => {};
+  vi.mocked(api.startAgent).mockReturnValue(new Promise((_, reject) => (fail = reject)));
+  await go("Start agent");
+  await go("Stop agent");
+  await act(async () => fail({ message: "closed", log: [] }));
+  expect(screen.getByText("Agent not running")).toBeTruthy();
 });

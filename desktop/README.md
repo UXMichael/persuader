@@ -1,7 +1,8 @@
 # persuader desktop
 
-Desktop app for persuader (Tauri 2, React, TypeScript, Vite). So far it manages the config files;
-the chat will follow and drive a separate `persuader --acp` process.
+Desktop app for persuader (Tauri 2, React, TypeScript, Vite). It manages the config files and
+runs the agent as a separate `persuader --acp` process; the chat is the next step, see
+[the plan](../docs/gui-implementation-plan.md).
 
 - Edits the user config and, with a project open, the configs of the project folder and its Git
   root. Each setting shows where its value comes from and what overrides it.
@@ -10,6 +11,9 @@ the chat will follow and drive a separate `persuader --acp` process.
   (under "Other" until `src/sections.ts` names them).
 - "Overridden by PERSUADER_..." refers to the environment of the app, which can differ from that of
   your terminal.
+
+- Starts the agent for the open project on request: the `persuader` next to the app, else the one on
+  the `PATH`. If it fails, the app shows what it wrote to stderr.
 
 ## Development
 
@@ -23,6 +27,8 @@ pnpm build                     # type check and build the frontend into dist/
 cargo test -p persuader-desktop   # Rust side; needs dist/, so run `pnpm build` once before
 pnpm tauri build               # installers in target/release/bundle/
 ```
+
+In development the agent is `target/debug/persuader`; build it with `cargo build` in the root.
 
 `PERSUADER_RUST_CONFIG_DIR=<dir>` makes the app use another user config directory, for trying things
 out without touching your own.

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AgentBar, useAgent } from "./agent";
 import {
   chooseFolder,
   confirmDiscard,
@@ -46,6 +47,8 @@ export function App() {
   const [invalid, setInvalid] = useState<Record<string, string>>({});
   // Remounts the fields when their text has to follow the file again.
   const [revision, setRevision] = useState(0);
+
+  const agent = useAgent();
 
   const layers = snapshot?.layers ?? [];
   const dirty = layers.some((layer) => changesOf(layer, drafts).length > 0);
@@ -102,6 +105,7 @@ export function App() {
   const openProject = async (folder: string | null) => {
     if (dirtyRef.current && !(await confirmDiscard())) return;
     if (!(await load(folder))) return;
+    if (folder !== project) void agent.stop();
     setProject(folder);
     setLayerId(folder === null ? "user" : "project");
     if (folder === null) localStorage.removeItem(PROJECT_KEY);
@@ -124,6 +128,7 @@ export function App() {
         layers: layers.map((other) => (other.id === layer.id && saved ? saved : other)),
       });
       setDrafts(({ [layer.id]: _, ...rest }) => rest);
+      agent.configChanged();
       setError(null);
     } catch (reason) {
       setError(String(reason));
@@ -171,6 +176,7 @@ export function App() {
           ))}
         </div>
       </header>
+      {project && <AgentBar agent={agent} project={project} />}
       {error && (
         <p className="banner error" role="alert">
           {error}

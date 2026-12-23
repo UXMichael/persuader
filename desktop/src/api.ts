@@ -1,5 +1,6 @@
-// The commands of src-tauri/src/config.rs and the native dialogs.
+// The commands of src-tauri/src (config.rs, agent.rs) and the native dialogs.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import type { Change, Json, JsonObject } from "./config";
@@ -27,6 +28,22 @@ export const loadConfig = (project: string | null) =>
 
 export const saveConfig = (project: string | null, layer: LayerId, changes: Change[]) =>
   invoke<Snapshot>("save_config", { project, layer, changes });
+
+export interface AgentError {
+  message: string;
+  /** The last lines of the agent's stderr. */
+  log: string[];
+}
+
+/** Resolves when the agent is ready, rejects with an `AgentError`. */
+export const startAgent = (project: string) =>
+  invoke<{ id: number; version: string }>("start_agent", { project });
+
+export const stopAgent = () => invoke<void>("stop_agent");
+
+/** Reports an agent that ended without being stopped. */
+export const onAgentExited = (handler: (exit: AgentError & { id: number }) => void) =>
+  listen<AgentError & { id: number }>("agent-exited", (event) => handler(event.payload));
 
 export const chooseFolder = () => open({ directory: true, title: "Open project folder" });
 

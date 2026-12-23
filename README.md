@@ -1017,7 +1017,7 @@ to be committed if you want to share the notes.
 ## Project layout
 
 ```
-desktop/           desktop app (Tauri, React) for the settings, see desktop/README.md
+desktop/           desktop app (Tauri, React), in development, see desktop/README.md
 crates/persuader-config/  config files, shared with other frontends
   src/lib.rs       locations, loading and merging (also legacy TOML)
   src/jsonc.rs     JSON with comments and trailing commas

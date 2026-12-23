@@ -94,15 +94,20 @@ fn snapshot(project: Option<&Path>) -> Result<Snapshot> {
     })
 }
 
+pub fn ensure_project(project: &Path) -> Result<()> {
+    ensure!(
+        project.is_absolute() && project.is_dir(),
+        "{} is not a folder",
+        project.display()
+    );
+    Ok(())
+}
+
 /// The config files persuader would read when started in `project`.
 fn locations(user: &Path, project: Option<&Path>) -> Result<Vec<(LayerId, PathBuf)>> {
     let mut locations = vec![(LayerId::User, user.to_path_buf())];
     if let Some(project) = project {
-        ensure!(
-            project.is_absolute() && project.is_dir(),
-            "{} is not a folder",
-            project.display()
-        );
+        ensure_project(project)?;
         let root = project.ancestors().find(|path| path.join(".git").exists());
         if let Some(root) = root.filter(|root| *root != project) {
             locations.push((LayerId::Repository, persuader_config::config_file_in(root)));

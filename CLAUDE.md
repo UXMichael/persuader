@@ -68,8 +68,9 @@ crates/persuader-config/
                       (`update_file`: changes single values and keeps the user's comments)
 desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
                       src/: config.ts (schema, diff, validation), fields.tsx (form generated from
-                      the schema), sections.ts (grouping), App.tsx; src-tauri/: commands to read
-                      and change the config files. Everything beyond the config is meant to go
+                      the schema), sections.ts (grouping), App.tsx; agent.tsx (agent state);
+                      src-tauri/: config.rs (read and change config files), agent.rs (runs
+                      `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
                       through `persuader --acp`, never around it
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with

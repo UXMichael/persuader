@@ -89,6 +89,27 @@ footer {
   color: var(--on-accent);
 }
 
+.agent {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.agent .row > button:last-child {
+  margin-left: auto;
+}
+
+.agent details {
+  margin-top: 8px;
+}
+
+.agent pre {
+  max-height: 200px;
+  margin: 8px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: 13px/1.5 ui-monospace, Consolas, monospace;
+}
+
 .body {
   display: flex;
   flex: 1;

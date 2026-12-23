@@ -1,0 +1,59 @@
+# Desktop app plan (Tauri)
+
+Goal: everything persuader can do is possible in a graphical app, on Windows, macOS and Linux. The
+app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not a mode of the CLI.
+
+## Decisions
+
+- **Separate process.** The app starts `persuader --acp` and talks JSON-RPC over stdio, like an
+  editor. The CLI stays small and works without a display, a crash on one side does not take down
+  the other, and every ACP extension helps other clients, too.
+- **Two interfaces only.** Config files go through the `persuader-config` crate, because settings
+  must be editable before any model works. Everything else goes through ACP.
+- **The agent decides what needs approval**, the app only shows the question. No answer, a closed
+  window or a lost connection means "rejected".
+- **Opening a folder runs nothing.** A project config can name programs (`mcp_servers`,
+  `lsp_servers`), so the agent starts only when the user asks for it.
+- **Model output is untrusted.** Markdown is rendered without raw HTML, links open in the browser,
+  and the CSP allows no foreign scripts.
+- **One project, one agent process.** The app has one project open at a time for now.
+- Tauri 2 until version 3 is stable. The egui window (`--gui`) is not developed further and goes
+  away once the app can chat.
+
+## Steps
+
+1. **Config** (done): form generated from the schema, origin of each value, edits that keep comments.
+2. **Agent process** (done): start and stop, handshake with version check, errors and crashes with
+   the agent's stderr.
+3. **Chat**: prompt input, streamed Markdown, thoughts, stop button (`session/cancel`), chat modes.
+4. **Approvals**: `session/request_permission` with tool name and arguments; allow once, always for
+   this session, or reject.
+5. **Tool calls and diffs**: collapsible calls with their output, one diff per edited file.
+6. **ACP extensions** for what the protocol lacks: files in the chat, slash commands, undo, memory
+   notes, documents, repo map, team members. Each gets a method in `src/acp/` with tests.
+7. **Sessions**: several at a time, reopening old ones (`session/load`, not supported yet).
+8. **Packaging**: the matching CLI bundled as a Tauri sidecar, installers, own release workflow
+   (cargo-dist builds only the CLI), signing.
+
+## Agent process
+
+- The CLI next to the app is used first (bundled app, and `target/debug` in development), then the
+  one on `PATH`. Its version must be at least `MIN_VERSION` in `desktop/src-tauri/src/agent.rs`.
+- It runs in the project folder, so it reads the same configs the settings view shows.
+- Stopping closes stdin, which lets the agent shut down its MCP servers. It is killed only when it
+  does not exit within a few seconds.
+- Config changes need a restart of the agent; the app offers it after saving.
+
+## Open points
+
+- A running turn does not notice that the client is gone: the agent finishes it before it reads the
+  end of stdin. Step 3 must cancel the turn before closing, and the agent should cancel by itself.
+- Apps started from the macOS Dock or a Linux menu lack the variables of the shell, such as
+  `ANTHROPIC_API_KEY`. The app has to say so or read them from a login shell.
+- ACP reports no token usage or cost yet.
+
+## Testing
+
+- Rust: the protocol client against a fake agent process, no network.
+- Frontend: Vitest with a mocked `api.ts`.
+- By hand before a release: the built app with `PERSUADER_RUST_CONFIG_DIR` set to an empty folder.
