@@ -1,14 +1,17 @@
-//! ACP session config options: the chat mode and the model of a session.
+//! ACP session config options: the chat mode, the model and the agent profile of
+//! a session.
 //!
 //! The mode is offered here in addition to the session modes, because clients
-//! that know config options show only these. The model holds for the session;
-//! the config stays as it is.
+//! that know config options show only these. They hold for the session; the
+//! config stays as it is. The profile is offered only when the config has some.
+//! Choosing one can change the mode and the model, too.
 
 use serde_json::{Value, json};
 
 use super::rpc::RpcError;
 use super::{MODES, SessionFactory};
 use crate::coders::Coder;
+use crate::profiles::{NONE, choose};
 
 /// The complete options with their current values.
 ///
@@ -29,7 +32,7 @@ pub fn state(coder: &Coder, default_model: &str, factory: &dyn SessionFactory) -
         .iter()
         .map(|(id, name, description)| json!({"value": id, "name": name, "description": description}))
         .collect();
-    json!([
+    let mut options = json!([
         {
             "id": "mode",
             "name": "Mode",
@@ -46,7 +49,28 @@ pub fn state(coder: &Coder, default_model: &str, factory: &dyn SessionFactory) -
             "currentValue": coder.model.name,
             "options": offered,
         },
-    ])
+    ]);
+    let profiles = &coder.profiles;
+    if !profiles.all.is_empty()
+        && let Some(options) = options.as_array_mut()
+    {
+        let mut offered = vec![json!({
+            "value": NONE,
+            "name": "No profile",
+            "description": "Only the settings of the config",
+        })];
+        offered.extend(profiles.all.iter().map(|(name, profile)| {
+            json!({"value": name, "name": name, "description": profile.summary()})
+        }));
+        options.push(json!({
+            "id": "profile",
+            "name": "Agent profile",
+            "type": "select",
+            "currentValue": profiles.name().unwrap_or(NONE),
+            "options": offered,
+        }));
+    }
+    options
 }
 
 /// Handles `session/set_config_option`.
@@ -66,7 +90,17 @@ pub async fn set(
             factory.switch_model(coder, value).await;
             Ok(())
         }
-        "mode" | "model" => Err(RpcError::invalid_params(format!(
+        "profile" if !value.is_empty() => {
+            let model = coder.model.name.clone();
+            choose(coder, value).map_err(|error| RpcError::invalid_params(format!("{error:#}")))?;
+            if coder.model.name != model {
+                // Asks the server for the context window.
+                let model = coder.model.name.clone();
+                factory.switch_model(coder, &model).await;
+            }
+            Ok(())
+        }
+        "mode" | "model" | "profile" => Err(RpcError::invalid_params(format!(
             "`{value}` cannot be chosen"
         ))),
         id => Err(RpcError::invalid_params(format!("unknown option `{id}`"))),

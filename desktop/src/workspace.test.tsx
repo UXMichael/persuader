@@ -102,6 +102,7 @@ beforeEach(() => {
       sessions: false,
       sessionId: "s",
       model: null,
+      options: [],
       modes: { currentModeId: "code", availableModes: [{ id: "code", name: "Code" }] },
     };
   });

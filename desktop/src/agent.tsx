@@ -13,6 +13,7 @@ import {
   sendPrompt,
   setMode,
   setModel,
+  setProfile,
   startAgent,
   stopAgent,
   undoChange,
@@ -22,6 +23,7 @@ import {
   type Change,
   type ChatFile,
   type Command,
+  type ConfigOption,
   type Permission,
   type SessionInfo,
   type Todo,
@@ -121,6 +123,19 @@ export function useAgent(task: string, revision: number) {
     setStatus((current) => (current.state === "ready" ? { ...current, model } : current));
   }, []);
 
+  /** The options hold the mode and the model, too: a profile can change both. */
+  const showOptions = useCallback(
+    (options: ConfigOption[]) => {
+      setStatus((current) => (current.state === "ready" ? { ...current, options } : current));
+      const chosen = (id: string) => options.find((option) => option.id === id)?.currentValue;
+      const mode = chosen("mode");
+      const model = chosen("model");
+      if (typeof mode === "string") showMode(mode);
+      if (typeof model === "string") showModel(model);
+    },
+    [showMode, showModel],
+  );
+
   /**
    * Starts the agent. It continues the conversation shown if that is stored, or
    * opens the session `open`; null begins a new one.
@@ -180,8 +195,7 @@ export function useAgent(task: string, revision: number) {
             return;
           }
           if (update.sessionUpdate === "config_option_update") {
-            const model = update.configOptions.find(({ id }) => id === "model")?.currentValue;
-            if (typeof model === "string") showModel(model);
+            showOptions(update.configOptions);
             return;
           }
         }
@@ -237,7 +251,7 @@ export function useAgent(task: string, revision: number) {
             ],
       );
     },
-    [flush, showMode, showModel, task, update],
+    [flush, showMode, showOptions, task, update],
   );
 
   const stop = useCallback(async () => {
@@ -302,6 +316,11 @@ export function useAgent(task: string, revision: number) {
   const changeModel = useCallback(
     (model: string) => update(setModel(task, model), showModel),
     [showModel, task, update],
+  );
+
+  const changeProfile = useCallback(
+    (profile: string) => update(setProfile(task, profile), showOptions),
+    [showOptions, task, update],
   );
 
   const addFiles = useCallback(
@@ -381,6 +400,7 @@ export function useAgent(task: string, revision: number) {
     decide,
     changeMode,
     changeModel,
+    changeProfile,
   };
 }
 

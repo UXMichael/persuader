@@ -78,11 +78,13 @@ struct TestSessions {
     usage: Option<PathBuf>,
     /// State directory with the choices about `.mcp.json`, which is read when set.
     project_choices: Option<PathBuf>,
+    profiles: Option<Arc<crate::profiles::Profiles>>,
 }
 
 impl TestSessions {
     fn new(backend: Option<Arc<MockBackend>>) -> Self {
         Self {
+            profiles: None,
             backend,
             tool_calls: None,
             auto_approve: false,
@@ -130,6 +132,14 @@ impl SessionFactory for TestSessions {
         coder.auto_commits = false;
         coder.stream = true;
         coder.agent_tools = self.agent_tools;
+        if let Some(profiles) = &self.profiles {
+            let base = crate::profiles::Base {
+                model: "sonnet",
+                mode: "code",
+                rules: &Arc::default(),
+            };
+            crate::profiles::setup(&mut coder, profiles, &base)?;
+        }
         if self.knowledge {
             let dir = |name: &str| Some(cwd.join(name));
             coder.memory = Some(MemoryStore::new(dir("notes"), dir("user-notes")));
@@ -1200,6 +1210,84 @@ async fn the_model_is_changed_for_the_session() {
             let set = json!({"configId": option, "value": value});
             let refused = call(method, set).await.response;
             assert_eq!(refused["error"]["code"], rpc::INVALID_PARAMS);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_profile_is_chosen_for_the_session_and_stored_with_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = MockBackend::with_responses([
+        tool_reply("call_1"),
+        text_reply("Done."),
+        tool_reply("call_2"),
+        text_reply("Done."),
+    ]);
+    let mut factory = TestSessions::new(Some(Arc::new(backend)));
+    factory.sessions = Some(temp.path().join("sessions"));
+    factory.tool_calls = Some(Arc::default());
+    let mut profiles = crate::profiles::Profiles::default();
+    let section = json!({
+        "careful": {"approvals": {"deny_commands": ["git push *"]}},
+        "reviewer": {"prompt": "Review.", "model": "opus", "mode": "ask"},
+    });
+    profiles.add(&section, true).unwrap();
+    factory.profiles = Some(Arc::new(profiles));
+    let method = "session/set_config_option";
+    let stored = Mutex::new(String::new());
+    with_agent(&factory, |mut client| {
+        let (root, stored) = (temp.path(), &stored);
+        async move {
+            let session = client.new_session(1, root).await;
+            *stored.lock().unwrap() = session.clone();
+            let mut id = 1;
+            let mut call = async |method: &str, mut params: Value| {
+                id += 1;
+                params["sessionId"] = json!(session);
+                client.request(id, method, params).await;
+                client.exchange(id, Some("allow_always")).await
+            };
+            let say = |text: &str| json!({"prompt": [{"type": "text", "text": text}]});
+            let asked = call("session/prompt", say("Go")).await;
+            assert_eq!(asked.permission_requests.len(), 1);
+            // What was allowed before ends with the change of the profile.
+            call(method, json!({"configId": "profile", "value": "careful"})).await;
+            let asked = call("session/prompt", say("Go")).await;
+            assert_eq!(asked.permission_requests.len(), 1);
+
+            let chosen = call(method, json!({"configId": "profile", "value": "reviewer"})).await;
+            let modes = chosen.updates_of("current_mode_update");
+            assert_eq!(modes[0]["currentModeId"], "ask");
+            let options = &chosen.response["result"]["configOptions"];
+            assert_eq!(options[0]["currentValue"], "ask");
+            assert_eq!(options[1]["currentValue"], "anthropic/claude-opus-4-7");
+            assert_eq!(options[2]["currentValue"], "reviewer");
+            assert_eq!(options[2]["options"][0]["value"], "none");
+            assert_eq!(options[2]["options"][2]["description"], "Review.");
+
+            let changed = call("session/prompt", say("/profile none")).await;
+            let update = changed.updates_of("config_option_update")[0];
+            assert_eq!(update["configOptions"][0]["currentValue"], "code");
+            assert_eq!(update["configOptions"][2]["currentValue"], "none");
+            let refused = call(method, json!({"configId": "profile", "value": "x"})).await;
+            assert_eq!(refused.response["error"]["code"], rpc::INVALID_PARAMS);
+            call(method, json!({"configId": "profile", "value": "reviewer"})).await;
+        }
+    })
+    .await;
+
+    let session = stored.into_inner().unwrap();
+    with_agent(&factory, |mut client| {
+        let root = temp.path();
+        async move {
+            let load = json!({"sessionId": session, "cwd": root, "mcpServers": []});
+            client.request(1, "session/load", load).await;
+            let loaded = client.exchange(1, None).await.response;
+            let options = &loaded["result"]["configOptions"];
+            assert_eq!(options[0]["currentValue"], "ask");
+            assert_eq!(options[1]["currentValue"], "anthropic/claude-opus-4-7");
+            assert_eq!(options[2]["currentValue"], "reviewer");
         }
     })
     .await;

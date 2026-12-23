@@ -35,6 +35,9 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
     `~/.persuader/worktrees/` (`PERSUADER_STATE_DIR`) and appear again after a restart of the app.
   - or in the project folder, together with the other tasks there.
 
+- Offers the agent profiles of the config next to the mode and the model. The choice holds for the chat of
+  one task and can bring another mode and model. The page "Agent profiles" of the settings edits them.
+
 - "Merge into <branch>" takes the commits of a worktree over into the branch of the project folder. It
   needs both sides committed, and takes a merge with conflicts back.
 

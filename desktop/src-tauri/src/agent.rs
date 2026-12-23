@@ -32,6 +32,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const LOG_LINES: usize = 200;
 /// The session config option with the model.
 const MODEL_OPTION: &str = "model";
+/// The one with the agent profile; missing when the config has no profiles.
+const PROFILE_OPTION: &str = "profile";
 const METHOD_NOT_FOUND: i64 = -32601;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -63,6 +65,8 @@ pub struct AgentInfo {
     modes: Value,
     /// The model of the session; `None` if this version cannot change it.
     model: Option<String>,
+    /// ACP `configOptions`, with the agent profiles if the config has some.
+    options: Value,
     /// Whether this version can manage the files in the chat.
     files: bool,
     /// Whether this version can take back its edits.
@@ -425,6 +429,7 @@ impl Agent {
             version,
             modes: session["modes"].clone(),
             model: chosen_model(&session["configOptions"]),
+            options: options_of(&session),
             files: extensions["files"] == true,
             undo: extensions["undo"] == true,
             memory: extensions["memory"] == true,
@@ -486,11 +491,16 @@ impl Agent {
 
     /// Changes the model of the session and returns the one then in use.
     async fn set_model(&self, model: &str) -> Result<String, String> {
-        let params =
-            json!({"sessionId": self.session()?, "configId": MODEL_OPTION, "value": model});
+        let options = self.set_option(MODEL_OPTION, model).await?;
+        chosen_model(&options).ok_or_else(|| "persuader did not name the model".to_string())
+    }
+
+    /// Changes a config option of the session and returns all of them, because
+    /// one can change others: a profile brings its mode and model.
+    async fn set_option(&self, id: &str, value: &str) -> Result<Value, String> {
+        let params = json!({"sessionId": self.session()?, "configId": id, "value": value});
         let result = self.call("session/set_config_option", params).await?;
-        chosen_model(&result["configOptions"])
-            .ok_or_else(|| "persuader did not name the model".to_string())
+        Ok(options_of(&result))
     }
 
     /// Calls one of persuader's extensions of ACP, `_persuader/<method>`.
@@ -535,6 +545,16 @@ impl Agent {
             self.kill.notify_one();
             let _ = exited.wait_for(Option::is_some).await;
         }
+    }
+}
+
+/// The `configOptions` of a result; older versions have none.
+fn options_of(result: &Value) -> Value {
+    let options = &result["configOptions"];
+    if options.is_array() {
+        options.clone()
+    } else {
+        json!([])
     }
 }
 
@@ -804,6 +824,17 @@ pub async fn set_model(
     state.running(&task).await?.set_model(&model).await
 }
 
+/// Chooses the agent profile of the open chat and returns its config options.
+#[tauri::command]
+pub async fn set_profile(
+    state: tauri::State<'_, AgentState>,
+    task: String,
+    profile: String,
+) -> Result<Value, String> {
+    let agent = state.running(&task).await?;
+    agent.set_option(PROFILE_OPTION, &profile).await
+}
+
 /// The files in the chat.
 #[tauri::command]
 pub async fn chat_files(
@@ -1011,8 +1042,9 @@ mod tests {
                     continue;
                 }
                 "session/set_config_option" => {
+                    let (id, value) = (&request["params"]["configId"], &request["params"]["value"]);
                     json!({"configOptions": [{"id": "mode", "currentValue": "code"},
-                        {"id": "model", "currentValue": request["params"]["value"]}]})
+                        {"id": id, "currentValue": value}]})
                 }
                 "session/set_mode" if request["params"]["modeId"] != "ask" => {
                     println!(
@@ -1187,6 +1219,8 @@ mod tests {
 
         agent.set_mode("ask").await.unwrap();
         assert_eq!(agent.set_model("work/x").await.unwrap(), "work/x");
+        let options = agent.set_option(PROFILE_OPTION, "reviewer").await.unwrap();
+        assert_eq!(options[1], json!({"id": "profile", "currentValue": "reviewer"}));
         assert_eq!(agent.set_mode("x").await.unwrap_err(), "unknown mode");
         let added = agent
             .extension("files/add", json!({"paths": ["a"]}))

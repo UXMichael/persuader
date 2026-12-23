@@ -232,10 +232,23 @@ function lspRules(config: JsonObject, report: Report) {
   }
 }
 
+/** The agent profiles of a config by name. */
+export const profileNames = (config: JsonObject) => Object.keys(objectAt(config, "profiles"));
+
+/** `Profiles::start_with` in src/profiles.rs. */
+function profileRules(config: JsonObject, report: Report) {
+  const chosen = config["agent-profile"];
+  if (typeof chosen !== "string") return;
+  const name = chosen.trim();
+  if (name === "" || name === "none" || profileNames(config).includes(name)) return;
+  report(["agent-profile"], `There is no agent profile “${name}”.`);
+}
+
 const rules = (environment: string[]) =>
   z.any().superRefine((config: JsonObject, context) => {
     const report: Report = (path, message) => context.addIssue({ code: "custom", path, message });
     teamRules(config, report);
+    profileRules(config, report);
     mcpRules(config, report);
     sapRules(config, report, environment);
     lspRules(config, report);

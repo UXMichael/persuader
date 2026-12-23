@@ -1,6 +1,6 @@
 // The model library for all views: the sources of models with what their servers
 // offer, and the choice of a model for the open chat.
-import { Typeahead, type TypeaheadOption } from "@uxmichael/glut";
+import { Typeahead, type TypeaheadOption, type TypeaheadProps } from "@uxmichael/glut";
 import { useCallback, useId, useMemo, useRef, useState } from "react";
 import {
   libraryModels,
@@ -99,16 +99,37 @@ export function rowsOf({ library, models }: LibraryState, settings: Settings): R
 }
 
 /** The favorites first, also those whose server does not answer. */
-export function choices(rows: Row[], settings: Settings, current: string): TypeaheadOption[] {
+export function choices(
+  rows: Row[],
+  settings: Settings,
+  current: string,
+  currentDetail = "In use",
+): TypeaheadOption[] {
   const favorites = settings.favoriteModels.map((id) => ({ value: id, label: id, detail: "Favorite" }));
   const others = rows
     .filter((row) => !row.favorite && !row.hidden)
     .map(({ id, source }) => ({ value: id, label: id, detail: source.name }));
   const options = [...favorites, ...others];
-  if (!options.some(({ value }) => value === current)) {
-    options.unshift({ value: current, label: current, detail: "In use" });
+  if (current !== "" && !options.some(({ value }) => value === current)) {
+    options.unshift({ value: current, label: current, detail: currentDetail });
   }
   return options;
+}
+
+/** A model of a setting. While no source has a list, its name can be typed. */
+export function LibraryModelInput(
+  props: { library: LibraryState } & Pick<
+    TypeaheadProps,
+    "id" | "value" | "placeholder" | "describedBy" | "invalid" | "onChange"
+  >,
+) {
+  const { library, ...input } = props;
+  const { settings } = useSettings();
+  const options = useMemo(() => {
+    const rows = rowsOf(library, settings);
+    return rows.length > 0 ? choices(rows, settings, input.value, "Set here") : null;
+  }, [library.library, library.models, settings, input.value]);
+  return <Typeahead {...input} options={options} onFocus={library.loadOnce} />;
 }
 
 /** Changes the model of the open chat. */

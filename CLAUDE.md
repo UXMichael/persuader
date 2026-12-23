@@ -104,7 +104,7 @@ src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs
                       their own Coder, editor approval, `CoderObserver` updates; files.rs: extension
                       methods `_persuader/files/*` (files in the chat); undo.rs: `_persuader/undo/*`;
                       commands.rs: slash commands as ACP commands;
-                      options.rs: mode and model of a session as ACP config options;
+                      options.rs: mode, model and agent profile of a session as ACP config options;
                       knowledge.rs: `_persuader/memory/*`, `_persuader/docs/*`;
                       sessions.rs: stored sessions (`session/list`, `load`, `delete`);
                       tests in tests.rs
@@ -137,6 +137,7 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       repo map boost, `semantic_search` tool; vectors in the state dir
 src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
                       the lead's MCP tools/approver/observer, the `team_ask` tool (no approval);
+                      agent profiles with `subagent` as members when there is no team;
                       tests in tests.rs
 src/tools/            Toolbox (toolbox.rs) = built-in tools (approval only where
                       `BuiltinTool::approval` asks) + memory_write (approval)
@@ -163,6 +164,8 @@ src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over
                       sql_syntax.md (ABAP SQL notes returned by the get_sql_syntax tool)
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs),
                       ABAP via a statement scanner (map/abap.rs)
+src/profiles.rs       agent profiles (config `profiles`, `agent-profile`): model, mode, prompt and rules on
+                      top of `approvals`; the chat's profile is `Coder::profiles`, changed by `choose`
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/utils.rs          small helpers (token estimate, fences, paths)
@@ -251,7 +254,8 @@ DEVELOP.md            longer build/run/debug guide for humans
   brave mode, and editors get no "Always allow" for them; only `allow_commands` patterns that the user
   wrote into their own config let `run_command` run without a question. Memory notes persist into every later session, so a write without approval
   would let injected text from tool results become a permanent instruction.
-- Nothing in a project may loosen `approvals`: its config only tightens them, and edits of files that
+- Nothing in a project may loosen `approvals`: its config only tightens them, also in agent profiles and
+  by naming one of the user's profiles (`src/profiles.rs`), and edits of files that
   steer the agent ask in spite of `always` (`steers` in `src/tools/builtin/edit.rs`).
 - Servers of a project's `.mcp.json` start only after the user allowed their exact definition;
   neither `--yes-always`, brave mode nor anything inside the project may answer that question.

@@ -15,6 +15,7 @@ import {
   type JsonObject,
   type Schema,
 } from "./config";
+import { LibraryModelInput, type LibraryState } from "./library";
 import { ModelFields } from "./model";
 import { isWithin, nameProblem, type Problem } from "./validation";
 
@@ -38,6 +39,8 @@ export interface FormContext {
   problems: FieldProblem[];
   /** Reports text that is no valid value yet (null: resolved). */
   reportInvalid: (path: string, message: string | null) => void;
+  /** The models to choose from; without them their names are typed. */
+  library?: LibraryState;
   /** What outside of the `llm` object decides about its model; for forms that show it. */
   llm?: LlmContext;
 }
@@ -118,6 +121,10 @@ function kindOf(node: Schema): Kind {
   if (types.includes("boolean") && types.includes("object")) return "oauth";
   return "json";
 }
+
+/** The keys of `approvals`, of the config or of an agent profile. */
+const RULE_KEY = /^(?:profiles\.[^.]+\.)?approvals\.(.+)$/;
+const inProfile = (path: string) => path.startsWith("profiles.");
 
 const NESTED: Kind[] = ["object", "map", "items", "strings"];
 /** Their entries show their own problems. */
@@ -266,6 +273,7 @@ export function Field(props: FieldProps) {
   const kind = kindOf(node);
   const id = useId();
   const { shared } = useContext(Form);
+  const ruleKey = RULE_KEY.exec(props.path)?.[1];
   const fallback = firstSet(lower)?.value ?? node.default;
   const secret = isSecret(name);
 
@@ -273,7 +281,7 @@ export function Field(props: FieldProps) {
     <Frame
       {...props}
       // The rules of all files apply together, none replaces another one.
-      upper={props.path.startsWith("approvals.") ? [] : props.upper}
+      upper={ruleKey === undefined ? props.upper : []}
       id={id}
       node={node}
       kind={kind}
@@ -287,7 +295,7 @@ export function Field(props: FieldProps) {
         fallback={fallback}
         secret={secret}
       />
-      {shared && props.path === "approvals.allow_commands" && (
+      {shared && ruleKey === "allow_commands" && (
         <p className="warning">
           It has no effect in this file, which may come from someone else. Use the user config.
         </p>
@@ -310,7 +318,9 @@ interface ControlProps extends FieldProps {
 }
 
 function Control(props: ControlProps) {
-  const { id, kind, node, value, fallback, onChange, secret } = props;
+  const { id, kind, name, node, path, value, fallback, onChange, secret } = props;
+  const { library } = useContext(Form);
+  const attributes = useAttributes();
   const example = node.examples?.[0];
   const hint =
     fallback !== undefined
@@ -347,6 +357,19 @@ function Control(props: ControlProps) {
     case "number":
       return <NumberInput id={id} value={value} hint={hint} onChange={onChange} />;
     case "string":
+      if (library && name === "model" && inProfile(path)) {
+        return (
+          <LibraryModelInput
+            id={id}
+            library={library}
+            value={show(value)}
+            placeholder={hint || "As in the chat"}
+            describedBy={attributes["aria-describedby"]}
+            invalid={attributes["aria-invalid"]}
+            onChange={(model) => onChange(model || undefined)}
+          />
+        );
+      }
       return <TextInput {...props} hint={hint} />;
     case "list":
       return <ListInput id={id} value={value} hint={show(fallback)} onChange={onChange} />;
@@ -584,7 +607,8 @@ export function Property(props: FieldProps & { nested?: boolean }) {
     return <ModelFields {...own} llm={effective(value, lower)} main={path === "llm"} />;
   }
   const resolved = resolve(property);
-  return nested && kindOf(resolved) === "object" ? (
+  // The rules about tools are a list, which needs no fold of its own.
+  return nested && kindOf(resolved) === "object" && !resolved.additionalProperties ? (
     <NestedObject {...own} node={resolved} />
   ) : (
     <Field {...own} />
@@ -933,7 +957,12 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
           const own = entries[name];
           const below = firstSet(child(lower, name));
           const above = firstSet(child(upper, name));
-          const fallback = below?.value ?? tool.default;
+          // Without a rule of its own a profile keeps that of the config.
+          const all = entries["*"];
+          const fallback =
+            below?.value ??
+            (all !== undefined && tool.enum?.includes(show(all)) ? all : inProfile(path) ? undefined : tool.default);
+          const unset = inProfile(path) ? "As without the profile" : "Not set";
           // A file of the project can only make the rules stricter.
           const rules = (tool.enum ?? []).filter((rule) => !shared || rule !== "always");
           return (
@@ -956,7 +985,7 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
               >
                 {(own === undefined || Object.hasOwn(known, name) || below) && (
                   <option value="">
-                    {fallback === undefined ? "Not set" : `Not set (${RULES[show(fallback)]?.toLowerCase() ?? show(fallback)})`}
+                    {fallback === undefined ? unset : `Not set (${RULES[show(fallback)]?.toLowerCase() ?? show(fallback)})`}
                   </option>
                 )}
                 {rules.map((rule) => (

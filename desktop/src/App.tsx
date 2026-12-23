@@ -40,7 +40,7 @@ import {
   type JsonObject,
 } from "./config";
 import { Field, Form, Problems, Property, type FieldProblem } from "./fields";
-import { useLibrary } from "./library";
+import { useLibrary, type LibraryState } from "./library";
 import { ModelsView } from "./ModelsView";
 import { addressesOf } from "./providers";
 import { nodeOf, pageOf, pages, splitKey, type Part } from "./sections";
@@ -59,7 +59,7 @@ import {
   type Task,
 } from "./tasks";
 import { UsageView } from "./UsageView";
-import { isWithin, problemsOf, sameProblem, type Problem } from "./validation";
+import { isWithin, problemsOf, profileNames, sameProblem, type Problem } from "./validation";
 
 const LABELS: Record<LayerId, string> = {
   user: "User config",
@@ -612,6 +612,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         <Editor
           key={`${layer.id}-${revision}`}
           snapshot={snapshot}
+          library={library}
           index={index}
           drafts={drafts}
           page={page}
@@ -644,6 +645,7 @@ const changesOf = (layer: Layer, drafts: Drafts) => diff(layer.values, draftOf(l
 
 function Editor(props: {
   snapshot: Snapshot;
+  library: LibraryState;
   index: number;
   drafts: Drafts;
   page: string;
@@ -709,6 +711,7 @@ function Editor(props: {
     shared: layer.id !== "user",
     problems,
     reportInvalid,
+    library: props.library,
     llm: {
       apiKey: llm["api-key"],
       apiBase: llm["api-base"],
@@ -730,7 +733,10 @@ function Editor(props: {
     const [top, name] = splitKey(key);
     const common = {
       path: top,
-      node: schema.properties![top]!,
+      node:
+        top === "agent-profile"
+          ? { ...schema.properties![top]!, enum: ["none", ...profileNames(llm)] }
+          : schema.properties![top]!,
       value: draft[top],
       lower: [
         ...sources(top, snapshot.layers.slice(0, index).reverse()),
