@@ -439,6 +439,12 @@ fieldset:disabled {
   width: 100%;
 }
 
+.model-status {
+  justify-content: space-between;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+}
+
 .field .g-input.number {
   width: 160px;
 }

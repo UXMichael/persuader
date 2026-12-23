@@ -8,6 +8,8 @@ import type { JsonObject } from "./config";
 vi.mock("./api", () => ({
   loadConfig: vi.fn(),
   saveConfig: vi.fn(),
+  listProviders: vi.fn(() => Promise.resolve([{ name: "openai", label: "OpenAI" }])),
+  listModels: vi.fn(() => Promise.resolve(["gpt-a", "gpt-b"])),
   startAgent: vi.fn(),
   stopAgent: vi.fn(() => Promise.resolve()),
   sendPrompt: vi.fn(() => Promise.resolve()),
@@ -118,6 +120,21 @@ test("saves only the changed keys to the selected file", async () => {
   await go("Save");
   expect(api.saveConfig).toHaveBeenCalledWith("/project", "project", [
     { kind: "set", path: ["llm"], value: { max_retries: 5 } },
+  ]);
+});
+
+test("a provider without a model cannot be saved", async () => {
+  await open([layer("user", { model: "top" })]);
+  await go("LLM client");
+  await user.type(field("llm.provider").getByRole("combobox"), "open{Enter}");
+  expect(screen.getByText("needs a model")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+  // The option `model` wins, so the choice here would have no effect.
+  expect(field("llm.model").getByText("overridden by the model option")).toBeTruthy();
+  await user.type(await field("llm.model").findByRole("combobox"), "b{Enter}");
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith(null, "user", [
+    { kind: "set", path: ["llm"], value: { model: "openai/gpt-b" } },
   ]);
 });
 

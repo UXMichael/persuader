@@ -9,7 +9,8 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
   editor. The CLI stays small and works without a display, a crash on one side does not take down
   the other, and every ACP extension helps other clients, too.
 - **Two interfaces only.** Config files go through the `persuader-config` crate, because settings
-  must be editable before any model works. Everything else goes through ACP.
+  must be editable before any model works. For the same reason the app asks liter-llm itself for the
+  providers and their models. Everything else goes through ACP.
 - **The agent decides what needs approval**, the app only shows the question. No answer, a closed
   window or a lost connection means "rejected".
 - **Opening a folder runs nothing.** A project config can name programs (`mcp_servers`,
