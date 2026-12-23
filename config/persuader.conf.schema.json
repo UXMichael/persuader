@@ -161,7 +161,7 @@
       "default": true
     },
     "pretty": {
-      "description": "Colored, formatted terminal output. --pretty / PERSUADER_PRETTY.",
+      "description": "Colored, formatted terminal output with the logo at the start. --pretty / PERSUADER_PRETTY.",
       "type": "boolean",
       "default": true
     },

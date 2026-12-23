@@ -966,7 +966,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--input-history-file <PATH>`              | `PERSUADER_INPUT_HISTORY_FILE`              | `~/.persuader.input.history`   |
 | `--chat-history-file <PATH>`               | `PERSUADER_CHAT_HISTORY_FILE`               | `.persuader.chat.history.md`   |
 | `--stream <BOOL>`                          | `PERSUADER_STREAM`                          | `true`                         |
-| `--pretty <BOOL>`                          | `PERSUADER_PRETTY`                          | `true` (coloured output)       |
+| `--pretty <BOOL>`                          | `PERSUADER_PRETTY`                          | `true` (coloured output, logo) |
 | `-v, --verbose <BOOL>`                     | `PERSUADER_VERBOSE`                         | `false`                        |
 | `--max-reflections <N>`                    | `PERSUADER_MAX_REFLECTIONS`                 | `3`                            |
 | `--suggest-shell-commands <BOOL>`          | `PERSUADER_SUGGEST_SHELL_COMMANDS`          | `true`                         |

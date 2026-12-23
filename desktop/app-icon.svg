@@ -1,5 +1,28 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect x="32" y="32" width="448" height="448" rx="96" fill="#1f3a36"/>
-  <path d="M140 160l96 96-96 96" fill="none" stroke="#f2c14e" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M272 352h104" stroke="#f4f1e8" stroke-width="44" stroke-linecap="round"/>
+  <title>persuader: a sledgehammer forging hot iron</title>
+  <defs>
+    <linearGradient id="heat" x1="56" y1="0" x2="456" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff7a2b"/>
+      <stop offset=".36" stop-color="#ffe9a8"/>
+      <stop offset=".66" stop-color="#ff7a2b"/>
+      <stop offset="1" stop-color="#b03a06"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="#141d27"/>
+  <!-- anvil: horn on the left, waist, foot -->
+  <path d="M72 364H400V398C350 398 322 408 318 424H360V456H152V424H194C190 402 128 402 72 364Z" fill="#7d8996"/>
+  <!-- hot iron, brightest where the hammer hits -->
+  <rect x="56" y="312" width="400" height="48" rx="12" fill="url(#heat)"/>
+  <!-- sledgehammer -->
+  <g transform="rotate(-15 160 306)">
+    <rect x="220" y="168" width="256" height="38" rx="19" fill="#d9924f"/>
+    <path d="M160 72H256L270 90V130L258 148V226L270 244V288L256 306H160L146 288V244L158 226V148L146 130V90Z" fill="#edf0f3"/>
+    <path d="M158 226H258L270 244V288L256 306H160L146 288V244Z" fill="#a9b3be"/>
+  </g>
+  <!-- sparks -->
+  <g stroke="#ffc24d" stroke-width="18" stroke-linecap="round">
+    <path d="M118 280L88 252"/>
+    <path d="M304 262L334 226"/>
+    <path d="M328 284L374 266"/>
+  </g>
 </svg>

@@ -66,6 +66,10 @@ copies of its `tokens.css` and `components/bundle.css` (without the `@import` of
 forbids it). Change them there first and copy them here; `src/styles.css` only arranges the parts.
 The bundled fonts are under the SIL Open Font License, see `public/licenses/`.
 
+The logo is `app-icon.svg` (window header and favicon); after a change, `pnpm tauri icon app-icon.svg`
+regenerates `src-tauri/icons/` (keep only the files that are there now). `src/cli/banner.rs` shows the
+same motif as ASCII art in the terminal.
+
 `pnpm bundle` builds the CLI, puts it next to the app and packs both, on Windows with the Visual C++
 runtime the CLI needs (`src-tauri/tauri.bundle.conf.json`). The Windows installer needs no
 administrator rights; it loads the WebView2 runtime if Windows lacks it. It is not signed, so

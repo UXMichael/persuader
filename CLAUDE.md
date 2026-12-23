@@ -92,6 +92,7 @@ src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), conf
                       config -> options), commands.rs (/slash commands), io.rs (rustyline, output),
                       shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs,
                       spinner.rs ("thinking" indicator on stderr, hides <think> output),
+                      banner.rs (ASCII logo of the interactive terminal),
                       config_schema_tests.rs (schema/default config/options stay in sync)
 src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats editblock.rs (diff,
                       SEARCH/REPLACE), udiff.rs, wholefile.rs; shell.rs; undo.rs (steps of the

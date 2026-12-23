@@ -1,3 +1,4 @@
+import logo from "../app-icon.svg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentBar, useAgent } from "./agent";
 import {
