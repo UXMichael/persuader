@@ -8,12 +8,10 @@
 //! (`$ref`, `type`, `enum`, `properties`, `additionalProperties`, `items`,
 //! `required`, `anyOf`).
 
-use super::{DEFAULT_CONFIG, jsonc};
 use crate::cli::args::Args;
 use clap::CommandFactory;
+use persuader_config::{CONFIG_SCHEMA, DEFAULT_CONFIG, jsonc};
 use serde_json::{Map, Value, json};
-
-const CONFIG_SCHEMA: &str = include_str!("../../config/persuader.conf.schema.json");
 
 /// Options that only make sense on the command line.
 const CLI_ONLY: [&str; 5] = ["config", "init-config", "init-prompts", "help", "version"];

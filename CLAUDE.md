@@ -12,7 +12,8 @@ runs as an ACP agent for editors, uses language servers, keeps memory notes acro
 code and documents semantically (RAG) and has a team mode with several agents.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
-- A single crate (binary only, **no lib target**, no workspace members).
+- The root crate is binary only (**no lib target**). The one workspace member is the library
+  `crates/persuader-config` (config files), shared with future frontends such as a desktop app.
 - LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
 - Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
   URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
@@ -29,7 +30,8 @@ code and documents semantically (RAG) and has a team mode with several agents.
 
 ```sh
 cargo build                      # debug build -> target/debug/persuader(.exe)
-cargo test                       # all unit tests of the root crate (~250, live tests are #[ignore]d)
+cargo test                       # all unit tests of both crates (~270, live tests are #[ignore]d)
+cargo test -p persuader-config   # only the config crate (seconds)
 cargo test editblock             # filter by name
 cargo clippy                     # lint
 cargo fmt                        # format
@@ -41,7 +43,8 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
   Runtime from `cdn.pyke.io` at build time, which the proxy may block. Then use
   `cargo build --no-default-features` (same for `test`/`clippy`); code behind
   `#[cfg(feature = "embeddings")]` is not compiled there, so say so when you could not build it.
-- `cargo test --lib` and `cargo test --test <x>` do not apply (no lib, no `tests/` dir).
+- `cargo test --lib` covers only `persuader-config`; `cargo test --test <x>` does not apply (no
+  `tests/` dir).
 - `cargo live-test` also runs `live_lsp_*` (rust-analyzer, TypeScript, pyright; skipped when a server
   is not installed).
 - `cargo live-test` needs the author's LAN servers (LM Studio `192.168.178.22:1234`, Lemonade
@@ -55,11 +58,15 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 
 ```
 build.rs              linker arguments for the prebuilt ONNX Runtime on Apple Silicon
+crates/persuader-config/
+                      config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
+                      embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
+                      (`update_file`: changes single values and keeps the user's comments)
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
                       their own Coder, editor approval, `CoderObserver` updates; tests in tests.rs
-src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs + jsonc.rs (JSONC
-                      loading/merging), commands.rs (/slash commands), io.rs (rustyline, output),
+src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (merged
+                      config -> options), commands.rs (/slash commands), io.rs (rustyline, output),
                       shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs,
                       spinner.rs ("thinking" indicator on stderr, hides <think> output),
                       config_schema_tests.rs (schema/default config/options stay in sync)
@@ -153,6 +160,8 @@ DEVELOP.md            longer build/run/debug guide for humans
 - **Integrated MCP servers** (`sap_adt`) have their own config sections; keys map to
   `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
   `sap_adt.password` come only from the environment.
+- **Writing config files:** only through `persuader_config::update_file`; never serialize a whole
+  config back, that would drop the user's comments.
 - **Config precedence:** CLI > env vars > project `.persuader.conf.json` (cwd beats git root, or
   `--config`) > user default config. The `llm` object is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.

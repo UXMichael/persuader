@@ -1017,6 +1017,10 @@ to be committed if you want to share the notes.
 ## Project layout
 
 ```
+crates/persuader-config/  config files, shared with other frontends
+  src/lib.rs       locations, loading and merging (also legacy TOML)
+  src/jsonc.rs     JSON with comments and trailing commas
+  src/edit.rs      changes single values and keeps comments
 src/
   main.rs          entry point: startup wiring, interactive loop, follow-ups
   acp/             Agent Client Protocol mode (`--acp`) for editors
@@ -1026,8 +1030,7 @@ src/
     observer.rs    session events pushed into the GUI channel
   cli/             terminal front end
     args.rs        command-line options (clap)
-    config.rs      config loading and merging (also legacy TOML), liter-llm `llm` table, precedence
-    jsonc.rs       JSON with comments and trailing commas
+    config.rs      merged config to options, liter-llm `llm` table, precedence
     spinner.rs     "Thinking" spinner while waiting for the model
     io.rs          terminal input/output, completion, history
     commands.rs    slash-command parsing, glob expansion and handlers

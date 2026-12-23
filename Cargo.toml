@@ -1,3 +1,8 @@
+[workspace]
+members = ["crates/persuader-config"]
+# Plain `cargo test`/`cargo clippy` cover the config crate, too.
+default-members = [".", "crates/persuader-config"]
+
 [package]
 name = "Persuader"
 version = "0.8.1"
@@ -31,6 +36,7 @@ liter-llm = "3"
 # Text of PDF documents for the semantic search; optional, see [features].
 pdf-extract = { version = "0.12", optional = true }
 open = "5"
+persuader-config = { path = "crates/persuader-config" }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "rustls", "stream"] }
 rmcp = { version = "=3.17.0", default-features = false, features = ["auth", "client", "reqwest", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "which-command"] }

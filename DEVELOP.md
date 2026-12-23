@@ -73,8 +73,9 @@ Useful flags for development (all also settable via `PERSUADER_*` env vars):
 
 ## Unit Tests
 
-All tests are `#[cfg(test)]` unit tests inside the binary crate (there is no
-library target, so `cargo test --lib` is not applicable). Test modules exist in:
+All tests are `#[cfg(test)]` unit tests inside the binary crate and the library
+`crates/persuader-config` (config files; `cargo test -p persuader-config` runs only
+those). Test modules of the binary crate exist in:
 `cli/` (`args`, `config`, `commands`, `io`), `llm/` (`mod`, `models`, `model_info`),
 `mcp/` (`mod`, `sse`), `context/` (`mod`, `history`), `repo/` (`mod`, `map`),
 `prompts.rs`, `utils.rs`, and `coders/` (`tests.rs` for the `Coder` loop, plus
