@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 liter-llm = "3"
 persuader-config = { path = "../persuader-config" }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

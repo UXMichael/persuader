@@ -9,7 +9,10 @@ mod agent;
 mod config;
 mod library;
 mod llm;
+mod review;
 mod settings;
+mod terminal;
+mod usage;
 mod worktrees;
 
 /// Keeps the window on the app's own pages. Model output can contain links;
@@ -37,6 +40,7 @@ fn main() {
         .manage(agent::AgentState::default())
         .manage(library::Metadata::default())
         .manage(settings::Writing::default())
+        .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             agent::add_files,
             agent::answer_permission,
@@ -66,8 +70,15 @@ fn main() {
             library::save_profile,
             llm::list_models,
             llm::list_providers,
+            review::review_message,
             settings::change_settings,
             settings::load_settings,
+            terminal::acknowledge_terminal,
+            terminal::close_terminal,
+            terminal::open_terminal,
+            terminal::resize_terminal,
+            terminal::write_terminal,
+            usage::usage_overview,
             worktrees::create_worktree,
             worktrees::list_worktrees,
             worktrees::merge_worktree,

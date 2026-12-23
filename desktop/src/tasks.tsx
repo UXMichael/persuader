@@ -4,6 +4,7 @@ import { Badge, Button, Field, Icon, Input, Notice, Panel, Radio, type TaskState
 import { useCallback, useEffect, useState } from "react";
 import { AgentBar, useAgent, type Agent } from "./agent";
 import {
+  closeTerminal,
   confirmRemove,
   createWorktree,
   listWorktrees,
@@ -19,6 +20,7 @@ import { ChatView } from "./ChatView";
 import { KnowledgeView } from "./KnowledgeView";
 import type { LibraryState } from "./library";
 import type { ShowChat } from "./SidePanel";
+import { TerminalPanel } from "./TerminalPanel";
 
 export interface Task {
   /** Names the agent, too. */
@@ -112,6 +114,8 @@ export function TaskView(props: {
     if (task.start) void start(folder);
   }, [task, folder, start]);
 
+  const [terminal, setTerminal] = useState<"closed" | "hidden" | "open">("closed");
+
   const { state } = status;
   const waiting = agent.permissions.length > 0;
   const title = titleOf(agent);
@@ -127,6 +131,19 @@ export function TaskView(props: {
           agent={agent}
           project={folder}
           onReview={area === "chat" ? undefined : props.onReview}
+          tools={
+            area === "chat" && (
+              <Button
+                small
+                variant="ghost"
+                aria-pressed={terminal === "open"}
+                title={`A terminal in ${folder}`}
+                onClick={() => setTerminal(terminal === "open" ? "hidden" : "open")}
+              >
+                Terminal
+              </Button>
+            )
+          }
         />
       )}
       {task.worktree && (
@@ -137,6 +154,8 @@ export function TaskView(props: {
           active={active}
           projectBusy={props.projectBusy}
           hidden={area !== "chat"}
+          terminal={terminal !== "closed"}
+          onCloseTerminal={() => setTerminal("closed")}
           onRemoved={props.onRemoved}
         />
       )}
@@ -148,6 +167,15 @@ export function TaskView(props: {
         openElsewhere={props.openElsewhere}
         onAddRule={props.onAddRule}
       />
+      {terminal !== "closed" && (
+        <TerminalPanel
+          task={task.id}
+          folder={folder}
+          hidden={!active || area !== "chat" || terminal === "hidden"}
+          onHide={() => setTerminal("hidden")}
+          onClose={() => setTerminal("closed")}
+        />
+      )}
       <KnowledgeView agent={agent} hidden={!active || area !== "knowledge"} />
     </div>
   );
@@ -188,9 +216,12 @@ function WorktreeBar(props: {
   active: boolean;
   projectBusy: boolean;
   hidden: boolean;
+  /** Something may still run in the terminal of the task. */
+  terminal: boolean;
+  onCloseTerminal: () => void;
   onRemoved: () => void;
 }) {
-  const { project, worktree, agent, active, projectBusy, hidden, onRemoved } = props;
+  const { project, worktree, agent, active, projectBusy, hidden, terminal, onRemoved } = props;
   const { path } = worktree;
   const [state, setState] = useState<WorktreeState | null>(null);
   const [running, setRunning] = useState(false);
@@ -244,7 +275,11 @@ function WorktreeBar(props: {
       // What the question says is what may be deleted, see `token`.
       const seen = await worktreeState(project, path);
       const { text, loses } = removal(seen);
-      if (!(await confirmRemove(worktree.title, text, loses))) return;
+      const running = terminal ? "\n\nThe terminal is closed, with everything that runs in it." : "";
+      if (!(await confirmRemove(worktree.title, text + running, loses))) return;
+      // On Windows a folder in use cannot be deleted.
+      await closeTerminal(agent.task);
+      props.onCloseTerminal();
       await agent.stop();
       try {
         await removeWorktree(project, path, seen.token);

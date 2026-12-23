@@ -234,10 +234,18 @@ export type SessionUpdate =
       sessionUpdate: "session_info_update";
       _meta?: { persuader?: { usage?: { answer: Usage; session: Usage } } };
     }
+  /** The steps of the task, all of them every time. */
+  | { sessionUpdate: "plan"; entries: Todo[] }
   | { sessionUpdate: "current_mode_update"; currentModeId: string }
   | { sessionUpdate: "config_option_update"; configOptions: ConfigOption[] }
   | ({ sessionUpdate: "tool_call"; title: string } & ToolCall)
   | ({ sessionUpdate: "tool_call_update"; title?: string } & ToolCall);
+
+/** A step of a longer task. */
+export interface Todo {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+}
 
 /** A slash command; it is sent as a message `/name arguments`. */
 export interface Command {
@@ -321,12 +329,27 @@ export const deleteSession = (task: string, session: string) =>
 
 export const stopAgent = (task: string) => invoke<void>("stop_agent", { task });
 
-/** Stops the agents of all tasks. */
+/** Stops the agents and closes the terminals of all tasks. */
 export const stopAgents = () => invoke<void>("stop_agents");
 
 /** Resolves when the prompt is sent; the answer arrives as events. */
 export const sendPrompt = (task: string, text: string) =>
   invoke<void>("send_prompt", { task, text });
+
+/** The user's comment on a line of a change. */
+export interface ReviewComment {
+  path: string;
+  /** The number of the line in the new file, for a removed one in the old. */
+  line: number;
+  removed: boolean;
+  /** The text of the line. */
+  code: string;
+  text: string;
+}
+
+/** The comments and `text` as one message for the agent that works in `folder`. */
+export const reviewMessage = (folder: string, comments: ReviewComment[], text: string) =>
+  invoke<string>("review_message", { folder, comments, text });
 
 export const cancelPrompt = (task: string) => invoke<void>("cancel_prompt", { task });
 
@@ -485,6 +508,58 @@ export const removeWorktree = (project: string, path: string, token: string) =>
 /** Merges into the branch of the project folder; returns how many commits. */
 export const mergeWorktree = (project: string, path: string) =>
   invoke<number>("merge_worktree", { project, path });
+
+export interface TerminalSize {
+  rows: number;
+  cols: number;
+}
+
+export type TerminalEvent =
+  /** `bytes` is to be acknowledged once the text is drawn. */
+  { type: "output"; text: string; bytes: number } | { type: "exited"; code: number };
+
+/** Opens a shell in place of the task's terminal; returns its id. */
+export const openTerminal = (
+  task: string,
+  folder: string,
+  size: TerminalSize,
+  onEvent: (event: TerminalEvent) => void,
+) => invoke<number>("open_terminal", { task, folder, size, onEvent: new Channel(onEvent) });
+
+export const writeTerminal = (task: string, id: number, text: string) =>
+  invoke<void>("write_terminal", { task, id, text });
+
+export const resizeTerminal = (task: string, id: number, size: TerminalSize) =>
+  invoke<void>("resize_terminal", { task, id, size });
+
+export const acknowledgeTerminal = (task: string, id: number, bytes: number) =>
+  invoke<void>("acknowledge_terminal", { task, id, bytes });
+
+export const closeTerminal = (task: string) => invoke<void>("close_terminal", { task });
+
+/** Days, or months for a year, up to today. */
+export type UsagePeriod = "week" | "month" | "year";
+
+export interface UsageShare {
+  name: string;
+  usage: Usage;
+}
+
+export interface UsageOverview {
+  total: Usage;
+  /** The oldest first, without gaps; `start` is the first day, `YYYY-MM-DD`. */
+  slots: { start: string; usage: Usage }[];
+  /** The most expensive first. */
+  models: UsageShare[];
+  /** Also those that `project` leaves out. */
+  projects: UsageShare[];
+  /** Lines of the log that could not be read. */
+  damaged: number;
+}
+
+/** The usage of app and terminal, of all projects without `project`. */
+export const usageOverview = (period: UsagePeriod, project: string | null) =>
+  invoke<UsageOverview>("usage_overview", { period, project });
 
 /** Opens a link in the browser. */
 export const openLink = (url: string) => openUrl(url);

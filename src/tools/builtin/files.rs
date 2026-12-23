@@ -637,6 +637,7 @@ mod tests {
             agent_tools: true,
             can_edit: false,
             skills: None,
+            todos: None,
         }
     }
 

@@ -58,6 +58,7 @@ import {
   type Report,
   type Task,
 } from "./tasks";
+import { UsageView } from "./UsageView";
 import { isWithin, problemsOf, profileNames, sameProblem, type Problem } from "./validation";
 
 const LABELS: Record<LayerId, string> = {
@@ -65,7 +66,9 @@ const LABELS: Record<LayerId, string> = {
   repository: "Repository config",
   project: "Project config",
 };
-type View = "chat" | "knowledge" | "models" | "settings";
+type View = "chat" | "knowledge" | "models" | "usage" | "settings";
+/** They work without a project. */
+const GLOBAL: View[] = ["models", "usage"];
 type Drafts = Partial<Record<LayerId, JsonObject>>;
 
 /** Reads the settings of the app first: they name the project to open. */
@@ -122,7 +125,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   // The chat and the knowledge need a project.
   const area: View | null = settingUp || describing !== null
     ? null
-    : project === null && view !== "models"
+    : project === null && !GLOBAL.includes(view)
       ? "settings"
       : view;
   const configuring = area === "settings";
@@ -387,7 +390,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   }, [ruleField]);
 
   const projects = [...new Set(tasks.map((task) => task.project))];
-  const listed = projects.length > 0 && !configuring && area !== "models";
+  const listed = projects.length > 0 && !configuring && !(area && GLOBAL.includes(area));
   // The list shows it otherwise.
   const waiting = tasks.find(
     (task) => task !== active && reportOf(task).waiting && (!listed || settings.taskListCollapsed),
@@ -477,6 +480,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
                     ]
                   : []),
                 { value: "models", label: "Models" },
+                { value: "usage", label: "Usage" },
                 { value: "settings", label: `Settings${dirty ? " (unsaved)" : ""}` },
               ]
             : []
@@ -625,6 +629,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         />
       )}
       {area === "models" && <ModelsView state={library} />}
+      {area === "usage" && <UsageView revision={working(tasks)} />}
       {configuring && layerId === "app" && (
         <AppSettings project={project} onOpen={(path) => void openProject(path)} />
       )}

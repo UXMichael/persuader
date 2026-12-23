@@ -75,13 +75,15 @@ crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
                       download/cache/lookup), alias.rs (model aliases),
-                      price.rs (what a request costs)
+                      price.rs (what a request costs), usage.rs (log of all
+                      requests and its overview)
 desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
                       src/: config.ts (schema, diff), validation.ts (Zod schema built from the
                       JSON Schema, rules across keys), fields.tsx (form generated from
                       the schema), model.tsx + providers.ts (provider and model of an `llm` object),
                       sections.ts (pages by topic), App.tsx; agent.tsx (agent state), chat.ts
-                      (events -> conversation), usage.tsx (tokens, costs, context),
+                      (events -> conversation), usage.tsx (tokens, costs, context), UsageView.tsx
+                      (page "Usage"), review.tsx (comments on changes), TerminalPanel.tsx,
                       ChatView.tsx (model output is untrusted: no raw HTML, no images, links only in the
                       browser),
                       ModelsView.tsx + library.tsx (page "Models", model of a chat), settings.tsx (the
@@ -92,7 +94,8 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for settings and library), library.rs (`models.json` and the models of
                       all sources), settings.rs (`gui.json`), worktrees.rs (creates, merges
-                      and removes the tasks' worktrees with `git`), agent.rs (runs a
+                      and removes the tasks' worktrees with `git`), terminal.rs (a shell per task),
+                      review.rs (words the comments), usage.rs (usage overview), agent.rs (runs a
                       `persuader --acp` per task, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
                       through `persuader --acp`, never around it
 packages/glut/        component library of the design system "Glut" (React, `@uxmichael/glut`), also for
@@ -148,7 +151,8 @@ src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::
                       (read_offloaded_context), memory.rs (memory_read/memory_search), rag.rs
                       (semantic_search), skill.rs (skill), lsp.rs (lsp_* tools), files.rs (read_file,
                       find_files, search_text), edit.rs (edit_file, write_file: only
-                      plan the change, `Coder::edit_with_tool` asks, writes and commits), command.rs (run_command), fetch.rs (fetch_url)
+                      plan the change, `Coder::edit_with_tool` asks, writes and commits), command.rs (run_command), fetch.rs (fetch_url),
+                      todo.rs (update_todos: steps shown to the user)
 src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull diagnostics, fake server
                       for tests), config.rs (built-in server list, [lsp_servers]), LspManager (mod.rs):
                       lazy start per language+root, baseline/new_errors around each edit;

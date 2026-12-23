@@ -104,8 +104,8 @@ body {
   min-height: 32px;
 }
 
-.agent > .row > button:last-child {
-  margin-left: auto;
+.agent > .row > [role="status"] {
+  margin-right: auto;
 }
 
 .agent details {
@@ -132,6 +132,11 @@ body {
   flex-direction: column;
 }
 
+/* The terminal keeps its height and the chat gives way. */
+.terminal > .g-bottompanel__body {
+  overflow: hidden;
+}
+
 /* The settings and models take the room below the agent. */
 .task:not(:has(> :is(.chat, main):not([hidden]))) {
   flex: none;
@@ -146,10 +151,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.agent.worktree > .row > button:last-child {
-  margin-left: 0;
 }
 
 .worktree > .g-notice {
@@ -255,8 +256,49 @@ body {
   margin-bottom: 0;
 }
 
+/* The steps belong to the composer but stay while a question takes its place. */
+.todos {
+  flex: none;
+  padding: var(--space-3) var(--space-5) 0;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.todos > * {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.todos + .composer {
+  padding-top: var(--space-3);
+  border-top: 0;
+}
+
 .composer > * {
   margin-bottom: var(--space-3);
+}
+
+.review > p {
+  margin: 0;
+}
+
+.review > ul {
+  max-height: 160px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.review .g-files__name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.review .g-btn {
+  margin-left: auto;
 }
 
 .composer > :last-child {
@@ -779,4 +821,44 @@ footer {
 .library-form {
   display: grid;
   gap: var(--space-4);
+}
+
+/* Usage */
+
+.usage-view > * {
+  max-width: 1040px;
+}
+
+.usage-view > .g-panel {
+  margin-bottom: var(--space-4);
+}
+
+.usage-filters {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin-bottom: var(--space-4);
+}
+
+.usage-filters > label {
+  min-width: 0;
+  font-weight: 600;
+}
+
+.usage-filters .g-select {
+  min-width: 0;
+  max-width: 420px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.usage-view .g-bars {
+  margin: var(--space-5) 0 var(--space-4);
+}
+
+.usage-table {
+  overflow-x: auto;
+}
+
+.usage-name {
+  overflow-wrap: anywhere;
 }

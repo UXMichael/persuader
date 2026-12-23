@@ -716,6 +716,8 @@ impl Shared {
         crate::configure_coder(&mut coder, args);
         // Nobody would run the commands a member suggests.
         coder.suggest_shell_commands = false;
+        // The list shown is the one of the lead.
+        coder.todos = None;
         coder.spinner = lead.spinner;
         coder.observer = lead.observer.as_ref().map(member_observer);
         coder.lsp = lead.lsp.clone();

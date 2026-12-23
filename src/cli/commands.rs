@@ -3,6 +3,7 @@ use regex::Regex;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::llm::usage::{cost_text, tokens_text};
 use crate::acp::files::project_files;
 use crate::cli::io::InputOutput;
 use crate::cli::shell::{add_output_to_chat, run_shell_command};
@@ -414,8 +415,8 @@ pub fn run_command(
             coder.tool_tokens(),
             coder.last_prompt_tokens,
             coder.last_completion_tokens,
-            coder.usage.session().tokens_text(),
-            coder.usage.session().cost_text().map(|cost| format!(", {cost}")).unwrap_or_default(),
+            tokens_text(&coder.usage.session()),
+            cost_text(&coder.usage.session()).map(|cost| format!(", {cost}")).unwrap_or_default(),
         )),
         "undo" => if coder.last_change().is_some() {
             let change = coder.undo(None)?;

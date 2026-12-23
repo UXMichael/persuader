@@ -59,6 +59,8 @@ pub struct ToolContext<'a> {
     pub can_edit: bool,
     /// Claude's skills, in a persuader project.
     pub skills: Option<&'a SkillStore>,
+    /// The steps of the task shown to the user; `None` for team members.
+    pub todos: Option<&'a builtin::todo::TodoList>,
 }
 
 /// A provider of external tools, such as the connected MCP servers.

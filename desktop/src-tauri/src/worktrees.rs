@@ -13,6 +13,7 @@
 //! gix cannot create or remove worktrees, so this needs the `git` executable.
 
 use crate::agent::AgentState;
+use crate::terminal::Terminals;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 use std::fs;
@@ -492,12 +493,16 @@ pub async fn worktree_state(project: PathBuf, path: PathBuf) -> Result<State, St
 #[tauri::command]
 pub async fn remove_worktree(
     agents: tauri::State<'_, AgentState>,
+    terminals: tauri::State<'_, Terminals>,
     project: PathBuf,
     path: PathBuf,
     token: String,
 ) -> Result<Option<String>, String> {
     if agents.works_in(&path).await {
         return Err("an agent still works in the worktree; stop it first".to_string());
+    }
+    if terminals.works_in(&path) {
+        return Err("a terminal is still open in the worktree; close it first".to_string());
     }
     run(project, move |base, project| {
         remove(project, &find(base, project, &path)?, &token)

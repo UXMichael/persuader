@@ -44,6 +44,11 @@ export const App = () => (
 - Own styles use the tokens (`var(--space-4)`, `var(--ink-muted)`), never fixed values.
 - `Thinking` takes the picture as `symbol`. `ForgeSymbol` is the logo of persuader; other applications
   leave it out or pass their own.
+- `Terminal` is a separate import with its own styles, because it brings the terminal emulator
+  [xterm.js](https://xtermjs.org): `@uxmichael/glut/terminal` and `@uxmichael/glut/terminal.css`. It draws
+  and takes input; the application runs the program behind it. xterm.js writes `<style>` elements, so a
+  Content Security Policy needs `style-src 'unsafe-inline'`.
+- `BarChart` shows one series. Give the numbers in a table, too.
 - `Message` shows what it gets. Sanitize formatted text of a model in the application.
 - The fonts are under the SIL Open Font License. Pass its text on with the application; it is in each
   `@fontsource-variable/*` package.
@@ -59,7 +64,7 @@ It gets everything through properties: no requests, no storage, nothing of an ap
 repository applications use `src/` directly, so a change shows up at once; `dist/` is only for the
 packed version.
 
-Charts have styles (`g-chart`) but no component yet.
+Lines and several series in a chart have styles (`g-chart`) but no component yet.
 
 ## License
 

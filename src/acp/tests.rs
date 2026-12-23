@@ -1449,3 +1449,50 @@ async fn with_session(factory: &TestSessions, root: &Path) -> String {
     .await;
     session.into_inner().unwrap()
 }
+
+#[tokio::test]
+async fn the_steps_of_a_task_are_shown_as_a_plan_and_stored() {
+    let temp = tempfile::tempdir().unwrap();
+    let steps = |first: &str| {
+        json!({"todos": [{"text": "Read", "status": first}, {"text": "Fix", "status": "pending"}]})
+    };
+    let backend = Arc::new(MockBackend::with_responses([
+        call_reply("call_1", "update_todos", steps("in_progress")),
+        call_reply("call_2", "update_todos", steps("completed")),
+        text_reply("Half done."),
+        text_reply("Go on."),
+    ]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
+    factory.agent_tools = true;
+    factory.sessions = Some(temp.path().join("sessions"));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let ask = |text: &str| json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+        client.request(2, "session/prompt", ask("Do it")).await;
+        let turn = client.exchange(2, None).await;
+        let plans = turn.updates_of("plan");
+        assert_eq!(plans.len(), 2);
+        assert_eq!(
+            plans[1]["entries"][0],
+            json!({"content": "Read", "priority": "medium", "status": "completed"})
+        );
+        // The list says it all.
+        assert!(turn.updates_of("tool_call").is_empty());
+        assert!(turn.permission_requests.is_empty());
+
+        let load = json!({"sessionId": session, "cwd": temp.path(), "mcpServers": []});
+        client.request(3, "session/load", load).await;
+        let loaded = client.exchange(3, None).await;
+        assert_eq!(loaded.updates_of("plan"), plans[1..]);
+        client.request(4, "session/prompt", ask("And now?")).await;
+        client.exchange(4, None).await;
+        client.request(5, "session/prompt", ask("/clear")).await;
+        let cleared = client.exchange(5, None).await;
+        assert_eq!(cleared.updates_of("plan")[0]["entries"], json!([]));
+    })
+    .await;
+    // Calls of earlier turns are not in the history, the open steps are.
+    let requests = backend.requests.lock().unwrap();
+    let system = &requests.last().unwrap()[0].content;
+    assert!(system.contains("[x] Read\n[ ] Fix"), "{system}");
+}

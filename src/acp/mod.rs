@@ -40,6 +40,7 @@
 //!   what the session has cost. What an answer used, and the tokens of the
 //!   session, follow the answer in the `_meta` of a `session_info_update`
 //!   (`persuader.usage`, see [`Usage`](crate::llm::usage::Usage)); stored sessions replay it.
+//! - The steps the agent keeps with `update_todos` arrive as `plan`.
 //! - What ACP lacks are extension methods named `_persuader/...`: [`files`],
 //!   [`undo`], [`knowledge`].
 
@@ -72,6 +73,7 @@ use crate::mcp::project::{Choice, FILE, ProjectMcp, ProjectServer};
 use crate::repo::GitRepo;
 use crate::tools::approvals::patterns_for;
 use crate::tools::builtin::edit;
+use crate::tools::builtin::todo::{Todo, TodoList};
 use crate::tools::{About, Question, TOOL_DECLINED, ToolApprover};
 use crate::utils::model_path;
 use persuader_models::library::Library;
@@ -322,6 +324,14 @@ impl Session {
         }
     }
 
+    /// Shows the steps of a stored session again.
+    fn send_todos(&self) {
+        let todos = self.coder.todos.as_ref().map(TodoList::get);
+        if let Some(todos) = todos.filter(|todos| !todos.is_empty()) {
+            self.updates.todos(&todos);
+        }
+    }
+
     fn send_context(&self) {
         if self.coder.context_used > 0 {
             let size = self.coder.model.context_window;
@@ -392,6 +402,7 @@ where
                         .map(|session| {
                             session.updates.replay();
                             session.send_context();
+                            session.send_todos();
                             opened = Some(session.announcement());
                             let result = json!({
                                 "modes": modes_state(&session.coder.chat_mode),
@@ -1245,6 +1256,16 @@ impl CoderObserver for SessionUpdates {
             "content": [change],
             "locations": [{"path": path.to_string_lossy()}],
         }));
+    }
+
+    fn todos(&self, todos: &[Todo]) {
+        let entries: Vec<Value> = todos
+            .iter()
+            .map(|Todo { text, status }| {
+                json!({"content": text, "priority": "medium", "status": status})
+            })
+            .collect();
+        self.update(json!({"sessionUpdate": "plan", "entries": entries}));
     }
 
     fn context(&self, used: usize, size: usize) {

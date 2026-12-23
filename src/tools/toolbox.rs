@@ -284,6 +284,7 @@ mod tests {
             agent_tools: true,
             can_edit: false,
             skills: None,
+            todos: None,
         };
         let names: Vec<String> = toolbox
             .specs(&context)
@@ -344,6 +345,7 @@ mod tests {
             agent_tools: true,
             can_edit: false,
             skills: None,
+            todos: None,
         };
         let specs = toolbox.specs(&context);
         assert!(specs.iter().all(|spec| spec.name != "search_text"));
