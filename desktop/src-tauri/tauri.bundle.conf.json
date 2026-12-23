@@ -6,6 +6,7 @@
     "category": "DeveloperTool",
     "shortDescription": "AI pair programming",
     "licenseFile": "../../LICENSE",
+    "resources": { "../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md" },
     "externalBin": ["binaries/persuader"],
     "windows": {
       "bundleVCRuntime": true,
