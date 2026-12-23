@@ -151,6 +151,14 @@ const named: Page[] = [
     ],
   },
   {
+    id: "profiles",
+    title: "Agent profiles",
+    group: "Agents and tools",
+    description:
+      "A model, a chat mode, instructions and rules about tools under a name, to choose in the chat. The agent can hand tasks to a profile that is a subagent.",
+    parts: [{ title: "Start", keys: ["agent-profile"] }, { keys: ["profiles"] }],
+  },
+  {
     id: "team",
     title: "Team",
     group: "Agents and tools",

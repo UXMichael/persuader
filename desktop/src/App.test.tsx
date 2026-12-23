@@ -18,6 +18,7 @@ vi.mock("./api", () => ({
   saveModel: vi.fn(() => Promise.resolve()),
   deleteModel: vi.fn(() => Promise.resolve()),
   setModel: vi.fn(),
+  setProfile: vi.fn(),
   saveConfig: vi.fn(),
   listProviders: vi.fn(() => Promise.resolve([{ name: "openai", label: "OpenAI" }])),
   listModels: vi.fn(() => Promise.resolve(["gpt-a", "gpt-b"])),
@@ -102,6 +103,7 @@ const info: api.AgentInfo = {
   sessions: true,
   sessionId: "new-1",
   model: "openai/gpt-a",
+  options: [],
   modes: {
     currentModeId: "code",
     availableModes: [
@@ -949,4 +951,64 @@ test("the model is changed for the open chat, also by a command", async () => {
   const configOptions = [{ id: "model", currentValue: "work/c" }];
   report({ type: "update", update: { sessionUpdate: "config_option_update", configOptions } });
   expect(picker.value).toBe("work/c");
+});
+
+test("the agent profile is chosen for the open chat and brings its mode and model", async () => {
+  const profile = (currentValue: string): api.ConfigOption => ({
+    id: "profile",
+    currentValue,
+    options: [
+      { value: "none", name: "No profile" },
+      { value: "reviewer", name: "reviewer", description: "Reviews changes" },
+    ],
+  });
+  await chat();
+  expect(screen.queryByRole("combobox", { name: "Profile" })).toBeNull();
+  vi.mocked(api.startAgent).mockResolvedValue({ ...info, options: [profile("none")] });
+  await go("Stop agent");
+  await go("Start agent");
+  const select = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Profile" });
+  expect(select.value).toBe("none");
+  vi.mocked(api.setProfile).mockResolvedValue([
+    { id: "mode", currentValue: "ask" },
+    { id: "model", currentValue: "work/b" },
+    profile("reviewer"),
+  ]);
+  await user.selectOptions(select, "reviewer");
+  expect(api.setProfile).toHaveBeenCalledWith(ANY, "reviewer");
+  await waitFor(() => expect(select.value).toBe("reviewer"));
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Mode" }).value).toBe("ask");
+  expect(screen.getByRole<HTMLInputElement>("combobox", { name: "Model" }).value).toBe("work/b");
+});
+
+test("a profile gets rules and a model, and the chat can start with it", async () => {
+  const source = { id: "work", name: "Work" } as api.ModelSource;
+  vi.mocked(api.loadLibrary).mockResolvedValue({ path: "", sources: [source], error: null });
+  vi.mocked(api.libraryModels).mockResolvedValue({
+    models: [{ id: "work/b" } as api.LibraryModel],
+    problem: null,
+  });
+  await open([layer("user", {}), layer("project", {})]);
+  await go("Agent profiles");
+  await user.type(field("profiles").getByLabelText("New name"), "reviewer{Enter}");
+  // A list instead of free text, once the servers have answered.
+  await user.click(field("profiles.reviewer.model").getByRole("textbox"));
+  await user.click(await field("profiles.reviewer.model").findByRole("combobox"));
+  await user.click(await screen.findByRole("option", { name: /work\/b/ }));
+  await user.click(field("profiles.reviewer.approvals").getByText("approvals"));
+  const rule = field("profiles.reviewer.approvals.tools").getByLabelText<HTMLSelectElement>("edit_file");
+  expect(rule.options[0]!.text).toBe("As without the profile");
+  await user.selectOptions(rule, "never");
+  const start = field("agent-profile").getByRole<HTMLSelectElement>("combobox");
+  expect([...start.options].map(({ text }) => text)).toEqual(["Not set (none)", "none", "reviewer"]);
+  await user.selectOptions(start, "reviewer");
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith("/project", "user", [
+    {
+      kind: "set",
+      path: ["profiles"],
+      value: { reviewer: { model: "work/b", approvals: { tools: { edit_file: "never" } } } },
+    },
+    { kind: "set", path: ["agent-profile"], value: "reviewer" },
+  ]);
 });

@@ -97,12 +97,7 @@ pub fn run(text: &str, coder: &mut Coder, updates: &SessionUpdates) -> bool {
     } else if let Err(error) = run_command(info.name, &command.arguments, coder, &reply) {
         reply.tool_warning(&format!("{error:#}"));
     }
-    if coder.chat_mode != mode {
-        updates.update(json!({
-            "sessionUpdate": "current_mode_update",
-            "currentModeId": coder.chat_mode,
-        }));
-    }
+    updates.changed(coder, &mode);
     let parts = reply.parts.into_inner();
     updates.text(&if parts.is_empty() {
         "Done.".to_string()

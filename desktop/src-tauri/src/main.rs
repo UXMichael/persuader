@@ -51,6 +51,7 @@ fn main() {
             agent::send_prompt,
             agent::set_mode,
             agent::set_model,
+            agent::set_profile,
             agent::start_agent,
             agent::stop_agent,
             agent::stop_agents,

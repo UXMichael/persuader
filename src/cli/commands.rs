@@ -67,6 +67,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     command("architect", "", "Plan changes, then let the editor model implement them"),
     command("chat-mode", "[mode]", "Show or set the chat mode"),
     command("model", "[name]", "Show or switch the main model"),
+    command("profile", "[name|none]", "List the agent profiles or choose one"),
     command("map", "", "Show the repository map"),
     command("map-refresh", "", "Rebuild and show the repository map"),
     command("mcp", "[reset]", "List the MCP servers, or forget choices about .mcp.json"),
@@ -452,6 +453,7 @@ pub fn run_command(
             if arguments.is_empty() { io.tool_output(&format!("Model: {}", coder.model.name)); }
             else { coder.model = ModelSettings::from_name(arguments, Some(&coder.model.edit_format)); io.tool_output(&format!("Model: {}", coder.model.name)); }
         }
+        "profile" => profile_command(arguments, coder, io)?,
         "map" | "map-refresh" => {
             let paths = coder.repo.as_ref().and_then(|repo| repo.tracked_files().ok()).unwrap_or_default();
             io.tool_output(&crate::repo::map::RepoMap::build(&coder.root, &paths)?.render(coder.map_tokens));
@@ -490,6 +492,38 @@ pub fn run_command(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// `/profile`: lists the agent profiles or changes to one.
+fn profile_command(arguments: &str, coder: &mut Coder, io: &dyn CommandOutput) -> Result<()> {
+    use crate::profiles::{NONE, choose};
+    let name = arguments.trim();
+    if !name.is_empty() {
+        choose(coder, name)?;
+        io.tool_output(&format!(
+            "Agent profile: {name} (model: {}, chat mode: {})",
+            coder.model.name, coder.chat_mode
+        ));
+        return Ok(());
+    }
+    if coder.profiles.all.is_empty() {
+        io.tool_output("There are no agent profiles. Add them to `profiles` in the config.");
+        return Ok(());
+    }
+    let current = coder.profiles.name();
+    let mut lines: Vec<String> = coder
+        .profiles
+        .all
+        .iter()
+        .map(|(name, profile)| {
+            let marker = if current == Some(name) { "*" } else { " " };
+            format!("{marker} {name}: {}", profile.summary())
+        })
+        .collect();
+    let marker = if current.is_none() { "*" } else { " " };
+    lines.push(format!("{marker} {NONE}: Only the settings of the config"));
+    io.tool_output(&lines.join("\n"));
+    Ok(())
 }
 
 /// `/docs`: lists, adds, removes and searches the documents of the semantic

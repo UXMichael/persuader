@@ -257,6 +257,10 @@ pub struct Coder {
     /// The agent's role in team mode (rendered `TEAM_LEAD` or `TEAM_MEMBER`
     /// prompt), appended to the system prompt; empty outside team mode.
     pub team_prompt: String,
+    /// The instructions of the agent profile, appended to the system prompt.
+    pub profile_prompt: String,
+    /// The agent profiles and the one in use.
+    pub profiles: crate::profiles::Active,
     /// The edits of this session that can be undone.
     pub undo_log: undo::UndoLog,
     /// What the edit tools wrote and nobody has committed yet.
@@ -334,6 +338,8 @@ impl Coder {
             skip_rag_context: false,
             rag_warned: false,
             team_prompt: String::new(),
+            profile_prompt: String::new(),
+            profiles: crate::profiles::Active::default(),
             undo_log: undo::UndoLog::default(),
             tool_edits: ToolEdits::default(),
         }
@@ -544,6 +550,10 @@ impl Coder {
         if !self.team_prompt.trim().is_empty() {
             system.push_str("\n\n");
             system.push_str(self.team_prompt.trim_end());
+        }
+        if !self.profile_prompt.trim().is_empty() {
+            system.push_str("\n\n");
+            system.push_str(self.profile_prompt.trim_end());
         }
         let mut messages = vec![ChatMessage::new("system", system)];
         let examples = prompts::examples(&self.model.edit_format, &self.chat_mode, "```");
@@ -1315,6 +1325,13 @@ impl Coder {
                     if call.name == crate::team::TOOL {
                         // The member's edits are steps and commits of their own.
                         self.commit_tool_edits().await;
+                        if let Some(team) = &self.tools.team {
+                            team.asking(crate::team::Caller {
+                                model: self.model.clone(),
+                                rules: std::sync::Arc::clone(&self.tools.approvals),
+                                can_edit: self.chat_mode == "code",
+                            });
+                        }
                     }
                     let context = ToolContext {
                         offload: &self.offload,

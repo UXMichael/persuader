@@ -52,6 +52,16 @@
     //     "allow_commands": ["cargo test *", "git status"],
     //     "deny_commands": ["git push *"],
     // },
+    // Agent profiles, chosen in the chat or with /profile:
+    // "agent-profile": "reviewer",
+    // "profiles": {
+    //     "reviewer": {
+    //         "description": "Reviews changes for bugs and missing tests",
+    //         "prompt": "You review code. Name the file and line of every finding.",
+    //         "mode": "ask",
+    //         "subagent": true,
+    //     },
+    // },
     // "prompts-dir": "/path/to/prompts",
 
     // Files added to the chat for every project:
