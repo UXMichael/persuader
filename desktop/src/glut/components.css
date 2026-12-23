@@ -232,6 +232,27 @@
   .g-stepper button:not([aria-current]) .g-stepper__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
+/* ---------------------------------------------------------------- Typeahead */
+.g-typeahead { position: relative; }
+.g-typeahead > .g-input { width: 100%; }
+.g-typeahead > .g-input[role="combobox"] { padding-right: var(--space-6); }
+.g-typeahead:has(> [role="combobox"])::after { content: ""; position: absolute; top: 15px; right: 14px; width: 6px; height: 6px;
+  border: solid var(--ink-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+.g-typeahead__popup { position: absolute; z-index: 10; top: calc(100% + 4px); left: 0; right: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-pop); }
+.g-typeahead__list { max-height: 288px; margin: 0; padding: var(--space-1); overflow-y: auto; list-style: none; }
+.g-typeahead__list:empty { display: none; }
+.g-typeahead__option { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3);
+  padding: 6px var(--space-2); border-radius: var(--radius-sm); font: 400 14px/20px var(--font-text); color: var(--ink);
+  overflow-wrap: anywhere; cursor: pointer; }
+.g-typeahead__option[aria-selected="true"] { background: var(--surface-sunken); }
+.g-typeahead__option[data-chosen] { background: var(--brand-tint); font-weight: 600; }
+.g-typeahead__option[data-chosen][aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--brand-strong); }
+.g-typeahead__option[aria-disabled="true"] { color: var(--ink-muted); cursor: not-allowed; }
+.g-typeahead__detail { flex: none; font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
+.g-typeahead__note { margin: 0; padding: var(--space-2) var(--space-3); font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
+.g-typeahead__list:not(:empty) + .g-typeahead__note { border-top: 1px solid var(--line); }
+
 @media (prefers-reduced-motion: reduce) {
   .g-btn { transition: none; }
 }

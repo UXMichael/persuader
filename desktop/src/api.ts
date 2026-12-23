@@ -28,6 +28,21 @@ export const loadConfig = (project: string | null) =>
 export const saveConfig = (project: string | null, layer: LayerId, changes: ConfigChange[]) =>
   invoke<Snapshot>("save_config", { project, layer, changes });
 
+/** A built-in provider of liter-llm, chosen with the model prefix `<name>/`. */
+export interface Provider {
+  name: string;
+  label: string;
+}
+
+export const listProviders = () => invoke<Provider[]>("list_providers");
+
+/**
+ * The models the provider of an `llm` object offers, null if it has no list.
+ * `main`: the top-level object, which the CLI's variables apply to.
+ */
+export const listModels = (config: JsonObject, main: boolean) =>
+  invoke<string[] | null>("list_models", { config, main });
+
 export interface AgentError {
   message: string;
   /** The last lines of the agent's stderr. */

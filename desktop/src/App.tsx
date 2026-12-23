@@ -25,6 +25,7 @@ import {
 import { ChatView } from "./ChatView";
 import { Field, Form } from "./fields";
 import { KnowledgeView } from "./KnowledgeView";
+import { addressesOf } from "./providers";
 import { sections } from "./sections";
 import { NoProject, projectState, Setup } from "./Setup";
 import { Button, Notice } from "./ui";
@@ -385,10 +386,17 @@ function Editor(props: {
   const llmModel = { label: "llm.model", value: isObject(llm.llm) ? llm.llm.model : undefined };
 
   const keys = useMemo(() => matching(query, section), [query, section]);
-  const context = useMemo(
-    () => ({ environment: snapshot.environment, shared: layer.id !== "user", reportInvalid }),
-    [snapshot.environment, layer.id, reportInvalid],
-  );
+  const context = {
+    environment: snapshot.environment,
+    shared: layer.id !== "user",
+    reportInvalid,
+    llm: {
+      apiKey: llm["api-key"],
+      apiBase: llm["api-base"],
+      overridden: llm.model !== undefined || snapshot.environment.includes("PERSUADER_MODEL"),
+      addresses: addressesOf(snapshot.layers.find(({ id }) => id === "user")?.values ?? {}),
+    },
+  };
 
   const change = (key: string, value: Json | undefined) => {
     const next = { ...draft };

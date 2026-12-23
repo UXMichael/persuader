@@ -6074,6 +6074,7 @@ name = "persuader-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "liter-llm",
  "persuader-config",
  "serde",
  "serde_json",
