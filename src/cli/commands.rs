@@ -72,7 +72,8 @@ pub const COMMANDS: &[CommandInfo] = &[
     command("map", "", "Show the repository map"),
     command("map-refresh", "", "Rebuild and show the repository map"),
     command("mcp", "[reset]", "List the MCP servers, or forget choices about .mcp.json"),
-    command("skills", "", "List Claude's skills; /<skill> [arguments] uses one"),
+    command("skills", "", "List the skills; /<skill> [arguments] uses one"),
+    command("extensions", "[command]", "List, install, allow, switch off or remove extensions"),
     command("lsp", "", "Show the language servers"),
     command("memory", "[query]", "List or search the memory notes"),
     command("remember", "[--user] <text>", "Save a memory note"),
@@ -469,7 +470,7 @@ pub fn run_command(
         "skills" => {
             let skills = coder.skills.as_ref().map(|store| store.skills()).unwrap_or_default();
             if skills.is_empty() {
-                io.tool_output("No skills. In a project with a .persuader.conf.json persuader reads .claude/skills/ and ~/.claude/skills/.");
+                io.tool_output("No skills. In a project with a .persuader.conf.json persuader reads .claude/skills/ and ~/.claude/skills/; extensions can bring some, too.");
             }
             for skill in skills {
                 let usage = format!("/{} {}", skill.name, skill.argument_hint);
@@ -482,6 +483,7 @@ pub fn run_command(
                 io.tool_output(&format!("{} ({}{note}): {}", usage.trim_end(), skill.scope.name(), skill.description));
             }
         }
+        "extensions" => crate::extensions::command(arguments, coder, io)?,
         "mcp" => match &coder.tools.mcp {
             Some(mcp) => io.tool_output(&mcp.describe()),
             None => io.tool_output("No MCP servers connected."),

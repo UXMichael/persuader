@@ -293,7 +293,8 @@ export function useAgent(task: string, revision: number) {
       setPermissions((current) => current.filter((other) => other.id !== id));
       try {
         await answerPermission(task, id, option?.optionId ?? null);
-        note(`${option?.name ?? "Reject"}: ${visible(title)}`);
+        // The first line is the question, the others are its details.
+        note(`${option?.name ?? "Reject"}: ${visible(title.split("\n", 1)[0]!)}`);
       } catch (reason) {
         note(String(reason), true);
       }

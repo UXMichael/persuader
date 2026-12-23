@@ -94,6 +94,28 @@ body {
   white-space: nowrap;
 }
 
+/* The project gets a row of its own before the pages and it get too narrow. */
+@media (max-width: 1080px) {
+  .g-nav {
+    flex-wrap: wrap;
+    row-gap: 0;
+    height: auto;
+  }
+
+  .g-nav__links {
+    height: 56px;
+  }
+
+  .project {
+    flex: 1 1 100%;
+    padding: var(--space-2) 0;
+  }
+
+  .project-path {
+    margin-right: auto;
+  }
+}
+
 .agent {
   flex: none;
   padding: var(--space-2) var(--space-5);
@@ -861,4 +883,45 @@ footer {
 
 .usage-name {
   overflow-wrap: anywhere;
+}
+
+.extensions > * {
+  max-width: 1040px;
+}
+
+.extensions > :is(.g-panel, .g-notice) {
+  margin-bottom: var(--space-4);
+}
+
+.extension-contents {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.extension-contents > dt {
+  font-weight: 600;
+}
+
+.extension-contents > dd {
+  min-width: 0;
+  margin: 0 0 var(--space-3);
+}
+
+.extension-contents > dd:last-child {
+  margin-bottom: 0;
+}
+
+.extension-contents dd > .g-btn {
+  margin-left: calc(-1 * var(--space-3));
+}
+
+.extension-source > .g-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.extension-source > .g-btn {
+  flex: none;
 }

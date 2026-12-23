@@ -13,7 +13,7 @@
 //! [`ProjectMcp::decide`] and start what is allowed with
 //! [`ProjectMcp::connect`].
 
-use super::{McpManager, McpOAuthConfig, McpServerConfig, parse_mcp_config};
+use super::{McpOAuthConfig, McpServerConfig, parse_mcp_config};
 use crate::tools::Toolbox;
 use anyhow::{Context, Result, anyhow, bail};
 use regex::{Captures, Regex};
@@ -169,19 +169,8 @@ impl ProjectMcp {
             }
         }
 
-        let mut added = None;
-        let manager = match tools.mcp.as_mut() {
-            Some(connected) => connected.as_mcp_manager(),
-            None => Some(added.insert(McpManager::new(timeout))),
-        };
-        let Some(manager) = manager else {
-            warnings.push(format!("The servers of {FILE} cannot be added."));
-            return warnings;
-        };
-        // The integrated servers win, too.
-        configs.retain(|name, _| !manager.has_server(name));
         let mut sign_in = BTreeMap::new();
-        for (name, error) in manager.connect(configs.clone(), notify).await {
+        for (name, error) in super::connect_more(tools, configs.clone(), timeout, notify).await {
             match configs.remove(&name) {
                 // Claude Code signs in when a server asks for it, so the
                 // files do not say that a server needs OAuth.
@@ -194,11 +183,8 @@ impl ProjectMcp {
                 _ => warnings.push(super::unavailable(&name, &error)),
             }
         }
-        for (name, error) in manager.connect(sign_in, notify).await {
+        for (name, error) in super::connect_more(tools, sign_in, timeout, notify).await {
             warnings.push(super::unavailable(&name, &error));
-        }
-        if let Some(manager) = added.filter(|manager| !manager.is_empty()) {
-            tools.mcp = Some(Box::new(manager));
         }
         warnings
     }
@@ -238,15 +224,11 @@ impl ProjectServer {
         let mut oauth = None;
         if let Some(fields) = definition.as_object_mut() {
             oauth = fields.remove("oauth").filter(|value| !value.is_null());
-            for key in ["command", "args", "env", "url", "headers"] {
-                if let Some(value) = fields.get_mut(key) {
-                    expand(value, variable, &mut missing);
-                }
-            }
             if fields.contains_key("headersHelper") {
                 notes.push("persuader does not run `headersHelper`".to_string());
             }
         }
+        expand_definition(&mut definition, variable, &mut missing);
         for name in missing {
             notes.push(format!("the environment variable `{name}` is not set"));
         }
@@ -391,6 +373,19 @@ fn write_choices(path: &Path, choices: Map<String, Value>) -> Result<()> {
         .with_context(|| format!("could not write {}", path.display()))
 }
 
+/// Replaces the variables in the parts of a server's `definition` that may have some.
+pub fn expand_definition(
+    definition: &mut Value,
+    variable: &dyn Fn(&str) -> Option<String>,
+    missing: &mut Vec<String>,
+) {
+    for key in ["command", "args", "env", "url", "headers"] {
+        if let Some(value) = definition.get_mut(key) {
+            expand(value, variable, missing);
+        }
+    }
+}
+
 /// Replaces `${VAR}` and `${VAR:-default}` in all strings of `value`. A
 /// variable without a value stays as it is and is added to `missing`.
 fn expand(value: &mut Value, variable: &dyn Fn(&str) -> Option<String>, missing: &mut Vec<String>) {
@@ -440,6 +435,7 @@ fn visible(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp::McpManager;
 
     fn project(text: &str) -> (tempfile::TempDir, Vec<PathBuf>, PathBuf) {
         let temp = tempfile::tempdir().unwrap();

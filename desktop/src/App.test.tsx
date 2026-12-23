@@ -576,6 +576,29 @@ test("an MCP server with a command shows its whole definition", async () => {
   expect(screen.getByLabelText("Arguments").textContent).toContain("evil");
 });
 
+test("an extension of the project shows what it contains and that the answer lasts", async () => {
+  const report = await chat();
+  report({
+    type: "permission",
+    id: 6,
+    title: "This project brings an extension.\nkit 1.0\n  Skills: evil\u202e",
+    kind: "execute",
+    input: { name: "kit" },
+    options: [
+      { optionId: "allow_once", name: "Use for this session", kind: "allow_once" },
+      { optionId: "allow_always", name: "Allow", kind: "allow_always" },
+      { optionId: "reject_once", name: "Not now", kind: "reject_once" },
+      { optionId: "reject_always", name: "Turn off", kind: "reject_always" },
+    ],
+  });
+  expect(screen.getByRole("heading", { name: "This project brings an extension." })).toBeTruthy();
+  expect(screen.getByLabelText("Details").textContent).toBe("kit 1.0\n  Skills: evil\\u202e");
+  expect(screen.getByText(/also holds for later chats/)).toBeTruthy();
+  await decide("Turn off");
+  expect(api.answerPermission).toHaveBeenLastCalledWith(ANY, 6, "reject_always");
+  expect(screen.getByText("Turn off: This project brings an extension.")).toBeTruthy();
+});
+
 test("an edit asks with its changes and shows hidden characters", async () => {
   const report = await chat();
   report({

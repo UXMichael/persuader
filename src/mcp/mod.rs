@@ -505,6 +505,31 @@ impl McpManager {
     }
 }
 
+/// Connects `configs` in addition to the servers of `tools`, which win over those
+/// of the same name, and returns the failures.
+pub async fn connect_more(
+    tools: &mut crate::tools::Toolbox,
+    mut configs: BTreeMap<String, McpServerConfig>,
+    timeout: Duration,
+    notify: &dyn Fn(&str),
+) -> Vec<(String, anyhow::Error)> {
+    let mut added = None;
+    let manager = match tools.mcp.as_mut() {
+        Some(connected) => connected.as_mcp_manager(),
+        None => Some(added.insert(McpManager::new(timeout))),
+    };
+    let Some(manager) = manager else {
+        let failed = |(name, _)| (name, anyhow!("the tools are in use"));
+        return configs.into_iter().map(failed).collect();
+    };
+    configs.retain(|name, _| !manager.has_server(name));
+    let failures = manager.connect(configs, notify).await;
+    if let Some(manager) = added.filter(|manager| !manager.is_empty()) {
+        tools.mcp = Some(Box::new(manager));
+    }
+    failures
+}
+
 /// Starts the integrated SAP ADT MCP server ([`sap_adt`]) in-process and
 /// connects it to the manager. The logon is checked first, so a wrong URL or
 /// password is reported at startup instead of at the first tool call.

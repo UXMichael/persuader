@@ -40,6 +40,7 @@ import {
   type JsonObject,
 } from "./config";
 import { Field, Form, Problems, Property, type FieldProblem } from "./fields";
+import { extensionProfiles, ExtensionsView, useExtensions, waitingCount } from "./ExtensionsView";
 import { useLibrary, type LibraryState } from "./library";
 import { ModelsView } from "./ModelsView";
 import { addressesOf } from "./providers";
@@ -66,9 +67,9 @@ const LABELS: Record<LayerId, string> = {
   repository: "Repository config",
   project: "Project config",
 };
-type View = "chat" | "knowledge" | "models" | "usage" | "settings";
+type View = "chat" | "knowledge" | "models" | "extensions" | "usage" | "settings";
 /** They work without a project. */
-const GLOBAL: View[] = ["models", "usage"];
+const GLOBAL: View[] = ["models", "extensions", "usage"];
 type Drafts = Partial<Record<LayerId, JsonObject>>;
 
 /** Reads the settings of the app first: they name the project to open. */
@@ -129,13 +130,15 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
       ? "settings"
       : view;
   const configuring = area === "settings";
+  const working = (among: Task[]) => among.filter((task) => reportOf(task).busy).length;
+  // A question in a chat may have been answered since.
+  const extensions = useExtensions(project, `${area === "extensions"} ${working(tasks)}`);
 
   const layers = snapshot?.layers ?? [];
   const dirty = layers.some((layer) => changesOf(layer, drafts).length > 0);
   const dirtyRef = useRef(dirty);
   dirtyRef.current =
     dirty || Object.keys(invalid).length > 0 || Object.keys(setupDraft).length > 0;
-  const working = (among: Task[]) => among.filter((task) => reportOf(task).busy).length;
   const workingRef = useRef(0);
   workingRef.current = working(tasks);
 
@@ -480,6 +483,10 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
                     ]
                   : []),
                 { value: "models", label: "Models" },
+                {
+                  value: "extensions",
+                  label: waitingCount(extensions) > 0 ? `Extensions (${waitingCount(extensions)} new)` : "Extensions",
+                },
                 { value: "usage", label: "Usage" },
                 { value: "settings", label: `Settings${dirty ? " (unsaved)" : ""}` },
               ]
@@ -613,6 +620,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
           key={`${layer.id}-${revision}`}
           snapshot={snapshot}
           library={library}
+          extensionProfiles={extensionProfiles(extensions)}
           index={index}
           drafts={drafts}
           page={page}
@@ -629,6 +637,14 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         />
       )}
       {area === "models" && <ModelsView state={library} />}
+      {area === "extensions" && (
+        <ExtensionsView
+          key={project}
+          project={project}
+          state={extensions}
+          onChanged={(scope) => configChanged(scope === "user" ? "user" : "project")}
+        />
+      )}
       {area === "usage" && <UsageView revision={working(tasks)} />}
       {configuring && layerId === "app" && (
         <AppSettings project={project} onOpen={(path) => void openProject(path)} />
@@ -646,6 +662,7 @@ const changesOf = (layer: Layer, drafts: Drafts) => diff(layer.values, draftOf(l
 function Editor(props: {
   snapshot: Snapshot;
   library: LibraryState;
+  extensionProfiles: string[];
   index: number;
   drafts: Drafts;
   page: string;
@@ -673,7 +690,7 @@ function Editor(props: {
     .slice(0, index)
     .reduce<JsonObject>((all, other) => merge(all, draftOf(other, drafts)) as JsonObject, {});
   const { environment } = snapshot;
-  const existing = problemsOf(below, original, environment);
+  const existing = problemsOf(below, original, environment, props.extensionProfiles);
   const isOld = (problem: Problem) => existing.some((other) => sameProblem(problem, other));
   const found: Problem[] = [
     // Text that is not in the draft yet.
@@ -682,7 +699,7 @@ function Editor(props: {
       message,
       missing: false,
     })),
-    ...problemsOf(below, draft, environment),
+    ...problemsOf(below, draft, environment, props.extensionProfiles),
   ];
   // Old mistakes are shown but do not keep the user from saving something else.
   const blocking = found.filter((problem) => problem.path in invalid || !isOld(problem));
@@ -735,7 +752,7 @@ function Editor(props: {
       path: top,
       node:
         top === "agent-profile"
-          ? { ...schema.properties![top]!, enum: ["none", ...profileNames(llm)] }
+          ? { ...schema.properties![top]!, enum: ["none", ...new Set([...profileNames(llm), ...props.extensionProfiles])] }
           : schema.properties![top]!,
       value: draft[top],
       lower: [

@@ -1,0 +1,14 @@
+{
+  "name": "playwright",
+  "version": "1.0.0",
+  "description": "Lets the agent open web pages in a browser, click, type and take screenshots (Playwright MCP by Microsoft).",
+  "author": "persuader",
+  "homepage": "https://github.com/microsoft/playwright-mcp",
+  "requires": "Node.js 20 or later and an installed Chrome. The first start downloads the server from npm.",
+  "mcp_servers": {
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@0.0.88", "--isolated"]
+    }
+  }
+}

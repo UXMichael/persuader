@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use crate::mcp::project::{Choice, FILE, ProjectServer};
 use crate::tools::{About, Question, ToolApprover};
 use crate::utils::visible;
+use persuader_extensions::{self as extensions, Extension};
 
 pub struct ConsoleToolApprover {
     pub yes_always: bool,
@@ -67,7 +68,26 @@ pub fn ask_project_server(server: &ProjectServer) -> Choice {
         "This project wants to use an MCP server ({FILE}). It can run programs on your computer or send data to the address:\n  {}",
         server.describe()
     );
-    print!("Start it? [y]es, [a]lways, [N]o, ne[v]er: ");
+    ask_choice("Start it?")
+}
+
+/// Asks whether an extension may be used.
+pub fn ask_extension(extension: &Extension) -> extensions::Choice {
+    println!("{}", crate::extensions::question(extension));
+    extension_choice(ask_choice("Use it?"))
+}
+
+pub fn extension_choice(choice: Choice) -> extensions::Choice {
+    match choice {
+        Choice::Allow => extensions::Choice::AllowOnce,
+        Choice::AlwaysAllow => extensions::Choice::Allow,
+        Choice::Reject => extensions::Choice::RejectOnce,
+        Choice::NeverAllow => extensions::Choice::TurnOff,
+    }
+}
+
+fn ask_choice(question: &str) -> Choice {
+    print!("{question} [y]es, [a]lways, [N]o, ne[v]er: ");
     let _ = std::io::stdout().flush();
     let mut response = String::new();
     match std::io::stdin().read_line(&mut response) {

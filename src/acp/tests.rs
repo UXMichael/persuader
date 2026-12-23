@@ -117,6 +117,14 @@ impl SessionFactory for TestSessions {
         ProjectMcp::find(&[cwd.to_path_buf()], editor_mcp_servers, Some(state)).0
     }
 
+    fn extensions(&self, cwd: &Path) -> Extensions {
+        let Some(state) = &self.project_choices else {
+            return Extensions::default();
+        };
+        let dir = persuader_extensions::project_dir(cwd);
+        Extensions::read(&[(dir, persuader_extensions::Scope::Project)], Some(state))
+    }
+
     async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
         self.editor_servers.lock().unwrap().push(editor_mcp_servers);
         let backend: Box<dyn LlmBackend> = match &self.backend {
@@ -1338,6 +1346,53 @@ async fn project_mcp_servers_are_asked_for_once_with_the_first_prompt() {
         assert!(fourth.permission_requests.is_empty());
     })
     .await;
+}
+
+#[tokio::test]
+async fn an_extension_is_used_after_the_user_has_allowed_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join(".persuader/extensions/kit");
+    fs::create_dir_all(dir.join("commands")).unwrap();
+    fs::write(
+        dir.join("extension.json"),
+        r#"{"name": "kit", "profiles": {"dba": {"prompt": "SQL."}},
+            "mcp_servers": {"db": {"command": "persuader-test-missing-program"}}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("commands/go.md"), "Go to $ARGUMENTS.").unwrap();
+    let backend = Arc::new(MockBackend::new(["Hi", "Gone"]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
+    factory.auto_approve = true;
+    factory.project_choices = Some(temp.path().join("state"));
+    let prompt = |session: &str, text: &str| json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+    let commands = |exchange: &Exchange| {
+        let updates = exchange.updates_of("available_commands_update");
+        updates.last().unwrap()["availableCommands"].to_string()
+    };
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client.request(2, "session/prompt", prompt(&session, "Hello")).await;
+        let first = client.exchange(2, Some("reject_once")).await;
+        assert_eq!(first.permission_requests.len(), 1);
+        let call = &first.permission_requests[0]["toolCall"];
+        let title = call["title"].as_str().unwrap();
+        assert!(title.contains("persuader-test-missing-program"), "{title}");
+        assert!(!commands(&first).contains("\"go\""));
+        assert!(!first.message_text().contains("unavailable"));
+
+        let session = client.new_session(3, temp.path()).await;
+        client.request(4, "session/prompt", prompt(&session, "/go home")).await;
+        let second = client.exchange(4, Some("allow_always")).await;
+        assert_eq!(second.permission_requests.len(), 1);
+        assert!(commands(&second).contains("\"go\""));
+        let text = second.message_text();
+        assert!(text.contains("MCP server `kit-db` unavailable"), "{text}");
+        let options = second.updates_of("config_option_update");
+        assert!(options.last().unwrap().to_string().contains("dba"));
+    })
+    .await;
+    let requests = backend.requests.lock().unwrap();
+    assert!(requests[1].last().unwrap().content.contains("Go to home."));
 }
 
 #[tokio::test]

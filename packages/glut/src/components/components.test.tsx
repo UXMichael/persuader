@@ -8,6 +8,8 @@ import {
   BarChart,
   BottomPanel,
   Button,
+  Entry,
+  EntryList,
   ErrorSummary,
   Field,
   Input,
@@ -312,4 +314,14 @@ test("the edge of a panel moves with the arrow keys, within limits", async () =>
   expect(edge.getAttribute("aria-valuenow")).toBe("224");
   await user.keyboard("{ArrowDown}{ArrowDown}");
   expect(edge.getAttribute("aria-valuenow")).toBe("190");
+});
+
+test("an entry is named by its title", () => {
+  render(
+    <EntryList aria-label="Printers">
+      <Entry title="Office" meta="2" description="Second floor" actions={<Button small>Add</Button>} />
+    </EntryList>,
+  );
+  const entry = within(screen.getByRole("listitem", { name: "Office" }));
+  expect(entry.getByRole("button", { name: "Add" })).toBeTruthy();
 });

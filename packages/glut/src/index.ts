@@ -17,6 +17,7 @@ export {
   type FileVersions,
 } from "./components/Diff.tsx";
 export { Disclosure, type DisclosureProps } from "./components/Disclosure.tsx";
+export { Entry, EntryList, type EntryProps } from "./components/EntryList.tsx";
 export {
   ErrorSummary,
   type ErrorSummaryItem,
