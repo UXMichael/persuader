@@ -35,7 +35,7 @@ const named: Section[] = [
     title: "Approvals and testing",
     keys: [
       "yes-always", "brave", "suggest-shell-commands", "dry-run", "auto-test", "test-cmd",
-      "max-tool-calls",
+      "agent-tools", "max-tool-calls",
     ],
   },
   {

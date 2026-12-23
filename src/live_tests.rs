@@ -74,6 +74,10 @@ impl ToolApprover for AllowTools {
     async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
         true
     }
+
+    async fn approve_command(&self, _command: &str) -> bool {
+        true
+    }
 }
 
 /// Imitates the JetBrains MCP `execute_tool` with a small project tree.

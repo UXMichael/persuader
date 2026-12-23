@@ -237,11 +237,16 @@
       "type": "boolean",
       "default": true
     },
+    "agent-tools": {
+      "description": "Offer the built-in tools of the agent: read_file, find_files and search_text look at the project without asking (files ignored by Git and .env files ask), run_command runs a shell command and asks every time, also with yes-always and brave, fetch_url reads a web page after approval. --agent-tools / PERSUADER_AGENT_TOOLS.",
+      "type": "boolean",
+      "default": true
+    },
     "max-tool-calls": {
       "description": "Maximum number of tool calls per message; after that the model must answer without tools. --max-tool-calls / PERSUADER_MAX_TOOL_CALLS.",
       "type": "integer",
       "minimum": 0,
-      "default": 10
+      "default": 25
     },
     "memory": {
       "description": "Keep notes across sessions: project notes in .persuader/memory/ at the Git root, user notes in memory/ next to the user config. The index goes with every request; the model reads notes with memory_read and saves them with memory_write after approval. --memory / PERSUADER_MEMORY.",

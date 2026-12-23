@@ -1,5 +1,6 @@
 pub mod editblock;
 pub mod shell;
+mod terminal;
 pub mod udiff;
 pub mod undo;
 pub mod wholefile;
@@ -193,6 +194,9 @@ pub struct Coder {
     pub last_completion_tokens: u64,
     /// Built-in tools and the external (MCP) tools with their approver.
     pub tools: Toolbox,
+    /// Offer the tools that read and search the project, run commands and
+    /// fetch web pages.
+    pub agent_tools: bool,
     pub max_tool_calls: usize,
     /// Messages for the user produced while sending (e.g. automatic compaction).
     pub notices: Vec<String>,
@@ -281,7 +285,8 @@ impl Coder {
             last_prompt_tokens: 0,
             last_completion_tokens: 0,
             tools: Toolbox::default(),
-            max_tool_calls: 10,
+            agent_tools: false,
+            max_tool_calls: 25,
             notices: Vec::new(),
             offload: OffloadStore::default(),
             compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
@@ -485,6 +490,10 @@ impl Coder {
                     .replace("{memory_index}", &memory_index)
                     .as_str(),
             );
+        }
+        if self.agent_tools && self.max_tool_calls > 0 {
+            system.push_str("\n\n");
+            system.push_str(prompts::AGENT_TOOLS.text().trim_end());
         }
         if !self.team_prompt.trim().is_empty() {
             system.push_str("\n\n");
@@ -995,6 +1004,7 @@ impl Coder {
             root: &self.root,
             memory: self.memory.as_ref(),
             rag: self.rag.as_ref(),
+            agent_tools: self.agent_tools,
         });
         if self.compact_tool_specs {
             specs.iter().map(ToolSpec::compacted).collect()
@@ -1021,7 +1031,7 @@ impl Coder {
     /// Replaces a large tool result by a file reference with a preview.
     fn offload_tool_output(&mut self, call: &ToolCallRequest, output: String) -> String {
         let tokens = self.real_tokens(estimate_tokens(&output));
-        if self.tools.is_builtin(&call.name) || tokens <= self.offload_limit() {
+        if !self.tools.offloads_output(&call.name) || tokens <= self.offload_limit() {
             return output;
         }
         match self.offload.save("tool", &output) {
@@ -1223,13 +1233,17 @@ impl Coder {
                         root: &self.root,
                         memory: self.memory.as_ref(),
                         rag: self.rag.as_ref(),
+                        agent_tools: self.agent_tools,
                     };
-                    if let Some(observer) = &self.observer {
-                        observer.tool_call(call, &self.tools.display_name(&call.name));
+                    let title = self.tools.title(call);
+                    match &self.observer {
+                        Some(observer) => observer.tool_call(call, &title),
+                        None => terminal::show_call(call, &title),
                     }
                     let output = self.tools.call(&context, call).await;
-                    if let Some(observer) = &self.observer {
-                        observer.tool_result(call, &output);
+                    match &self.observer {
+                        Some(observer) => observer.tool_result(call, &output),
+                        None => terminal::show_result(call, &output),
                     }
                     let output = self.offload_tool_output(call, output);
                     let tokens = self.real_tokens(estimate_tokens(&output));

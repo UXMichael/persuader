@@ -42,7 +42,8 @@
     "project-instructions": true,
     "lsp": true,
     "lsp-timeout": 30,
-    "max-tool-calls": 10,
+    "agent-tools": true,
+    "max-tool-calls": 25,
     // "prompts-dir": "/path/to/prompts",
 
     // Files added to the chat for every project:

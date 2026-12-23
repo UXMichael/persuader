@@ -21,6 +21,24 @@ pub fn fence_for(text: &str) -> &'static str {
     if text.contains("```") { "~~~~" } else { "```" }
 }
 
+/// Text from the model or a tool for the terminal: control characters and
+/// invisible or direction-changing ones are escaped, because they could hide
+/// a part of a command the user is asked to approve.
+pub fn visible(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for character in text.replace("\r\n", "\n").chars() {
+        let hidden = matches!(character,
+            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
+        if hidden || (character.is_control() && !matches!(character, '\n' | '\t')) {
+            shown.extend(character.escape_unicode());
+        } else {
+            shown.push(character);
+        }
+    }
+    shown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

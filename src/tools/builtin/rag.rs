@@ -133,6 +133,7 @@ mod tests {
             root: temp.path(),
             memory: None,
             rag: Some(&index),
+            agent_tools: false,
         };
         assert!(SemanticSearch.available(&context));
         let found = SemanticSearch

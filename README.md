@@ -378,6 +378,33 @@ to add their output to the conversation. Use `--suggest-shell-commands false` to
 The `/run` and `/test` commands also offer to add their output to the chat. `--auto-test true` runs
 the configured `--test-cmd` after code edits; the default is `cargo test`.
 
+## Agent tools
+
+The model can look at the project, run commands and read web pages with built-in tools, in the
+terminal, in the desktop app and in editors:
+
+| Tool          | What it does                                                        | Asks first           |
+|---------------|---------------------------------------------------------------------|----------------------|
+| `read_file`   | reads a file of the project, or a range of its lines                | only for private files |
+| `find_files`  | lists files by glob, e.g. `src/**/*.ts`                             | no                   |
+| `search_text` | searches the project's files with a regular expression              | no                   |
+| `run_command` | runs a shell command in the project folder, e.g. a build or test    | **always**           |
+| `fetch_url`   | reads a web page (as Markdown) or a text file from the web          | yes                  |
+
+- The file tools never leave the project folder, not through symlinks either. Files that Git
+  ignores, `.env` files and `.git` count as private: finding and searching skip them, and reading
+  one asks.
+- `run_command` asks for every single command, also with `--yes-always true` and in brave mode. It
+  uses `bash` (or `sh`) on Linux and macOS and PowerShell on Windows. Commands get no input and
+  are stopped with everything they started after 120 seconds, unless the model asks for more time
+  (at most 30 minutes). What a command changes is not committed and cannot be undone with `/undo`.
+- `fetch_url` asks like an MCP tool, so `--yes-always` and brave mode cover it. *Always allow* in an
+  editor applies to one server; a redirect to another server asks again.
+- Edits are still made with the [edit format](#edit-formats) of the model. A file the model has read
+  does not have to be added to the chat first.
+- `"agent-tools": false` (or `--agent-tools false`) turns these tools off, for example for a small
+  local model that gets confused by them.
+
 ## Custom prompts
 
 All prompts persuader sends to the model (system prompts, edit-format rules, few-shot examples,
@@ -425,6 +452,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `COMMIT_MESSAGE`                                       | commit messages                                   |
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
 | `RUN_OUTPUT`, `ADDED_FILES`, `UNDONE`                  | command output, `/add` and `/undo` messages       |
+| `AGENT_TOOLS`                                          | how to use the [agent tools](#agent-tools)        |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
@@ -469,7 +497,7 @@ project `.persuader.conf.json` (project entries override user entries with the s
 - **Brave mode (`--brave true`) runs every tool call without confirmation**, while other prompts
   (shell commands, adding output to the chat, ...) still ask. Toggle it at runtime with
   `/brave`, `/brave on` or `/brave off`.
-- `--max-tool-calls` (default 10) limits tool calls per request; after that the model must answer
+- `--max-tool-calls` (default 25) limits tool calls per request; after that the model must answer
   without tools.
 - `--mcp false` disables MCP entirely. Use `/mcp` to list connected servers and their tools.
 - Only tools are supported (no MCP resources, prompts or sampling).
@@ -837,10 +865,10 @@ How it behaves:
   history. Files you attach or mention in the prompt are added to the chat.
 - Replies stream into the editor. Each edit shows up as a diff, and auto-commits work as in the
   terminal.
-- MCP tool calls ask for approval in the editor (*Allow*, *Always allow* for the rest of the
+- MCP tool calls and `fetch_url` ask for approval in the editor (*Allow*, *Always allow* for the rest of the
   session, *Reject*) unless `--yes-always` or `--brave` is on. MCP servers the editor passes along
   (for example the IDE's own MCP server) are connected in addition to `mcp_servers`; a config
-  entry with the same name wins.
+  entry with the same name wins. `run_command` asks every time, without *Always allow*.
 - The chat modes `code`, `ask` and `architect` are offered as session modes. In architect mode the
   editor asks whether the editor model should implement the plan.
 - In [team mode](#team-mode) every session gets its own team. The members' work shows up as the
@@ -998,7 +1026,8 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--rag <BOOL>`                             | `PERSUADER_RAG`                             | `true`                         |
 | `--rag-context-tokens <N>`                 | `PERSUADER_RAG_CONTEXT_TOKENS`              | `1024` (`0`: tool only)        |
 | `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |
-| `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `10`                           |
+| `--agent-tools <BOOL>`                     | `PERSUADER_AGENT_TOOLS`                     | `true`                         |
+| `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `25`                           |
 | `--context-compaction-threshold <F>`       | `PERSUADER_CONTEXT_COMPACTION_THRESHOLD`    | `0.85` (of the context window) |
 | `--tool-offload-tokens <N>`                | `PERSUADER_TOOL_OFFLOAD_TOKENS`             | `20000` (`0` disables)         |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
@@ -1058,7 +1087,7 @@ src/
   team/            team mode: config, team lead and members, the `team_ask` tool
   tools/           Toolbox: one entry point to offer and run tools, approval policy
     builtin/       built-in tools (read_offloaded_context, memory_read/search, semantic_search,
-                   lsp_*), no approval
+                   lsp_*, read_file, find_files, search_text, run_command, fetch_url)
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
