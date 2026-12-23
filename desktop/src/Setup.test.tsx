@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as api from "./api";
 import { App } from "./App";
 import { schema, type JsonObject } from "./config";
+import { startWith } from "./testing";
 
 vi.mock("./api", async (original) => {
   const actual = await original<typeof api>();
@@ -28,9 +29,8 @@ const go = (name: string) => user.click(screen.getByRole("button", { name }));
 const form = () => screen.queryByRole("form", { name: "Set up project" });
 
 beforeEach(() => {
-  localStorage.clear();
-  localStorage.setItem("persuader.project", "/project");
   vi.clearAllMocks();
+  startWith({ project: "/project" });
   vi.mocked(api.guardClose).mockResolvedValue(() => {});
   vi.mocked(api.stopAgent).mockResolvedValue();
 });

@@ -40,7 +40,7 @@ use std::sync::{Arc, Weak};
 use crate::cli::args::Args;
 use crate::coders::{Coder, CoderObserver};
 use crate::llm::models::ModelSettings;
-use crate::llm::{LlmBackend, ProviderBackend, ToolCallRequest, ToolSpec, claude_cli, model_info};
+use crate::llm::{LlmBackend, ProviderBackend, ToolCallRequest, ToolSpec};
 use crate::prompts::{TEAM_LEAD, TEAM_MEMBER, TEAM_REQUEST};
 use crate::tools::{DenyTools, ToolApprover, ToolExecutor};
 
@@ -565,13 +565,7 @@ async fn agent_model(
         None => default_settings.clone(),
     };
     if defaults.probe_context_window
-        && !claude_cli::is_claude_cli(&settings.name)
-        && let Some(size) = model_info::query_provider_context_window(
-            &settings.name,
-            config.base_url.as_deref(),
-            config.api_key.as_deref(),
-        )
-        .await
+        && let Some(size) = crate::llm::served_context_window(&settings.name, &config).await
     {
         settings.context_window = size;
     }

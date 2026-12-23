@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { Theme } from "@uxmichael/glut";
 import type { Change as ConfigChange, Json, JsonObject } from "./config";
 
 export type LayerId = "user" | "repository" | "project";
@@ -43,6 +44,108 @@ export const listProviders = () => invoke<Provider[]>("list_providers");
 export const listModels = (config: JsonObject, main: boolean) =>
   invoke<string[] | null>("list_models", { config, main });
 
+/** The app's own settings, `gui.json`; see src-tauri/src/settings.rs. */
+export interface Settings {
+  theme: Theme;
+  project: string | null;
+  /** The one opened last first. */
+  projects: string[];
+  setupSkipped: string[];
+  sidePanelCollapsed: boolean;
+  favoriteModels: string[];
+  hiddenModels: string[];
+}
+
+export interface LoadedSettings {
+  path: string;
+  settings: Settings;
+  error: string | null;
+}
+
+export type SettingsChange =
+  | { kind: "theme"; theme: Theme }
+  | { kind: "openProject"; path: string | null }
+  | { kind: "forgetProject"; path: string }
+  | { kind: "skipSetup"; path: string; on: boolean }
+  | { kind: "collapseSidePanel"; on: boolean }
+  | { kind: "favoriteModel" | "hideModel"; model: string; on: boolean };
+
+export const loadSettings = () => invoke<LoadedSettings>("load_settings");
+
+export const changeSettings = (change: SettingsChange) =>
+  invoke<Settings>("change_settings", { change });
+
+/** Where models come from; its id is the prefix of their ids. */
+export interface ModelSource {
+  id: string;
+  kind: "config" | "claudeCli" | "profile";
+  name: string;
+  provider: string;
+  baseUrl: string | null;
+  apiKeyEnv: string | null;
+  /** The variable `apiKeyEnv` is not set for the app. */
+  keyMissing: boolean;
+}
+
+export interface Library {
+  path: string;
+  sources: ModelSource[];
+  error: string | null;
+}
+
+/** An entry of `models.json`, prices in USD per million tokens. */
+export interface ModelValues {
+  context_window?: number;
+  max_output_tokens?: number;
+  input_price?: number;
+  output_price?: number;
+}
+
+export interface LibraryModel {
+  id: string;
+  /** The provider's own name of the model. */
+  name: string;
+  /** What the user entered. */
+  own: ModelValues | null;
+  /** That, completed with what is known. */
+  values: ModelValues;
+}
+
+/** `problem`: why the provider's list is missing. */
+export interface SourceModels {
+  models: LibraryModel[];
+  problem: string | null;
+}
+
+export interface Profile {
+  name?: string;
+  provider: string;
+  base_url?: string;
+  api_key_env?: string;
+}
+
+/** Why something was not saved; `field` is the key of the wrong value. */
+export interface Refused {
+  field: string | null;
+  message: string;
+}
+
+export const loadLibrary = () => invoke<Library>("load_library");
+
+export const libraryModels = (source: string) =>
+  invoke<SourceModels>("library_models", { source });
+
+/** Rejects with `Refused`, like `saveModel`. */
+export const saveProfile = (id: string, profile: Profile, create: boolean) =>
+  invoke<Library>("save_profile", { id, profile, create });
+
+export const deleteProfile = (id: string) => invoke<Library>("delete_profile", { id });
+
+export const saveModel = (id: string, model: ModelValues) =>
+  invoke<void>("save_model", { id, model });
+
+export const deleteModel = (id: string) => invoke<void>("delete_model", { id });
+
 export interface AgentError {
   message: string;
   /** The last lines of the agent's stderr. */
@@ -58,6 +161,8 @@ export interface Mode {
 export interface AgentInfo {
   version: string;
   modes: { currentModeId: string; availableModes: Mode[] };
+  /** Null if this version cannot change it. */
+  model: string | null;
   /** Whether this version can manage the files in the chat. */
   files: boolean;
   /** Whether this version can take back its edits. */
@@ -94,6 +199,7 @@ export type SessionUpdate =
     }
   | { sessionUpdate: "available_commands_update"; availableCommands: Command[] }
   | { sessionUpdate: "current_mode_update"; currentModeId: string }
+  | { sessionUpdate: "config_option_update"; configOptions: { id: string; currentValue: Json }[] }
   | ({ sessionUpdate: "tool_call"; title: string } & ToolCall)
   | ({ sessionUpdate: "tool_call_update"; title?: string } & ToolCall);
 
@@ -171,6 +277,9 @@ export const sendPrompt = (text: string) => invoke<void>("send_prompt", { text }
 export const cancelPrompt = () => invoke<void>("cancel_prompt");
 
 export const setMode = (mode: string) => invoke<void>("set_mode", { mode });
+
+/** Changes the model of the open chat and returns the one then in use. */
+export const setModel = (model: string) => invoke<string>("set_model", { model });
 
 // The next six work only between two answers of the agent. The first three
 // return the files then in the chat.

@@ -7,9 +7,11 @@ import {
   confirmDiscard,
   guardClose,
   loadConfig,
+  loadSettings,
   saveConfig,
   type Layer,
   type LayerId,
+  type LoadedSettings,
   type Snapshot,
 } from "./api";
 import {
@@ -25,8 +27,11 @@ import {
 import { ChatView } from "./ChatView";
 import { Field, Form, Problems, Property, type FieldProblem } from "./fields";
 import { KnowledgeView } from "./KnowledgeView";
+import { useLibrary } from "./library";
+import { ModelsView } from "./ModelsView";
 import { addressesOf } from "./providers";
 import { nodeOf, pageOf, pages, splitKey, type Part } from "./sections";
+import { AppSettings, DEFAULTS, SettingsError, SettingsProvider, useSettingsState } from "./settings";
 import { NoProject, projectState, Setup } from "./Setup";
 import { isWithin, problemsOf, sameProblem, type Problem } from "./validation";
 
@@ -35,26 +40,28 @@ const LABELS: Record<LayerId, string> = {
   repository: "Repository config",
   project: "Project config",
 };
-const PROJECT_KEY = "persuader.project";
-/** Folders the user does not want to set up. */
-const SKIPPED_KEY = "persuader.setup-skipped";
-
-function skippedFolders(): string[] {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(SKIPPED_KEY) ?? "[]");
-    return Array.isArray(stored) ? stored.filter((item) => typeof item === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
+type View = "chat" | "knowledge" | "models" | "settings";
 type Drafts = Partial<Record<LayerId, JsonObject>>;
 
+/** Reads the settings of the app first: they name the project to open. */
 export function App() {
-  const [project, setProject] = useState(() => localStorage.getItem(PROJECT_KEY));
+  const [loaded, setLoaded] = useState<LoadedSettings | null>(null);
+  useEffect(() => {
+    loadSettings().then(setLoaded, (reason) =>
+      setLoaded({ path: "", settings: DEFAULTS, error: String(reason) }),
+    );
+  }, []);
+  return loaded && <Window loaded={loaded} />;
+}
+
+function Window({ loaded }: { loaded: LoadedSettings }) {
+  const app = useSettingsState(loaded);
+  const { settings, change } = app;
+  const library = useLibrary();
+  const [project, setProject] = useState(loaded.settings.project);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [drafts, setDrafts] = useState<Drafts>({});
-  const [layerId, setLayerId] = useState<LayerId>("user");
+  const [layerId, setLayerId] = useState<LayerId | "app">("user");
   const [page, setPage] = useState(pages[0]!.id);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<{ title: string; text: string } | null>(null);
@@ -63,16 +70,21 @@ export function App() {
   // Remounts the fields when their text has to follow the file again.
   const [revision, setRevision] = useState(0);
 
-  const [skipped, setSkipped] = useState(skippedFolders);
   const [setupDraft, setSetupDraft] = useState<JsonObject>({});
 
   const agent = useAgent();
-  const [view, setView] = useState<"chat" | "knowledge" | "settings">("chat");
+  const [view, setView] = useState<View>("chat");
   const state = project !== null && snapshot ? projectState(snapshot) : null;
   const settingUp =
-    project !== null && state !== null && state !== "configured" && !skipped.includes(project);
-  const chatting = project !== null && !settingUp && view === "chat";
-  const configuring = project === null || (!settingUp && view === "settings");
+    project !== null && state !== null && state !== "configured" && !settings.setupSkipped.includes(project);
+  // The chat and the knowledge need a project.
+  const area: View | null = settingUp
+    ? null
+    : project === null && view !== "models"
+      ? "settings"
+      : view;
+  const chatting = area === "chat";
+  const configuring = area === "settings";
 
   const layers = snapshot?.layers ?? [];
   const dirty = layers.some((layer) => changesOf(layer, drafts).length > 0);
@@ -104,14 +116,14 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const folder = localStorage.getItem(PROJECT_KEY);
+      const folder = loaded.settings.project;
       if ((await load(folder)) || folder === null) return;
       // The remembered project is gone; the user config still opens.
-      localStorage.removeItem(PROJECT_KEY);
+      void change({ kind: "openProject", path: null });
       setProject(null);
       await load(null);
     })();
-  }, [load]);
+  }, [load, loaded, change]);
 
   // Pick up edits made in an editor, but never over unsaved changes.
   useEffect(() => {
@@ -137,12 +149,11 @@ export function App() {
     setProject(folder);
     setSetupDraft({});
     setLayerId(folder === null ? "user" : "project");
-    if (folder === null) localStorage.removeItem(PROJECT_KEY);
-    else localStorage.setItem(PROJECT_KEY, folder);
+    await change({ kind: "openProject", path: folder });
   };
 
   const index = Math.max(0, layers.findIndex((layer) => layer.id === layerId));
-  const layer = layers[index];
+  const layer = layerId === "app" ? undefined : layers[index];
   const changes = layer ? changesOf(layer, drafts) : [];
 
   const save = async () => {
@@ -168,10 +179,7 @@ export function App() {
 
   const skipSetup = (skip: boolean) => {
     if (project === null) return;
-    const next = skipped.filter((folder) => folder !== project);
-    if (skip) next.push(project);
-    setSkipped(next);
-    localStorage.setItem(SKIPPED_KEY, JSON.stringify(next));
+    void change({ kind: "skipSetup", path: project, on: skip });
     setSetupDraft({});
   };
 
@@ -208,6 +216,7 @@ export function App() {
   };
 
   return (
+    <SettingsProvider value={app}>
     <div className="app g-root">
       <NavBar
         brand={
@@ -218,15 +227,20 @@ export function App() {
         }
         label="Main"
         items={
-          project && !settingUp
+          !settingUp
             ? [
-                { value: "chat", label: "Chat" },
-                { value: "knowledge", label: "Knowledge" },
+                ...(project
+                  ? [
+                      { value: "chat" as const, label: "Chat" },
+                      { value: "knowledge" as const, label: "Knowledge" },
+                    ]
+                  : []),
+                { value: "models", label: "Models" },
                 { value: "settings", label: `Settings${dirty ? " (unsaved)" : ""}` },
               ]
             : []
         }
-        value={view}
+        value={area}
         onChange={setView}
       >
         <div className="project">
@@ -275,9 +289,12 @@ export function App() {
           </Notice>
         </div>
       )}
-      {project && <ChatView key={project} agent={agent} project={project} hidden={!chatting} />}
+      <SettingsError />
       {project && (
-        <KnowledgeView key={`knowledge ${project}`} agent={agent} hidden={settingUp || view !== "knowledge"} />
+        <ChatView key={project} agent={agent} library={library} project={project} hidden={!chatting} />
+      )}
+      {project && (
+        <KnowledgeView key={`knowledge ${project}`} agent={agent} hidden={area !== "knowledge"} />
       )}
       {settingUp && state === "folder" && <NoProject onContinue={() => skipSetup(true)} />}
       {settingUp && state === "repository" && snapshot && (
@@ -296,16 +313,24 @@ export function App() {
         <div className="layers">
           <Segment
             label="Config file"
-            options={layers.map((other) => ({
-              value: other.id,
-              label: `${LABELS[other.id]}${changesOf(other, drafts).length > 0 ? " (unsaved)" : ""}`,
-            }))}
+            options={[
+              ...layers.map((other) => ({
+                value: other.id,
+                label: `${LABELS[other.id]}${changesOf(other, drafts).length > 0 ? " (unsaved)" : ""}`,
+              })),
+              { value: "app" as const, label: "This app" },
+            ]}
             value={layer?.id ?? layerId}
             onChange={setLayerId}
           />
           {layer && (
             <span className="path" title={layer.path}>
               <bdi>{layer.path}</bdi>
+            </span>
+          )}
+          {layerId === "app" && (
+            <span className="path" title={app.path}>
+              <bdi>{app.path}</bdi>
             </span>
           )}
           {layer && !layer.exists && <span className="origin new-file">created when you save</span>}
@@ -330,7 +355,12 @@ export function App() {
           onDiscard={discard}
         />
       )}
+      {area === "models" && <ModelsView state={library} />}
+      {configuring && layerId === "app" && (
+        <AppSettings project={project} onOpen={(folder) => void openProject(folder)} />
+      )}
     </div>
+    </SettingsProvider>
   );
 }
 

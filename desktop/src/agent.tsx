@@ -12,6 +12,7 @@ import {
   listSessions,
   sendPrompt,
   setMode,
+  setModel,
   startAgent,
   stopAgent,
   undoChange,
@@ -100,6 +101,10 @@ export function useAgent() {
     );
   }, []);
 
+  const showModel = useCallback((model: string) => {
+    setStatus((current) => (current.state === "ready" ? { ...current, model } : current));
+  }, []);
+
   /**
    * Starts the agent. It continues the conversation shown if that is stored, or
    * opens the session `open`; null begins a new one.
@@ -140,6 +145,11 @@ export function useAgent() {
           }
           if (update.sessionUpdate === "current_mode_update") {
             showMode(update.currentModeId);
+            return;
+          }
+          if (update.sessionUpdate === "config_option_update") {
+            const model = update.configOptions.find(({ id }) => id === "model")?.currentValue;
+            if (typeof model === "string") showModel(model);
             return;
           }
         }
@@ -195,7 +205,7 @@ export function useAgent() {
             ],
       );
     },
-    [flush, showMode, update],
+    [flush, showMode, showModel, update],
   );
 
   const stop = useCallback(async () => {
@@ -255,6 +265,11 @@ export function useAgent() {
       }
     },
     [note, showMode],
+  );
+
+  const changeModel = useCallback(
+    (model: string) => update(setModel(model), showModel),
+    [showModel, update],
   );
 
   const addFiles = useCallback(
@@ -330,6 +345,7 @@ export function useAgent() {
     cancel,
     decide,
     changeMode,
+    changeModel,
     clear,
     configChanged,
   };

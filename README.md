@@ -268,6 +268,37 @@ and prompt reminders. It is not the full upstream settings catalogue. For unreco
 edit format defaults to `whole`. The selected model also writes commit messages and summarizes long
 chat histories; there is no separate weak model, so persuader needs only one model (and one server).
 
+### Model library: provider profiles, own models and prices
+
+`models.json` next to the user config holds what the terminal and the
+[desktop app](desktop/README.md) share about models. The app's page "Models" edits it, or you do; it is
+JSON with comments:
+
+```jsonc
+{
+    "profiles": {
+        "work": {
+            "name": "OpenAI at work",
+            "provider": "openai",
+            "api_key_env": "WORK_OPENAI_KEY",
+        },
+        "box": { "provider": "openai", "base_url": "http://192.168.0.10:1234/v1" },
+    },
+    "models": {
+        "box/qwen3-coder-30b": { "context_window": 65536, "input_price": 0, "output_price": 0 },
+    },
+}
+```
+
+- A profile is a provider with its own account or server. Its id is the prefix of its models:
+  `--model work/gpt-5` or `/model box/qwen3-coder-30b`. So several accounts of one provider work next
+  to each other, and `/model` changes between them. The id must not be the name of a provider.
+- `api_key_env` names the environment variable with the API key; the key itself never belongs in this
+  file. Without it the provider's usual variable is used, but not when the profile has a `base_url`, so
+  that a key never goes to another server.
+- `models` describes models that the metadata below does not know, or corrects it: `context_window` and
+  `max_output_tokens` in tokens, `input_price` and `output_price` in USD per million tokens.
+
 ### Model metadata and context window
 
 Like aider, persuader reads model metadata (context window, output limits, prices) from LiteLLM's
@@ -841,6 +872,9 @@ How it behaves:
   session, *Reject*) unless `--yes-always` or `--brave` is on. MCP servers the editor passes along
   (for example the IDE's own MCP server) are connected in addition to `mcp_servers`; a config
   entry with the same name wins.
+- The model of a chat can be changed in editors that support session config options; offered are
+  the configured model and the models described in the
+  [model library](#model-library-provider-profiles-own-models-and-prices). The choice lasts for that chat and changes no config file.
 - The chat modes `code`, `ask` and `architect` are offered as session modes. In architect mode the
   editor asks whether the editor model should implement the plan.
 - In [team mode](#team-mode) every session gets its own team. The members' work shows up as the
@@ -1017,6 +1051,8 @@ accepted but does not currently alter behavior. Run `persuader --help` for the f
 - Memory notes in `.persuader/memory/` (project) and `memory/` next to the user config, see Memory.
 - Documents you add with `/docs add` in `.persuader/docs/` (project) and `docs/` next to the user
   config (global), and the vectors of the semantic search in `~/.persuader/rag/`.
+- The model library `models.json` next to the user config, only when you save a profile or model in the
+  desktop app, which also keeps its own settings there (`gui.json`).
 - The LiteLLM model metadata cache in `caches/` next to the user config.
 - Offloaded tool output and chat transcripts in a `persuader-context-*` folder in the system temp
   directory, for the length of the session.
@@ -1035,6 +1071,10 @@ crates/persuader-config/  config files, shared with other frontends
   src/lib.rs       locations, loading and merging (also legacy TOML)
   src/jsonc.rs     JSON with comments and trailing commas
   src/edit.rs      changes single values and keeps comments
+crates/persuader-models/  what is known about models, shared with other frontends
+  src/library.rs   `models.json`: provider profiles, own models and prices
+  src/info.rs      LiteLLM's model database: download, cache, lookup
+  src/alias.rs     model aliases such as `sonnet`
 src/
   main.rs          entry point: startup wiring, interactive loop, follow-ups
   acp/             Agent Client Protocol mode (`--acp`) for editors

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { classes } from "../classes.ts";
 
 export interface TypeaheadOption {
   value: string;
@@ -51,8 +52,11 @@ export interface TypeaheadProps {
   describedBy?: string;
   /** The value is wrong; the reason belongs into the hint. */
   invalid?: boolean;
+  disabled?: boolean;
   onFocus?: () => void;
   onChange: (value: string) => void;
+  /** Opens the list above the field, for a field at the bottom of the window. */
+  above?: boolean;
   labels?: Partial<TypeaheadLabels>;
 }
 
@@ -105,6 +109,7 @@ export function Typeahead(props: TypeaheadProps) {
         aria-activedescendant={expanded && visible[marked] ? `${id}-${marked}` : undefined}
         aria-describedby={describedBy}
         aria-invalid={props.invalid || undefined}
+        disabled={props.disabled}
         autoComplete="off"
         spellCheck={false}
         placeholder={placeholder}
@@ -147,7 +152,7 @@ export function Typeahead(props: TypeaheadProps) {
       />
       {expanded && (
         <div
-          className="g-typeahead__popup"
+          className={classes("g-typeahead__popup", props.above && "g-typeahead__popup--above")}
           // The field keeps the focus, also when the list is scrolled.
           onMouseDown={(event) => event.preventDefault()}
         >

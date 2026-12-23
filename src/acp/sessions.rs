@@ -178,6 +178,11 @@ impl Stored {
             .collect();
     }
 
+    /// The model that was chosen for this session.
+    pub fn model(&self) -> Option<String> {
+        self.state["model"].as_str().map(str::to_string)
+    }
+
     /// The number the next tool call id starts from.
     pub fn next_tool_call(&self) -> u64 {
         self.state["nextToolCall"].as_u64().unwrap_or(0)
@@ -281,8 +286,16 @@ impl Recorder {
         *lock(&self.store) = None;
     }
 
-    /// Writes the session if anything was said in it.
-    pub fn save(&self, id: &str, cwd: &Path, coder: &Coder, next_tool_call: u64) -> Result<()> {
+    /// Writes the session if anything was said in it. The model is stored only
+    /// if it is not the default: others follow the config.
+    pub fn save(
+        &self,
+        id: &str,
+        cwd: &Path,
+        coder: &Coder,
+        default_model: &str,
+        next_tool_call: u64,
+    ) -> Result<()> {
         let store = lock(&self.store);
         let Some(store) = store.as_ref() else {
             return Ok(());
@@ -335,6 +348,7 @@ impl Recorder {
             .collect();
         let state = json!({
             "mode": coder.chat_mode,
+            "model": Some(&coder.model.name).filter(|model| *model != default_model),
             "files": files,
             "messages": messages,
             "nextToolCall": next_tool_call,
@@ -416,7 +430,7 @@ mod tests {
             Box::new(crate::llm::MockBackend::new(Vec::<String>::new())),
             None,
         );
-        recorder.save("a", temp.path(), &coder, 0).unwrap();
+        recorder.save("a", temp.path(), &coder, "", 0).unwrap();
         let stored = store.load("a").unwrap().unwrap();
         assert_eq!(stored.updates.len(), 2);
         // The title is still the one of the first message.

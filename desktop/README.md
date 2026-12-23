@@ -50,6 +50,18 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Offers the slash commands of the terminal when a message starts with `/`, except `/run`, `/test`,
   `/git`, `/brave` and `/exit`. Enter or Tab completes the name, Enter then sends it.
 
+- "Models" lists the models of the configured provider, of the Claude Code CLI and of your provider
+  profiles with context window and prices. Profiles, own models and prices are stored in `models.json`
+  and work in the terminal, too (see the [README](../README.md#model-library-provider-profiles-own-models-and-prices)).
+  A profile names the environment variable with its API key, never the key. Stars mark favorites, and
+  hidden models are not offered in the chat.
+
+- The model next to the message field changes the model of this chat only, not the config.
+
+- Its own settings (appearance, open project, favorite and hidden models) are in `gui.json` next to the
+  user config; "Settings" > "This app" shows them. What the agent does stays in the config files that
+  the terminal reads, too.
+
 - Asks before the agent calls an external tool. "Always allow" lasts until the agent stops; without a
   decision the tool does not run. `yes-always` and `brave` in the config switch the questions off.
 

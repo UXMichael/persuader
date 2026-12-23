@@ -12,9 +12,9 @@ runs as an ACP agent for editors, uses language servers, keeps memory notes acro
 code and documents semantically (RAG) and has a team mode with several agents.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
-- The root crate is binary only (**no lib target**). Workspace members: the library
-  `crates/persuader-config` (config files) and `desktop/src-tauri`, the Tauri desktop app that shares
-  it. The app is not a default member: plain `cargo build`/`test` skip it.
+- The root crate is binary only (**no lib target**). Workspace members: the libraries
+  `crates/persuader-config` (config files) and `crates/persuader-models` (model library), and
+  `desktop/src-tauri`, the Tauri desktop app that shares them. The app is not a default member: plain `cargo build`/`test` skip it.
 - JavaScript: a pnpm workspace (`pnpm-workspace.yaml`, one lockfile in the root) of `desktop` and
   `packages/glut`, the component library `@uxmichael/glut` that other applications can use, too.
 - LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
@@ -33,7 +33,7 @@ code and documents semantically (RAG) and has a team mode with several agents.
 
 ```sh
 cargo build                      # debug build -> target/debug/persuader(.exe)
-cargo test                       # all unit tests of both crates (~270, live tests are #[ignore]d)
+cargo test                       # all unit tests of the CLI and the libraries (~270, live tests are #[ignore]d)
 cargo test -p persuader-config   # only the config crate (seconds)
 cargo test editblock             # filter by name
 cargo clippy                     # lint
@@ -51,7 +51,7 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
   Runtime from `cdn.pyke.io` at build time, which the proxy may block. Then use
   `cargo build --no-default-features` (same for `test`/`clippy`); code behind
   `#[cfg(feature = "embeddings")]` is not compiled there, so say so when you could not build it.
-- `cargo test --lib` covers only `persuader-config`; `cargo test --test <x>` does not apply (no
+- `cargo test --lib` covers only the library crates; `cargo test --test <x>` does not apply (no
   `tests/` dir).
 - `cargo live-test` also runs `live_lsp_*` (rust-analyzer, TypeScript, pyright; skipped when a server
   is not installed).
@@ -70,6 +70,10 @@ crates/persuader-config/
                       config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
                       (`update_file`: changes single values and keeps the user's comments)
+crates/persuader-models/
+                      what CLI and app know about models: library.rs (`models.json`: provider profiles,
+                      own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
+                      download/cache/lookup), alias.rs (model aliases)
 desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
                       src/: config.ts (schema, diff), validation.ts (Zod schema built from the
                       JSON Schema, rules across keys), fields.tsx (form generated from
@@ -77,10 +81,13 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       sections.ts (pages by topic), App.tsx; agent.tsx (agent state), chat.ts
                       (events -> conversation), ChatView.tsx (model output is untrusted: no raw
                       HTML, no images, links only in the browser),
+                      ModelsView.tsx + library.tsx (page "Models", model of a chat), settings.tsx (the
+                      app's own settings), testing.ts (stand-in for the tests);
                       Setup.tsx (is the folder a project? stepper that creates its config);
                       SidePanel.tsx (tabs: files in the chat, undo, chats), KnowledgeView.tsx (notes, documents);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
-                      from liter-llm, for the settings only), agent.rs (runs
+                      from liter-llm, for settings and library), library.rs (`models.json` and the models of
+                      all sources), settings.rs (`gui.json`), agent.rs (runs
                       `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
                       through `persuader --acp`, never around it
 packages/glut/        component library of the design system "Glut" (React, `@uxmichael/glut`), also for
@@ -92,6 +99,7 @@ src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs
                       their own Coder, editor approval, `CoderObserver` updates; files.rs: extension
                       methods `_persuader/files/*` (files in the chat); undo.rs: `_persuader/undo/*`;
                       commands.rs: slash commands as ACP commands;
+                      options.rs: mode and model of a session as ACP config options;
                       knowledge.rs: `_persuader/memory/*`, `_persuader/docs/*`;
                       sessions.rs: stored sessions (`session/list`, `load`, `delete`);
                       tests in tests.rs
@@ -202,7 +210,10 @@ DEVELOP.md            longer build/run/debug guide for humans
 - **Config precedence:** CLI > env vars > project `.persuader.conf.json` (cwd beats git root, or
   `--config`) > user default config. The `llm` object is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.
-- **New model alias/settings:** `src/llm/models.rs` and the model table in `README.md`.
+- **App settings:** only what the terminal has no use for goes into `gui.json`
+  (`desktop/src-tauri/src/settings.rs`); everything about the agent stays in the shared config files
+  and `models.json`. `models.json` never holds an API key, only the name of its environment variable.
+- **New model alias/settings:** `crates/persuader-models/src/alias.rs`, `src/llm/models.rs` and the model table in `README.md`.
 - **New slash command:** `src/cli/commands.rs`: the handler and an entry in `COMMANDS` (`/help`,
   completion, ACP), and the README command table. Handlers in `run_command` also run in ACP mode;
   what needs a terminal goes into `handle_command` and is marked `terminal`.

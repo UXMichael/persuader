@@ -278,9 +278,12 @@ async fn run() -> Result<()> {
         args.lazy,
         args.overeager,
     );
-    let (api_key, api_base) = args.credentials();
-    let api_key_configured = api_key.is_some();
     let llm_config = args.llm_config();
+    // A model of a profile in the model library has its own server and key.
+    let routed = llm::route(&settings.name, &llm_config);
+    let api_key_configured = routed
+        .as_ref()
+        .is_ok_and(|(_, config)| config.api_key.is_some());
     // Only the interactive terminal greets with the logo: one-shot output is
     // often piped, and in ACP mode stdout belongs to the protocol.
     if !args.acp && !args.gui && args.message.is_none() && args.pretty {
@@ -308,24 +311,21 @@ async fn run() -> Result<()> {
             &format!(
                 "Connecting to LLM {} at {}...",
                 settings.name,
-                connection::target(&settings.name, api_base.as_deref())
+                match &routed {
+                    Ok((model, config)) => connection::target(model, config.base_url.as_deref()),
+                    Err(_) => connection::target(&settings.name, None),
+                }
             ),
             args.pretty,
         );
-        Some(connection::check_connection(&llm_config, &settings.name).await)
+        Some(match &routed {
+            Ok((model, config)) => connection::check_connection(config, model).await,
+            Err(error) => Err(format!("{error:#}")),
+        })
     };
     let provider_context = match &connection {
-        // The Claude Code CLI is no HTTP server to ask; model metadata applies.
-        _ if uses_claude_cli => None,
         Some(Err(_)) => None,
-        _ => {
-            model_info::query_provider_context_window(
-                &settings.name,
-                api_base.as_deref(),
-                api_key.as_deref(),
-            )
-            .await
-        }
+        _ => llm::served_context_window(&settings.name, &llm_config).await,
     };
     if let Some(size) = provider_context {
         settings.context_window = size;

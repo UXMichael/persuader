@@ -5,9 +5,19 @@ import appIcon from "../app-icon.svg?raw";
 import * as api from "./api";
 import { App } from "./App";
 import type { JsonObject } from "./config";
+import { startWith } from "./testing";
 
 vi.mock("./api", () => ({
   loadConfig: vi.fn(),
+  loadSettings: vi.fn(),
+  changeSettings: vi.fn(),
+  loadLibrary: vi.fn(),
+  libraryModels: vi.fn(),
+  saveProfile: vi.fn(),
+  deleteProfile: vi.fn(),
+  saveModel: vi.fn(() => Promise.resolve()),
+  deleteModel: vi.fn(() => Promise.resolve()),
+  setModel: vi.fn(),
   saveConfig: vi.fn(),
   listProviders: vi.fn(() => Promise.resolve([{ name: "openai", label: "OpenAI" }])),
   listModels: vi.fn(() => Promise.resolve(["gpt-a", "gpt-b"])),
@@ -54,8 +64,8 @@ const layer = (id: api.LayerId, values: JsonObject): api.Layer => ({
 const user = userEvent.setup();
 
 beforeEach(() => {
-  localStorage.clear();
   vi.clearAllMocks();
+  startWith();
   vi.mocked(api.chatFiles).mockResolvedValue([]);
   vi.mocked(api.lastChange).mockResolvedValue(null);
   vi.mocked(api.listSessions).mockResolvedValue([]);
@@ -63,12 +73,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 /** Renders the app with these files; saving returns them unchanged. */
-async function open(layers: api.Layer[], environment: string[] = []) {
-  if (layers.length > 1) localStorage.setItem("persuader.project", "/project");
+async function open(layers: api.Layer[], environment: string[] = [], more: Partial<api.Settings> = {}) {
+  if (layers.length > 1) startWith({ project: "/project", ...more });
   vi.mocked(api.loadConfig).mockResolvedValue({ layers, repository: null, environment });
   vi.mocked(api.saveConfig).mockResolvedValue({ layers, repository: null, environment });
   render(<App />);
-  if (layers.length > 1) await go(/^Settings/);
+  if (layers.length > 1) await user.click(await screen.findByRole("button", { name: /^Settings/ }));
   await screen.findByRole("button", { name: "User config" });
 }
 
@@ -80,6 +90,7 @@ const info: api.AgentInfo = {
   docs: true,
   sessions: true,
   sessionId: "new-1",
+  model: "openai/gpt-a",
   modes: {
     currentModeId: "code",
     availableModes: [
@@ -92,8 +103,8 @@ const info: api.AgentInfo = {
 const openTab = async (name: RegExp) => user.click(await screen.findByRole("tab", { name }));
 
 /** Opens a project, starts its agent and returns a way to send its events. */
-async function chat() {
-  await open([layer("user", {}), layer("project", {})]);
+async function chat(more: Partial<api.Settings> = {}) {
+  await open([layer("user", {}), layer("project", {})], [], more);
   await go("Chat");
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("Start agent");
@@ -349,14 +360,14 @@ test("a failed save keeps the changes and shows the reason", async () => {
 });
 
 test("a remembered project that is gone falls back to the user config", async () => {
-  localStorage.setItem("persuader.project", "/gone");
+  startWith({ project: "/gone" });
   vi.mocked(api.loadConfig).mockImplementation((project) =>
     project ? Promise.reject("no folder") : Promise.resolve({ layers: [layer("user", {})], repository: null, environment: [] }),
   );
   render(<App />);
   await screen.findByRole("button", { name: "User config" });
   expect(screen.getByText("No project open")).toBeTruthy();
-  expect(localStorage.getItem("persuader.project")).toBeNull();
+  expect(api.changeSettings).toHaveBeenCalledWith({ kind: "openProject", path: null });
 });
 
 test("the agent starts on request and offers a restart after a config change", async () => {
@@ -573,8 +584,9 @@ test("the side panel collapses, keeps its state and stays collapsed", async () =
   );
 
   await user.click(toggle());
+  expect(api.changeSettings).toHaveBeenLastCalledWith({ kind: "collapseSidePanel", on: true });
   cleanup();
-  await chat();
+  await chat({ sidePanelCollapsed: true });
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
 });
 
@@ -795,4 +807,19 @@ test("a chat that cannot be opened does not block the next start", async () => {
   await go("Start agent");
   await screen.findByText("running");
   expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+});
+
+test("the model is changed for the open chat, also by a command", async () => {
+  vi.mocked(api.loadLibrary).mockResolvedValue({ path: "", sources: [], error: null });
+  const report = await chat({ favoriteModels: ["work/b"] });
+  const picker = screen.getByRole<HTMLInputElement>("combobox", { name: "Model" });
+  expect(picker.value).toBe("openai/gpt-a");
+  vi.mocked(api.setModel).mockResolvedValue("work/b");
+  await user.click(picker);
+  await user.click(await screen.findByRole("option", { name: /work\/b/ }));
+  expect(api.setModel).toHaveBeenCalledWith("work/b");
+  await waitFor(() => expect(picker.value).toBe("work/b"));
+  const configOptions = [{ id: "model", currentValue: "work/c" }];
+  report({ type: "update", update: { sessionUpdate: "config_option_update", configOptions } });
+  expect(picker.value).toBe("work/c");
 });

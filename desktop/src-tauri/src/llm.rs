@@ -57,7 +57,7 @@ pub async fn list_models(mut config: LlmConfig, main: bool) -> Result<Option<Vec
     models(config).await
 }
 
-async fn models(mut config: LlmConfig) -> Result<Option<Vec<String>>, String> {
+pub async fn models(mut config: LlmConfig) -> Result<Option<Vec<String>>, String> {
     config.max_retries = Some(0);
     config.connect_timeout_secs = Some(CONNECT_TIMEOUT_SECS);
     let hint = config.model_hint.clone().unwrap_or(config.model.clone());

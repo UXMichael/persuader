@@ -17,7 +17,8 @@
 //!   addition to `[mcp_servers]` from the config (config entries win on a
 //!   name clash).
 //! - The chat modes `code`, `ask` and `architect` are offered as session
-//!   modes. In architect mode the editor is asked whether the editor model
+//!   modes, the model and the mode as config options ([`options`]).
+//!   In architect mode the editor is asked whether the editor model
 //!   should implement the plan.
 //! - Slash commands that need no terminal are announced with
 //!   `available_commands_update` and arrive as a prompt `/name arguments`
@@ -36,6 +37,7 @@
 mod commands;
 mod files;
 mod knowledge;
+mod options;
 mod rpc;
 mod sessions;
 mod undo;
@@ -57,6 +59,7 @@ use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::repo::GitRepo;
 use crate::tools::{TOOL_DECLINED, ToolApprover};
 use crate::utils::model_path;
+use persuader_models::library::Library;
 use rpc::{Connection, METHOD_NOT_FOUND, RESOURCE_NOT_FOUND, RpcError};
 use sessions::{Recorder, Store, Stored};
 
@@ -105,6 +108,14 @@ pub trait SessionFactory {
     /// Whether external tool calls run without asking (`--yes-always`, `--brave`).
     fn auto_approve(&self) -> bool;
     fn api_key_configured(&self) -> bool;
+    /// Changes the model for the rest of the session.
+    async fn switch_model(&self, coder: &mut Coder, model: &str) {
+        coder.model = ModelSettings::from_name(model, Some(&coder.model.edit_format));
+    }
+    /// The user's model library.
+    fn library(&self) -> Library {
+        Library::default()
+    }
     /// Where sessions are stored; `None` does not store them.
     fn sessions_dir(&self) -> Option<PathBuf> {
         None
@@ -175,6 +186,33 @@ impl SessionFactory for AgentSetup {
         self.api_key_configured
     }
 
+    async fn switch_model(&self, coder: &mut Coder, model: &str) {
+        let args = &self.args;
+        let mut settings = ModelSettings::from_name_with_options(
+            model,
+            args.edit_format.as_deref(),
+            args.editor_model.as_deref(),
+            args.editor_edit_format.as_deref(),
+            args.lazy,
+            args.overeager,
+        );
+        // The metadata was read at startup; the app may have added the model since.
+        let own = self.library().models.get(&settings.name).cloned();
+        let own = own.and_then(|model| usize::try_from(model.context_window?).ok());
+        let served = crate::llm::served_context_window(&settings.name, &self.llm_config).await;
+        if let Some(size) = served.or(own) {
+            settings.context_window = size;
+        }
+        coder.model = settings;
+    }
+
+    fn library(&self) -> Library {
+        Library::load_user().unwrap_or_else(|error| {
+            eprintln!("Warning: {error:#}");
+            Library::default()
+        })
+    }
+
     fn sessions_dir(&self) -> Option<PathBuf> {
         Some(crate::context::embeddings::state_dir()?.join("sessions"))
     }
@@ -188,9 +226,15 @@ pub async fn serve_stdio(setup: AgentSetup) -> Result<()> {
 struct Session {
     coder: Coder,
     updates: Arc<SessionUpdates>,
+    /// The model of the config, in team mode that of the lead.
+    default_model: String,
 }
 
 impl Session {
+    fn options(&self, factory: &dyn SessionFactory) -> Value {
+        options::state(&self.coder, &self.default_model, factory)
+    }
+
     /// Stores the session; a failure must not end the conversation.
     fn save(&self) {
         let updates = &self.updates;
@@ -199,6 +243,7 @@ impl Session {
             &updates.session_id,
             &updates.root,
             &self.coder,
+            &self.default_model,
             next_tool_call,
         ) {
             eprintln!("Warning: {error:#}");
@@ -236,6 +281,7 @@ where
                         let result = json!({
                             "sessionId": id,
                             "modes": modes_state(&session.coder.chat_mode),
+                            "configOptions": session.options(factory),
                         });
                         sessions.insert(id, session);
                         result
@@ -252,7 +298,10 @@ where
                         .map(|session| {
                             session.updates.replay();
                             opened = Some(Arc::clone(&session.updates));
-                            let result = json!({"modes": modes_state(&session.coder.chat_mode)});
+                            let result = json!({
+                                "modes": modes_state(&session.coder.chat_mode),
+                                "configOptions": session.options(factory),
+                            });
                             sessions.insert(id, session);
                             result
                         })
@@ -283,10 +332,27 @@ where
                     Err(RpcError::invalid_params(format!("unknown mode `{mode}`")))
                 }
             }),
+            "session/set_config_option" => match session_for(&mut sessions, params) {
+                Ok(session) => options::set(&mut session.coder, params, factory)
+                    .await
+                    .map(|()| json!({"configOptions": session.options(factory)})),
+                Err(error) => Err(error),
+            },
             "session/prompt" => match session_for(&mut sessions, params) {
                 Ok(session) => {
                     let cancelled = request.cancelled.take();
-                    prompt(session, params, cancelled, factory.api_key_configured()).await
+                    let state = |coder: &Coder| (coder.chat_mode.clone(), coder.model.name.clone());
+                    let before = state(&session.coder);
+                    let result =
+                        prompt(session, params, cancelled, factory.api_key_configured()).await;
+                    // The message was a command such as `/model`.
+                    if state(&session.coder) != before {
+                        session.updates.update(json!({
+                            "sessionUpdate": "config_option_update",
+                            "configOptions": session.options(factory),
+                        }));
+                    }
+                    result
                 }
                 Err(error) => Err(error),
             },
@@ -310,6 +376,7 @@ where
         // These change what is stored; a prompt has stored it itself.
         if [
             "session/set_mode",
+            "session/set_config_option",
             "_persuader/files/add",
             "_persuader/files/drop",
             "_persuader/undo/run",
@@ -431,8 +498,10 @@ async fn open_session(
         .await
         .map_err(|error| RpcError::internal(format!("{error:#}")))?;
     let next_tool_call = stored.as_ref().map_or(0, Stored::next_tool_call);
+    let mut model = None;
     if let Some(stored) = &stored {
         stored.restore(&mut coder);
+        model = stored.model();
     }
     let updates = Arc::new(SessionUpdates {
         connection: Arc::clone(connection),
@@ -450,7 +519,15 @@ async fn open_session(
         .finish(&mut coder)
         .await
         .map_err(|error| RpcError::internal(format!("{error:#}")))?;
-    Ok(Session { coder, updates })
+    let default_model = coder.model.name.clone();
+    if let Some(model) = model {
+        factory.switch_model(&mut coder, &model).await;
+    }
+    Ok(Session {
+        coder,
+        updates,
+        default_model,
+    })
 }
 
 /// Converts the ACP `mcpServers` list into the `[mcp_servers]` config format.
@@ -647,7 +724,7 @@ async fn run_turn(
     input: PromptInput,
     api_key_configured: bool,
 ) -> Result<(), String> {
-    let Session { coder, updates } = session;
+    let Session { coder, updates, .. } = session;
     for file in &input.files {
         coder.add_file(file, false);
     }

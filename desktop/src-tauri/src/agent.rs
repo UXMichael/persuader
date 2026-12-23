@@ -29,6 +29,8 @@ const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Lines of the agent's stderr kept to explain a failure.
 const LOG_LINES: usize = 200;
+/// The session config option with the model.
+const MODEL_OPTION: &str = "model";
 const METHOD_NOT_FOUND: i64 = -32601;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -58,6 +60,8 @@ pub struct AgentInfo {
     version: String,
     /// The ACP `SessionModeState`: the current and the available chat modes.
     modes: Value,
+    /// The model of the session; `None` if this version cannot change it.
+    model: Option<String>,
     /// Whether this version can manage the files in the chat.
     files: bool,
     /// Whether this version can take back its edits.
@@ -407,6 +411,7 @@ impl Agent {
         Ok(AgentInfo {
             version,
             modes: session["modes"].clone(),
+            model: chosen_model(&session["configOptions"]),
             files: extensions["files"] == true,
             undo: extensions["undo"] == true,
             memory: extensions["memory"] == true,
@@ -466,6 +471,15 @@ impl Agent {
         Ok(())
     }
 
+    /// Changes the model of the session and returns the one then in use.
+    async fn set_model(&self, model: &str) -> Result<String, String> {
+        let params =
+            json!({"sessionId": self.session()?, "configId": MODEL_OPTION, "value": model});
+        let result = self.call("session/set_config_option", params).await?;
+        chosen_model(&result["configOptions"])
+            .ok_or_else(|| "persuader did not name the model".to_string())
+    }
+
     /// Calls one of persuader's extensions of ACP, `_persuader/<method>`.
     async fn extension(&self, method: &str, mut params: Value) -> Result<Value, String> {
         params["sessionId"] = json!(self.session()?);
@@ -509,6 +523,15 @@ impl Agent {
             let _ = exited.wait_for(Option::is_some).await;
         }
     }
+}
+
+/// The current value of the model option among ACP `configOptions`.
+fn chosen_model(options: &Value) -> Option<String> {
+    let option = options
+        .as_array()?
+        .iter()
+        .find(|option| option["id"] == MODEL_OPTION)?;
+    option["currentValue"].as_str().map(str::to_string)
 }
 
 /// The version from an `initialize` result if the app can work with it.
@@ -683,6 +706,15 @@ pub async fn answer_permission(
 #[tauri::command]
 pub async fn set_mode(state: tauri::State<'_, AgentState>, mode: String) -> Result<(), String> {
     state.running().await?.set_mode(&mode).await
+}
+
+/// Changes the model for the open chat only.
+#[tauri::command]
+pub async fn set_model(
+    state: tauri::State<'_, AgentState>,
+    model: String,
+) -> Result<String, String> {
+    state.running().await?.set_model(&model).await
 }
 
 /// The files in the chat.
@@ -873,6 +905,10 @@ mod tests {
                     );
                     continue;
                 }
+                "session/set_config_option" => {
+                    json!({"configOptions": [{"id": "mode", "currentValue": "code"},
+                        {"id": "model", "currentValue": request["params"]["value"]}]})
+                }
                 "session/set_mode" if request["params"]["modeId"] != "ask" => {
                     println!(
                         "{}",
@@ -1020,6 +1056,7 @@ mod tests {
         assert_eq!(turn.last().unwrap()["stopReason"], "cancelled");
 
         agent.set_mode("ask").await.unwrap();
+        assert_eq!(agent.set_model("work/x").await.unwrap(), "work/x");
         assert_eq!(agent.set_mode("x").await.unwrap_err(), "unknown mode");
         let added = agent
             .extension("files/add", json!({"paths": ["a"]}))

@@ -945,6 +945,9 @@ async fn sessions_are_listed_continued_and_deleted() {
             let mode = json!({"sessionId": session, "modeId": "ask"});
             client.request(6, "session/set_mode", mode).await;
             client.exchange(6, None).await;
+            let model = json!({"sessionId": session, "configId": "model", "value": "work/gpt"});
+            client.request(7, "session/set_config_option", model).await;
+            client.exchange(7, None).await;
             *stored.lock().unwrap() = session;
         }
     })
@@ -975,6 +978,8 @@ async fn sessions_are_listed_continued_and_deleted() {
         let load = json!({"sessionId": session, "cwd": project, "mcpServers": []});
         let loaded = call("session/load", load.clone()).await;
         assert_eq!(loaded.response["result"]["modes"]["currentModeId"], "ask");
+        let model = &loaded.response["result"]["configOptions"][1];
+        assert_eq!(model["currentValue"], "work/gpt");
         let kinds: Vec<&str> = loaded
             .updates
             .iter()
@@ -1014,4 +1019,45 @@ async fn sessions_are_listed_continued_and_deleted() {
         last.iter()
             .any(|message| message.content == "Rename old\nplease")
     );
+}
+
+#[tokio::test]
+async fn the_model_is_changed_for_the_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let factory = TestSessions::new(Some(Arc::new(MockBackend::new(Vec::<String>::new()))));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client.request(id, method, params).await;
+            client.exchange(id, None).await
+        };
+        let method = "session/set_config_option";
+        let set = json!({"configId": "model", "value": "work/gpt"});
+        let options = call(method, set).await.response["result"]["configOptions"].clone();
+        assert_eq!(options[0]["currentValue"], "code");
+        assert_eq!(options[1]["currentValue"], "work/gpt");
+        // The model of the config can be chosen again.
+        assert_eq!(
+            options[1]["options"][1]["value"],
+            "anthropic/claude-sonnet-4-6"
+        );
+
+        let prompt = json!({"prompt": [{"type": "text", "text": "/model openai/gpt-x"}]});
+        let changed = call("session/prompt", prompt).await;
+        let update = changed.updates_of("config_option_update");
+        assert_eq!(
+            update[0]["configOptions"][1]["currentValue"],
+            "openai/gpt-x"
+        );
+
+        for (option, value) in [("model", " "), ("mode", "yolo"), ("speed", "fast")] {
+            let set = json!({"configId": option, "value": value});
+            let refused = call(method, set).await.response;
+            assert_eq!(refused["error"]["code"], rpc::INVALID_PARAMS);
+        }
+    })
+    .await;
 }

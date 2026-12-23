@@ -26,6 +26,7 @@ import type { Agent } from "./agent";
 import { openLink, type Command, type Permission } from "./api";
 import { visible, type Item, type ToolItem } from "./chat";
 import type { Json } from "./config";
+import { ModelPicker, type LibraryState } from "./library";
 import { SidePanel } from "./SidePanel";
 
 const plugins = [remarkGfm];
@@ -187,9 +188,15 @@ function Approval({ permission, onDecide }: { permission: Permission; onDecide: 
 const completions = (commands: Command[], text: string) =>
   /^\/\S*$/.test(text) ? commands.filter(({ name }) => name.startsWith(text.slice(1))) : [];
 
-export function ChatView(props: { agent: Agent; project: string; hidden: boolean }) {
-  const { agent, project, hidden } = props;
-  const { status, items, busy, permissions, decide, send, cancel, changeMode, commands } = agent;
+export function ChatView(props: {
+  agent: Agent;
+  library: LibraryState;
+  project: string;
+  hidden: boolean;
+}) {
+  const { agent, library, project, hidden } = props;
+  const { status, items, busy, permissions, decide, send, cancel, changeMode, changeModel, commands } =
+    agent;
   const [text, setText] = useState("");
   // The marked command; -1 when Escape closed the list.
   const [marked, setMarked] = useState(0);
@@ -335,6 +342,14 @@ export function ChatView(props: { agent: Agent; project: string; hidden: boolean
                 ))}
               </Select>
             </label>
+          )}
+          {ready && status.model !== null && (
+            <ModelPicker
+              library={library}
+              value={status.model}
+              disabled={busy}
+              onChange={(model) => void changeModel(model)}
+            />
           )}
           {busy ? (
             <Button className="send" onClick={cancel}>
