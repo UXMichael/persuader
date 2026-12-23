@@ -134,10 +134,13 @@ src/team/             team mode (`--team`, config `team`): TeamConfig parsing, m
 src/tools/            Toolbox (toolbox.rs) = built-in tools (approval only where
                       `BuiltinTool::approval` asks) + memory_write (approval)
                       + team_ask (team mode, no approval) + external ToolExecutor (MCP, approval)
+                      approvals.rs: the user's rules (config `approvals`), which come before the
+                      approver; per file, because a project config may only make them stricter
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(): offload.rs
                       (read_offloaded_context), memory.rs (memory_read/memory_search), rag.rs
                       (semantic_search), skill.rs (skill), lsp.rs (lsp_* tools), files.rs (read_file,
-                      find_files, search_text), command.rs (run_command), fetch.rs (fetch_url)
+                      find_files, search_text), edit.rs (edit_file, write_file: only
+                      plan the change, `Coder::edit_with_tool` asks, writes and commits), command.rs (run_command), fetch.rs (fetch_url)
 src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull diagnostics, fake server
                       for tests), config.rs (built-in server list, [lsp_servers]), LspManager (mod.rs):
                       lazy start per language+root, baseline/new_errors around each edit;
@@ -224,7 +227,8 @@ DEVELOP.md            longer build/run/debug guide for humans
   what needs a terminal goes into `handle_command` and is marked `terminal`.
 - **New built-in tool:** implement `BuiltinTool` in `src/tools/builtin/` and list it in `all()`.
   A call that is not local, read-only and safe must return `Approval::Ask` or `Approval::Command`
-  from `approval`, which goes through `ToolApprover`.
+  from `approval`, which goes through `ToolApprover`. A tool that acts on the project also gets an entry
+  in `approvals.tools` of the schema.
 - **Prompts:** the texts live only in `src/prompts/*.txt`. Use them via `prompts::NAME.text()`
   (returns the user's override or the built-in). A new prompt needs a `.txt` file plus a line in
   the `prompts!` list. Never inline prompt text in Rust code, or user overrides stop applying.
@@ -237,8 +241,11 @@ DEVELOP.md            longer build/run/debug guide for humans
 - Never weaken tool-call approval: external (MCP) tools and `memory_write` must ask unless
   `--yes-always` or brave mode is on; the same goes for `fetch_url` and reading private files with
   `read_file`. Suggested shell commands and `run_command` always ask, even with `--yes-always` or in
-  brave mode, and editors get no "Always allow" for them. Memory notes persist into every later session, so a write without approval
+  brave mode, and editors get no "Always allow" for them; only `allow_commands` patterns that the user
+  wrote into their own config let `run_command` run without a question. Memory notes persist into every later session, so a write without approval
   would let injected text from tool results become a permanent instruction.
+- Nothing in a project may loosen `approvals`: its config only tightens them, and edits of files that
+  steer the agent ask in spite of `always` (`steers` in `src/tools/builtin/edit.rs`).
 - Servers of a project's `.mcp.json` start only after the user allowed their exact definition;
   neither `--yes-always`, brave mode nor anything inside the project may answer that question.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
