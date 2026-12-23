@@ -60,3 +60,7 @@ repository applications use `src/` directly, so a change shows up at once; `dist
 packed version.
 
 Charts have styles (`g-chart`) but no component yet.
+
+## License
+
+Copyright 2026 UXMichael. Licensed under the [Apache License, Version 2.0](LICENSE).

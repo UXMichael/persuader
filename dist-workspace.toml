@@ -17,6 +17,8 @@ install-path = "CARGO_HOME"
 hosting = "github"
 # Whether to install an updater program
 install-updater = false
+# Extra files in the archives (README and LICENSE are included by default)
+include = ["THIRD-PARTY-NOTICES.md"]
 # Link the MSVC runtime dynamically: the prebuilt ONNX Runtime (ort) is compiled with /MD and
 # does not link against the static CRT, which is dist's default.
 msvc-crt-static = false
