@@ -1083,3 +1083,8 @@ config/
   persuader.conf.schema.json  JSON Schema of the config
 docs/oauth/        OAuth Client ID Metadata Document of persuader (GitHub Pages)
 ```
+
+## License
+
+Copyright 2026 UXMichael. Licensed under the [Apache License, Version 2.0](LICENSE), like
+[aider](https://github.com/aider-AI/aider), which persuader is a port of.
