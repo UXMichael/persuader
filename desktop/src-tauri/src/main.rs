@@ -7,6 +7,7 @@
 
 mod agent;
 mod config;
+mod llm;
 
 /// Keeps the window on the app's own pages. Model output can contain links;
 /// a foreign page must never load where the app's commands are available.
@@ -48,7 +49,9 @@ fn main() {
             agent::stop_agent,
             agent::undo_change,
             config::load_config,
-            config::save_config
+            config::save_config,
+            llm::list_models,
+            llm::list_providers
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

@@ -3,12 +3,15 @@
 // a lower layer or the default applies.
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import { Button } from "./ui";
+import { ModelFields } from "./model";
 import {
   describe,
   environmentVariable,
   equal,
   isObject,
+  merge,
   resolve,
+  schema,
   type Json,
   type JsonObject,
   type Schema,
@@ -26,15 +29,28 @@ export interface FormContext {
   shared: boolean;
   /** Reports text that is no valid value yet (null: resolved). */
   reportInvalid: (path: string, message: string | null) => void;
+  /** What outside of the `llm` object decides about its model. */
+  llm: LlmContext;
+}
+
+export interface LlmContext {
+  /** `api-key` and `api-base`, which win over `api_key` and `base_url`. */
+  apiKey?: Json;
+  apiBase?: Json;
+  /** Whether the option `model` or its variable wins over `llm.model`. */
+  overridden: boolean;
+  /** Addresses of LLM servers that the saved user config names. */
+  addresses: string[];
 }
 
 export const Form = createContext<FormContext>({
   environment: [],
   shared: false,
   reportInvalid: () => {},
+  llm: { overridden: false, addresses: [] },
 });
 
-interface FieldProps {
+export interface FieldProps {
   name: string;
   path: string;
   node: Schema;
@@ -48,7 +64,7 @@ interface FieldProps {
 const child = (sources: Source[], key: string): Source[] =>
   sources.map(({ label, value }) => ({ label, value: isObject(value) ? value[key] : undefined }));
 
-const firstSet = (sources: Source[]) => sources.find(({ value }) => value !== undefined);
+export const firstSet = (sources: Source[]) => sources.find(({ value }) => value !== undefined);
 
 const isSecret = (name: string) => /^(api[-_]key|secret_access_key|session_token)$/.test(name);
 const mayBeSecret = (name: string) => /key|token|secret|password|authorization|cookie/i.test(name);
@@ -90,20 +106,31 @@ function kindOf(node: Schema): Kind {
   return "json";
 }
 
-/** One key with its label, description, origin and control. */
-export function Field(props: FieldProps) {
-  const { name, path, value, lower, upper, onChange } = props;
-  const node = resolve(props.node);
-  const kind = kindOf(node);
-  const id = useId();
-  const { environment, shared } = useContext(Form);
+const NESTED: Kind[] = ["object", "map", "items", "strings"];
+
+interface FrameProps extends Pick<FieldProps, "name" | "path" | "value" | "lower" | "upper"> {
+  id: string;
+  node: Schema;
+  kind: Kind;
+  /** Replaces the description of the schema. */
+  description?: string;
+  /** What wins over the value besides `upper` and the environment. */
+  overriding?: string;
+  onReset?: () => void;
+  children: ReactNode;
+}
+
+/** The label, origin and description around a control. */
+export function Frame(props: FrameProps) {
+  const { id, name, path, node, kind, value, lower, upper, onReset, children } = props;
+  const { environment } = useContext(Form);
   const inherited = firstSet(lower);
-  const fallback = inherited?.value ?? node.default;
   const variable = environmentVariable(node);
   const overriding =
-    variable && environment.includes(variable) ? variable : firstSet(upper)?.label;
-  const nested = kind === "object" || kind === "map" || kind === "items" || kind === "strings";
-  const secret = isSecret(name);
+    variable && environment.includes(variable)
+      ? variable
+      : (props.overriding ?? firstSet(upper)?.label);
+  const nested = NESTED.includes(kind);
   // Nested values are merged per key; their own fields show the origin.
   const origin = nested
     ? null
@@ -129,13 +156,30 @@ export function Field(props: FieldProps) {
         {!nested && overriding && (
           <span className="overridden">overridden by {overriding}</span>
         )}
-        {!nested && value !== undefined && (
-          <Button aria-label={`Reset ${name}`} variant="ghost" small onClick={() => onChange(undefined)}>Reset</Button>
+        {!nested && value !== undefined && onReset && (
+          <Button aria-label={`Reset ${name}`} variant="ghost" small onClick={onReset}>Reset</Button>
         )}
       </div>
       <p className="description" id={`${id}-description`}>
-        {describe(node)}
+        {props.description ?? describe(node)}
       </p>
+      {children}
+    </div>
+  );
+}
+
+/** One key with its label, description, origin and control. */
+export function Field(props: FieldProps) {
+  const { name, value, lower, onChange } = props;
+  const node = resolve(props.node);
+  const kind = kindOf(node);
+  const id = useId();
+  const { shared } = useContext(Form);
+  const fallback = firstSet(lower)?.value ?? node.default;
+  const secret = isSecret(name);
+
+  return (
+    <Frame {...props} id={id} node={node} kind={kind} onReset={() => onChange(undefined)}>
       <Control
         {...props}
         node={node}
@@ -150,7 +194,7 @@ export function Field(props: FieldProps) {
           the user config for secrets.
         </p>
       )}
-    </div>
+    </Frame>
   );
 }
 
@@ -420,22 +464,35 @@ function setKey(object: Json | undefined, key: string, value: Json | undefined):
 const orUnset = (object: JsonObject) => (Object.keys(object).length > 0 ? object : undefined);
 
 function Properties({ path, node, value, lower, upper, onChange }: ControlProps) {
+  const isLlm = node.properties === schema.$defs?.llm?.properties;
   return (
     <div className="group">
-      {Object.entries(node.properties ?? {}).map(([key, property]) => (
-        <Field
-          key={key}
-          name={key}
-          path={`${path}.${key}`}
-          node={property}
-          value={isObject(value) ? value[key] : undefined}
-          lower={child(lower, key)}
-          upper={child(upper, key)}
-          onChange={(next) => onChange(orUnset(setKey(value, key, next)))}
-        />
-      ))}
+      {Object.entries(node.properties ?? {}).map(([key, property]) => {
+        const props: FieldProps = {
+          name: key,
+          path: `${path}.${key}`,
+          node: property,
+          value: isObject(value) ? value[key] : undefined,
+          lower: child(lower, key),
+          upper: child(upper, key),
+          onChange: (next) => onChange(orUnset(setKey(value, key, next))),
+        };
+        // The provider and the model share one key: `<provider>/<model>`.
+        return isLlm && key === "model" ? (
+          <ModelFields key={key} {...props} llm={effective(value, lower)} main={path === "llm"} />
+        ) : (
+          <Field key={key} {...props} />
+        );
+      })}
     </div>
   );
+}
+
+/** An object with the keys it inherits from the files below. */
+function effective(value: Json | undefined, lower: Source[]): JsonObject {
+  const all = [value, ...lower.map((source) => source.value)].reverse();
+  const merged = all.reduce<Json | undefined>((below, own) => merge(below, own), undefined);
+  return isObject(merged) ? merged : {};
 }
 
 /** Asks for a new, unused name. */
