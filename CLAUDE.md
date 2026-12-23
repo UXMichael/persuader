@@ -38,6 +38,7 @@ cargo clippy                     # lint
 cd desktop && pnpm install && pnpm build && pnpm test   # desktop frontend (type check, tests)
 cargo test -p persuader-desktop  # its Rust side; needs desktop/dist from `pnpm build`
 cd desktop && pnpm tauri dev     # run the desktop app
+cd desktop && pnpm bundle        # installer of the desktop app with the CLI inside
 cargo fmt                        # format
 cargo run -- -m "say hi" --dry-run true --no-git true   # one-shot smoke test
 cargo live-test                  # live tests against local LLMs + IntelliJ MCP (alias in .cargo/config.toml)

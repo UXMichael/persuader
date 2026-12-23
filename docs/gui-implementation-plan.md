@@ -39,8 +39,9 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
    so the app can tell what an older CLI lacks.
 7. **Sessions**: listing, reopening and deleting old ones (done, with ACP's own `session/list`,
    `session/load`, `session/delete`); several at a time.
-8. **Packaging**: the matching CLI bundled as a Tauri sidecar, installers, own release workflow
-   (cargo-dist builds only the CLI), signing.
+8. **Packaging**: the matching CLI bundled as a Tauri sidecar and the Windows installer (done:
+   `pnpm bundle`); macOS and Linux packages, own release workflow (cargo-dist builds only the CLI),
+   signing.
 
 ## Agent process
 

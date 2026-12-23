@@ -52,7 +52,7 @@ cargo run -- src/main.rs src/llm/mod.rs
 cargo run -- -m "add a --verbose flag" src/main.rs
 
 # Verbose output, no git commits, auto-approve tool calls
-cargo run -- -v --no-git -y src/main.rs
+cargo run -- -v true --no-git true -y true src/main.rs
 
 # Release build for performance-sensitive testing
 cargo run --release -- src/main.rs
@@ -61,25 +61,76 @@ cargo run --release -- src/main.rs
 Useful flags for development (all also settable via `PERSUADER_*` env vars):
 
 - `-m, --message <TEXT>` — one-shot mode, then exit.
-- `-v, --verbose` — verbose logging.
-- `--dry-run` — show what would be done without applying.
-- `--no-git` — disable git integration.
-- `-y, --yes-always` — auto-approve tool calls.
-- `--brave` — brave mode: tool calls need no confirmation (toggle with `/brave`).
+- `-v, --verbose true` — verbose logging.
+- `--dry-run true` — show what would be done without applying.
+- `--no-git true` — disable git integration.
+- `-y, --yes-always true` — auto-approve tool calls.
+- `--brave true` — brave mode: tool calls need no confirmation (toggle with `/brave`).
 - `--init-config` — create the default config file and print its path.
 - `--init-prompts` — write the built-in prompts to the user prompt directory for editing.
 - `--prompts-dir <DIR>` — load custom prompt files from `DIR` (see "Editing Prompts").
 - `--model <name>` — pick the model (default: `ollama/qwen2.5-coder:7b`).
 
+## Desktop App
+
+The app in `desktop/` (Tauri 2, React) runs the CLI as a separate process, `persuader --acp`. It uses
+the `persuader` next to its own binary, else the one on the `PATH`. So build the CLI first, and again
+after every change to it. What the app can do is described in `desktop/README.md`.
+
+Prerequisites besides Rust: Node.js, [pnpm](https://pnpm.io) and the
+[system packages of Tauri](https://tauri.app/start/prerequisites/) (on Windows the C++ Build Tools;
+WebView2 is part of Windows 11).
+
+```sh
+cargo build                 # the CLI: target/debug/persuader
+cd desktop
+pnpm install                # once, and after changes to package.json
+pnpm tauri dev              # builds and starts the app; changes to desktop/src show at once
+```
+
+To try the app like a user, without the development server:
+
+```sh
+cd desktop
+pnpm tauri build --debug --no-bundle
+../target/debug/persuader-desktop
+```
+
+(PowerShell: `..\target\debug\persuader-desktop.exe`.) A plain `cargo build -p persuader-desktop` is not
+enough for this, that binary expects the development server.
+
+In the app: **Open project** → choose a folder → **Chat** → **Start agent**. The model comes from
+the config, the same as for the CLI (**Settings**, or `.persuader.conf.json`).
+
+Checks:
+
+```sh
+cd desktop
+pnpm typecheck && pnpm test       # frontend
+pnpm build                        # needed once before the next line
+cargo test -p persuader-desktop   # its Rust side
+```
+
+### Installer
+
+```sh
+cd desktop
+pnpm bundle
+```
+
+This builds the CLI and the app in release mode (several minutes the first time) and packs both. The
+installer is in `target/release/bundle/`, on Windows `nsis/persuader desktop_<version>_x64-setup.exe`.
+It installs for the current user, without administrator rights; the app is then in the start menu as
+"persuader desktop" and is removed in the Windows settings under "Apps". It is not signed, so Windows
+may warn about it.
+
 ## Unit Tests
 
 All tests are `#[cfg(test)]` unit tests inside the binary crate and the library
 `crates/persuader-config` (config files; `cargo test -p persuader-config` runs only
-those). Test modules of the binary crate exist in:
-`cli/` (`args`, `config`, `commands`, `io`), `llm/` (`mod`, `models`, `model_info`),
-`mcp/` (`mod`, `sse`), `context/` (`mod`, `history`), `repo/` (`mod`, `map`),
-`prompts.rs`, `utils.rs`, and `coders/` (`tests.rs` for the `Coder` loop, plus
-`editblock`, `shell`, `udiff`, `wholefile`).
+those). They live next to the code in `#[cfg(test)] mod tests`; larger ones have a file of
+their own: `src/coders/tests.rs` (the `Coder` loop), `src/acp/tests.rs` (editors and the desktop
+app) and `src/team/tests.rs`. The desktop app is not covered, see "Desktop App".
 Some are async (`#[tokio::test]`); the dev-dependency `tempfile` backs the
 filesystem-based tests.
 
@@ -257,4 +308,4 @@ cargo test <name> -- --nocapture   # single test with output
 5. **Isolated config testing:** set `PERSUADER_RUST_CONFIG_DIR` to a scratch
    directory so you never touch your real `.persuader.conf.json`.
 6. **One-shot smoke tests** without a terminal session:
-   `cargo run -- -m "say hi" --dry-run --no-git`.
+   `cargo run -- -m "say hi" --dry-run true --no-git true`.
