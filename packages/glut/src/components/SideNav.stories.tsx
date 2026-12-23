@@ -32,3 +32,14 @@ export const WithErrors: StoryObj<typeof meta> = {
     ],
   },
 };
+/** With many sections, headings order them by topic. */
+export const Grouped: StoryObj<typeof meta> = {
+  args: {
+    items: [
+      { value: "Model", label: "Model", group: "Models" },
+      { value: "Requests", label: "Requests", group: "Models" },
+      { value: "Git", label: "Git", group: "Project" },
+      { value: "Approvals", label: "Approvals", group: "Project", errors: 1 },
+    ],
+  },
+};

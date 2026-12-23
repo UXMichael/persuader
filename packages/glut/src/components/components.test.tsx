@@ -1,5 +1,6 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   Button,
@@ -12,6 +13,8 @@ import {
   SideNav,
   SidePanel,
   Stepper,
+  TabPanel,
+  Tabs,
   Typeahead,
 } from "../index.ts";
 
@@ -128,4 +131,43 @@ test("the side navigation counts the mistakes of a section", () => {
   ];
   render(<SideNav items={items} value="a" onChange={() => {}} />);
   expect(screen.getAllByRole("img").map((count) => count.getAttribute("aria-label"))).toEqual(["2 errors"]);
+});
+
+test("the side navigation names the topics of its sections", () => {
+  const items = [
+    { value: "a", label: "A", group: "One" },
+    { value: "b", label: "B", group: "One" },
+    { value: "c", label: "C", group: "Two" },
+  ];
+  render(<SideNav items={items} value="a" onChange={() => {}} />);
+  expect(screen.getByRole("list", { name: "One" }).textContent).toBe("AB");
+  expect(screen.getByRole("list", { name: "Two" }).textContent).toBe("C");
+});
+
+test("tabs are changed with the arrow keys and keep hidden content", async () => {
+  function Example() {
+    const [tab, setTab] = useState("a");
+    const items = ["a", "b", "c"].map((value) => ({ value, label: value, count: value === "a" ? 2 : 0 }));
+    return (
+      <>
+        <Tabs id="t" label="View" items={items} value={tab} onChange={setTab} />
+        {items.map(({ value }) => (
+          <TabPanel key={value} tabs="t" value={value} current={tab}>
+            <input defaultValue={value} />
+          </TabPanel>
+        ))}
+      </>
+    );
+  }
+  render(<Example />);
+  const shown = () => screen.getByRole("tabpanel");
+  expect(shown().getAttribute("aria-labelledby")).toBe(screen.getByRole("tab", { name: "a 2" }).id);
+  await user.type(within(shown()).getByRole("textbox"), "x");
+  await user.click(screen.getByRole("tab", { name: "a 2" }));
+  await user.keyboard("{ArrowLeft}");
+  const last = screen.getByRole("tab", { selected: true });
+  expect(last.textContent).toBe("c");
+  expect(document.activeElement).toBe(last);
+  await user.keyboard("{Home}");
+  expect(within(shown()).getByRole<HTMLInputElement>("textbox").value).toBe("ax");
 });

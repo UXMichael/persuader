@@ -74,11 +74,11 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       src/: config.ts (schema, diff), validation.ts (Zod schema built from the
                       JSON Schema, rules across keys), fields.tsx (form generated from
                       the schema), model.tsx + providers.ts (provider and model of an `llm` object),
-                      sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
+                      sections.ts (pages by topic), App.tsx; agent.tsx (agent state), chat.ts
                       (events -> conversation), ChatView.tsx (model output is untrusted: no raw
                       HTML, no images, links only in the browser),
                       Setup.tsx (is the folder a project? stepper that creates its config);
-                      SidePanel.tsx (files in the chat, undo, chats), KnowledgeView.tsx (notes, documents);
+                      SidePanel.tsx (tabs: files in the chat, undo, chats), KnowledgeView.tsx (notes, documents);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for the settings only), agent.rs (runs
                       `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
@@ -189,7 +189,7 @@ DEVELOP.md            longer build/run/debug guide for humans
   matching top-level config key works through `config_to_args` in `src/cli/config.rs`, document it in
   `config/persuader.conf.json`, `config/persuader.conf.schema.json` (property with `description`)
   and the options table in `README.md`. The schema tests fail when an option has no schema entry.
-  The desktop app shows it under "Other" unless `desktop/src/sections.ts` puts it in a section.
+  The desktop app shows it under "Other" unless `desktop/src/sections.ts` puts it on a page.
 - **Config checks at startup** (`TeamConfig::parse`, `parse_mcp_config`, `apply_config`, ...): what a
   JSON Schema can express goes into `config/persuader.conf.schema.json` (`pattern` with
   `patternErrorMessage`), rules across keys into `rules` in `desktop/src/validation.ts`, so that the

@@ -1,6 +1,6 @@
-// The side panel. The files in the chat: the model sees their full text and
-// edits those that are not read-only. Below them the last change, to undo it,
-// and the stored chats of the project. It collapses to a narrow bar.
+// The side panel with a tab for each topic. Files: what is in the chat; the model
+// sees the full text and edits what is not read-only. Changes: the last one, to
+// undo it. Chats: the stored ones of the project. It collapses to a narrow bar.
 import {
   Button,
   Checkbox,
@@ -12,6 +12,9 @@ import {
   Input,
   SidePanel as Panel,
   splitPath,
+  TabPanel,
+  Tabs,
+  type TabItem,
 } from "@uxmichael/glut";
 import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "./agent";
@@ -168,7 +171,6 @@ function Files({ agent, project }: { agent: Agent; project: string }) {
   const total = files.reduce((sum, { tokens }) => sum + (tokens ?? 0), 0);
   return (
     <section>
-      <h2>Files in the chat</h2>
       {!status.files ? (
         <p className="origin">
           persuader {status.version} cannot manage them here. Install a newer version.
@@ -203,11 +205,13 @@ function Files({ agent, project }: { agent: Agent; project: string }) {
 
 function LastChange({ agent }: { agent: Agent }) {
   const { change, undo, busy } = agent;
-  if (!change) return null;
+  if (!change) return <p className="origin">No change of this session to undo.</p>;
   return (
     <section>
-      <h2>Last change</h2>
-      {change.commit && <p className="origin">{visible(change.commit.message)}</p>}
+      <p className="origin">
+        {change.files.length === 1 ? "The last change, in 1 file." : `The last change, in ${change.files.length} files.`}
+      </p>
+      {change.commit && <p className="commit">{visible(change.commit.message)}</p>}
       <FileList>
         {change.files.map((path) => (
           <li key={path}>
@@ -228,20 +232,23 @@ function LastChange({ agent }: { agent: Agent }) {
   );
 }
 
+/** The stored chats without the one that is open. */
+const earlierChats = ({ status, chats }: Agent) =>
+  chats.filter(({ sessionId }) => status.state !== "ready" || sessionId !== status.sessionId);
+
 /** Chats shown until "Show all". */
-const RECENT_CHATS = 5;
+const RECENT_CHATS = 10;
 
 const dates = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 
 function Chats({ agent, project }: { agent: Agent; project: string }) {
-  const { status, chats, busy, start, newChat, deleteChat, items } = agent;
+  const { status, busy, start, newChat, deleteChat, items } = agent;
   const [all, setAll] = useState(false);
   if (status.state !== "ready" || !status.sessions) return null;
-  const earlier = chats.filter(({ sessionId }) => sessionId !== status.sessionId);
+  const earlier = earlierChats(agent);
   const shown = all ? earlier : earlier.slice(0, RECENT_CHATS);
   return (
     <section>
-      <h2>Chats</h2>
       <p className="origin">
         {earlier.length === 0 ? "Earlier chats of this project appear here." : "Open one to continue it."}
         {busy && " That is possible after this answer."}
@@ -285,11 +292,27 @@ function Chats({ agent, project }: { agent: Agent; project: string }) {
   );
 }
 
+type Tab = "files" | "changes" | "chats";
+
 const COLLAPSED_KEY = "persuader.side-panel-collapsed";
 
 export function SidePanel({ agent, project }: { agent: Agent; project: string }) {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) !== null);
-  if (agent.status.state !== "ready") return null;
+  const [chosen, setChosen] = useState<Tab>("files");
+  const { status } = agent;
+  if (status.state !== "ready") return null;
+
+  // An older persuader does not know the changes and chats.
+  const tabs: TabItem<Tab>[] = [
+    { value: "files", label: "Files", count: agent.files.length },
+    ...(status.undo
+      ? [{ value: "changes" as const, label: "Changes", count: agent.change?.files.length }]
+      : []),
+    ...(status.sessions
+      ? [{ value: "chats" as const, label: "Chats", count: earlierChats(agent).length }]
+      : []),
+  ];
+  const tab = tabs.some(({ value }) => value === chosen) ? chosen : "files";
 
   const toggle = () => {
     if (collapsed) localStorage.removeItem(COLLAPSED_KEY);
@@ -298,10 +321,25 @@ export function SidePanel({ agent, project }: { agent: Agent; project: string })
   };
 
   return (
-    <Panel title="Project" collapsed={collapsed} onToggle={toggle}>
-      <Files agent={agent} project={project} />
-      <LastChange agent={agent} />
-      <Chats agent={agent} project={project} />
+    <Panel
+      title="Project"
+      collapsed={collapsed}
+      onToggle={toggle}
+      toolbar={<Tabs id="project" label="Project" items={tabs} value={tab} onChange={setChosen} />}
+    >
+      <TabPanel tabs="project" value="files" current={tab}>
+        <Files agent={agent} project={project} />
+      </TabPanel>
+      {status.undo && (
+        <TabPanel tabs="project" value="changes" current={tab}>
+          <LastChange agent={agent} />
+        </TabPanel>
+      )}
+      {status.sessions && (
+        <TabPanel tabs="project" value="chats" current={tab}>
+          <Chats agent={agent} project={project} />
+        </TabPanel>
+      )}
     </Panel>
   );
 }

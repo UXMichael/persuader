@@ -11,8 +11,6 @@ z.config({ jitless: true });
 export interface Problem {
   /** Like the `path` of the fields: `llm.providers[1].name`. */
   path: string;
-  /** The top-level key the problem is in; empty for unknown top-level keys. */
-  key: string;
   message: string;
   /** Nothing is set yet, as in every form that was just opened. */
   missing: boolean;
@@ -262,7 +260,6 @@ export function validate(config: JsonObject, environment: string[] = []): Proble
   return [toZod(schema), rules(environment)].flatMap((type) =>
     (type.safeParse(config).error?.issues ?? []).map(({ path, message }) => ({
       path: format(path),
-      key: String(path[0] ?? ""),
       message,
       missing: valueAt(config, path) === undefined,
     })),

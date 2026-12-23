@@ -20,6 +20,8 @@ export interface SidePanelProps {
   collapsed: boolean;
   onToggle: () => void;
   labels?: Partial<SidePanelLabels>;
+  /** Stays above the content while that scrolls, for example `Tabs`. */
+  toolbar?: ReactNode;
   children: ReactNode;
 }
 
@@ -27,7 +29,7 @@ export interface SidePanelProps {
  * A panel at the right edge that collapses to a narrow bar. The content is only
  * hidden then, so it keeps its state.
  */
-export function SidePanel({ title, collapsed, onToggle, labels, children }: SidePanelProps) {
+export function SidePanel({ title, collapsed, onToggle, labels, toolbar, children }: SidePanelProps) {
   const id = useId();
   const text = { ...LABELS, ...labels };
   return (
@@ -50,6 +52,11 @@ export function SidePanel({ title, collapsed, onToggle, labels, children }: Side
           </Icon>
         </Button>
       </div>
+      {toolbar && (
+        <div className="g-sidepanel__toolbar" hidden={collapsed}>
+          {toolbar}
+        </div>
+      )}
       <div className="g-sidepanel__body" id={id} hidden={collapsed}>
         {children}
       </div>
