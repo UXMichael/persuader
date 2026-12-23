@@ -10,10 +10,12 @@ import {
   Select,
   Textarea,
   Thinking,
+  TodoList,
   type BadgeProps,
 } from "@uxmichael/glut";
 import {
   memo,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,10 +25,11 @@ import {
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Agent } from "./agent";
-import { openLink, type ApprovalRules, type Command, type Permission } from "./api";
+import { openLink, reviewMessage, type ApprovalRules, type Command, type Permission } from "./api";
 import { visible, visibleFile, type Item, type ToolItem } from "./chat";
 import { isObject, type Json } from "./config";
 import { ModelPicker, type LibraryState } from "./library";
+import { ReviewContext, ReviewedDiff, ReviewSummary, useReview } from "./review";
 import { AnswerUsage, SessionUsage } from "./usage";
 import { SidePanel, type ShowChat } from "./SidePanel";
 
@@ -71,9 +74,7 @@ function ToolCall({ item }: { item: ToolItem }) {
   const { title, status, input, output, diffs } = item;
   // A failed edit did not change the file.
   if (diffs.length > 0 && status !== "failed") {
-    return diffs.map(({ path, oldText, newText }) => (
-      <Diff key={path} title={visible(title)} path={path} oldText={oldText} newText={newText} />
-    ));
+    return diffs.map((diff) => <ReviewedDiff key={diff.path} title={visible(title)} diff={diff} />);
   }
   const state = <Badge tone={TOOL_TONE[status]}>{TOOL_STATUS[status] ?? status}</Badge>;
   const hasInput = input !== undefined && input !== null;
@@ -233,6 +234,8 @@ function Question(props: {
 const completions = (commands: Command[], text: string) =>
   /^\/\S*$/.test(text) ? commands.filter(({ name }) => name.startsWith(text.slice(1))) : [];
 
+const TODO_STATUS = { pending: "pending", in_progress: "active", completed: "done" } as const;
+
 export function ChatView(props: {
   agent: Agent;
   library: LibraryState;
@@ -254,6 +257,14 @@ export function ChatView(props: {
   const [marked, setMarked] = useState(0);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const review = useReview();
+  const { clear } = review;
+  // The comments are about changes of the chat that was open.
+  const empty = items.length === 0;
+  useEffect(() => {
+    if (empty) clear();
+  }, [empty, clear]);
+  const composing = useRef(false);
   // Follows the answer until the user scrolls up to read.
   const following = useRef(true);
   const ready = status.state === "ready";
@@ -263,11 +274,32 @@ export function ChatView(props: {
     if (following.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [items, hidden]);
 
-  const submit = () => {
-    if (!ready || busy || text.trim() === "") return;
+  const isCommand = text.trim().startsWith("/");
+  // A command would be plain text among comments, so these wait.
+  const comments = isCommand ? [] : review.drafts;
+  const nothing = text.trim() === "" && comments.length === 0;
+
+  const submit = async () => {
+    if (!ready || busy || nothing || composing.current) return;
     following.current = true;
-    void send(text);
-    edit("");
+    if (comments.length === 0) {
+      void send(text);
+      edit("");
+      return;
+    }
+    composing.current = true;
+    try {
+      const message = await reviewMessage(
+        project,
+        comments.map(({ path, line, removed, code, text }) => ({ path, line, removed, code, text })),
+        text,
+      );
+      review.clear();
+      edit("");
+      void send(message);
+    } finally {
+      composing.current = false;
+    }
   };
 
   const edit = (next: string) => {
@@ -292,13 +324,13 @@ export function ChatView(props: {
       else if ((event.key === "Tab" || event.key === "Enter") && !event.shiftKey && !typed) {
         complete(command);
       } else if (event.key !== "Enter" || event.shiftKey) return;
-      else submit();
+      else void submit();
       event.preventDefault();
       return;
     }
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
-    submit();
+    void submit();
   };
 
   return (
@@ -323,10 +355,12 @@ export function ChatView(props: {
               : "Start the agent to chat about this project."}
           </p>
         )}
-        {items.map((item, index) => (
-          // Items are only added at the end, so the position identifies them.
-          <Message key={index} item={item} />
-        ))}
+        <ReviewContext value={review}>
+          {items.map((item, index) => (
+            // Items are only added at the end, so the position identifies them.
+            <Message key={index} item={item} />
+          ))}
+        </ReviewContext>
         {busy &&
           (permissions.length > 0 ? (
             <p className="origin">Waiting for your decision</p>
@@ -342,11 +376,22 @@ export function ChatView(props: {
           onAddRule={onAddRule}
         />
       )}
+      {agent.todos.length > 0 && (
+        <div className="todos">
+          <TodoList
+            title="Steps"
+            items={agent.todos.map(({ content, status }) => ({
+              text: visible(content),
+              status: TODO_STATUS[status] ?? "pending",
+            }))}
+          />
+        </div>
+      )}
       <form
         className="composer"
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          void submit();
         }}
       >
         {matches.length > 0 && (
@@ -371,6 +416,7 @@ export function ChatView(props: {
             ))}
           </ul>
         )}
+        <ReviewSummary review={review} />
         <Textarea
           ref={field}
           aria-autocomplete="list"
@@ -413,7 +459,7 @@ export function ChatView(props: {
               Stop
             </Button>
           ) : (
-            <Button type="submit" variant="primary" className="send" disabled={!ready || text.trim() === ""}>
+            <Button type="submit" variant="primary" className="send" disabled={!ready || nothing}>
               Send
             </Button>
           )}
