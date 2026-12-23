@@ -172,12 +172,13 @@ function NoteForm(props: {
 }
 
 function NoteEntry(props: {
+  task: string;
   note: Note;
   disabled: boolean;
   onEdit: (note: Note & NoteText) => void;
   onDelete: (note: Note) => void;
 }) {
-  const { note, disabled } = props;
+  const { task, note, disabled } = props;
   const [content, setContent] = useState<NoteText | null>(null);
   const [error, setError] = useState<string | null>(null);
   const name = visible(note.name);
@@ -191,7 +192,7 @@ function NoteEntry(props: {
       onToggle={(event) => {
         if (!event.currentTarget.open) return setContent(null);
         setError(null);
-        readNote(note).then(setContent, (reason) => setError(String(reason)));
+        readNote(task, note).then(setContent, (reason) => setError(String(reason)));
       }}
     >
       <p className="origin">{visible(note.path)}</p>
@@ -222,11 +223,12 @@ function NoteEntry(props: {
 
 /** What both lists need: whether to read them, and whether they can change. */
 interface ListProps {
+  task: string;
   active: boolean;
   busy: boolean;
 }
 
-function Notes({ active, busy }: ListProps) {
+function Notes({ task, active, busy }: ListProps) {
   const [notes, setNotes] = useState<Note[] | null | undefined>(undefined);
   const [found, setFound] = useState<(Found & { notes: Note[] }) | null>(null);
   const [form, setForm] = useState<"new" | (Note & NoteText) | null>(null);
@@ -234,9 +236,9 @@ function Notes({ active, busy }: ListProps) {
   const disabled = busy || running;
 
   const load = useCallback(async () => {
-    setNotes(await listNotes());
+    setNotes(await listNotes(task));
     setFound(null);
-  }, []);
+  }, [task]);
   useEffect(() => {
     if (active && !busy) void run(load);
   }, [active, busy, load, run]);
@@ -262,7 +264,7 @@ function Notes({ active, busy }: ListProps) {
           onSave={async (scope, text) => {
             const name = form === "new" ? null : form.name;
             const saved = await run(async () => {
-              await writeNote(scope, name, text);
+              await writeNote(task, scope, name, text);
               await load();
             });
             if (saved) setForm(null);
@@ -276,7 +278,7 @@ function Notes({ active, busy }: ListProps) {
       <Search
         label="Search notes"
         disabled={disabled}
-        onSearch={(query) => void run(async () => setFound(await searchNotes(query)))}
+        onSearch={(query) => void run(async () => setFound(await searchNotes(task, query)))}
         onReset={found ? () => setFound(null) : undefined}
       />
       {found && <Ranking found={found} count={found.notes.length} />}
@@ -284,6 +286,7 @@ function Notes({ active, busy }: ListProps) {
       <div className="entries">
         {shown.map((note) => (
           <NoteEntry
+            task={task}
             key={`${note.scope}/${note.name}/${note.description}`}
             note={note}
             disabled={disabled}
@@ -291,7 +294,7 @@ function Notes({ active, busy }: ListProps) {
             onDelete={async (note) => {
               if (!(await confirmDelete(visible(note.name)))) return;
               await run(async () => {
-                await deleteNote(note);
+                await deleteNote(task, note);
                 await load();
               });
             }}
@@ -304,14 +307,14 @@ function Notes({ active, busy }: ListProps) {
 
 const size = (bytes: number) => `${Math.ceil(bytes / 1024).toLocaleString("en")} KB`;
 
-function DocumentList({ active, busy }: ListProps) {
+function DocumentList({ task, active, busy }: ListProps) {
   const [list, setList] = useState<Documents | undefined>(undefined);
   const [found, setFound] = useState<(Found & { excerpts: Excerpt[] }) | null>(null);
   const [scope, setScope] = useState<Scope>("project");
   const { running, error, run } = useRequests();
   const disabled = busy || running;
 
-  const load = useCallback(async () => setList(await listDocuments()), []);
+  const load = useCallback(async () => setList(await listDocuments(task)), [task]);
   useEffect(() => {
     if (active && !busy) void run(load);
   }, [active, busy, load, run]);
@@ -324,7 +327,7 @@ function DocumentList({ active, busy }: ListProps) {
     if (!paths) return;
     await run(async () => {
       try {
-        await addDocuments(scope, paths);
+        await addDocuments(task, scope, paths);
       } finally {
         // Some may be copied before one fails.
         await load();
@@ -388,7 +391,7 @@ function DocumentList({ active, busy }: ListProps) {
                     onClick={async () => {
                       if (!(await confirmDelete(name))) return;
                       await run(async () => {
-                        await deleteDocument(document);
+                        await deleteDocument(task, document);
                         await load();
                       });
                     }}
@@ -417,7 +420,7 @@ function DocumentList({ active, busy }: ListProps) {
       <Search
         label="Search documents"
         disabled={disabled}
-        onSearch={(query) => void run(async () => setFound(await searchDocuments(query)))}
+        onSearch={(query) => void run(async () => setFound(await searchDocuments(task, query)))}
         onReset={found ? () => setFound(null) : undefined}
       />
       {running && (
@@ -430,7 +433,7 @@ function DocumentList({ active, busy }: ListProps) {
 
 /** Stays mounted while hidden, so that a half-written note is not lost. */
 export function KnowledgeView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
-  const { status, busy } = agent;
+  const { task, status, busy } = agent;
   const [tab, setTab] = useState<"notes" | "documents">("notes");
   if (status.state !== "ready") {
     return (
@@ -459,10 +462,10 @@ export function KnowledgeView({ agent, hidden }: { agent: Agent; hidden: boolean
       />
       {busy && <p className="origin">They can be searched and changed after this answer.</p>}
       <section aria-label="Notes" hidden={tab !== "notes"}>
-        <Notes active={!hidden && tab === "notes"} busy={busy} />
+        <Notes task={task} active={!hidden && tab === "notes"} busy={busy} />
       </section>
       <section aria-label="Documents" hidden={tab !== "documents"}>
-        <DocumentList active={!hidden && tab === "documents"} busy={busy} />
+        <DocumentList task={task} active={!hidden && tab === "documents"} busy={busy} />
       </section>
     </main>
   );

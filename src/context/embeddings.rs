@@ -18,7 +18,9 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "embeddings")]
+use std::path::PathBuf;
 
 /// Vector cache in each memory directory (ignored by Git, see [`save_cache`]).
 pub const CACHE_FILE: &str = ".embeddings.json";
@@ -34,19 +36,7 @@ pub trait Embedder: Send + Sync {
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>>;
 }
 
-/// persuader's state directory: `PERSUADER_STATE_DIR`, else `~/.persuader`.
-pub fn state_dir() -> Option<PathBuf> {
-    let env = |name: &str| {
-        std::env::var(name)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-    };
-    env("PERSUADER_STATE_DIR").map(PathBuf::from).or_else(|| {
-        env("HOME")
-            .or_else(|| env("USERPROFILE"))
-            .map(|home| PathBuf::from(home).join(".persuader"))
-    })
-}
+pub use persuader_config::state_dir;
 
 /// Directory for downloaded models.
 #[cfg(feature = "embeddings")]

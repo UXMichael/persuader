@@ -268,7 +268,7 @@ impl RagIndex {
         });
         Self::new(
             root.to_path_buf(),
-            Some(root.join(PROJECT_DOCS_DIR)),
+            Some(persuader_config::project_path(root, PROJECT_DOCS_DIR)),
             user_docs,
             cache_file,
         )

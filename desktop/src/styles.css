@@ -116,6 +116,66 @@ body {
   max-height: 200px;
 }
 
+/* Tasks next to each other, one in front */
+
+.workspace,
+.workspace-main,
+.task:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace-main,
+.task:not([hidden]) {
+  flex-direction: column;
+}
+
+/* The settings and models take the room below the agent. */
+.task:not(:has(> :is(.chat, main):not([hidden]))) {
+  flex: none;
+}
+
+.worktree-state {
+  min-width: 0;
+  margin-right: auto;
+}
+
+.worktree-state > .origin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent.worktree > .row > button:last-child {
+  margin-left: 0;
+}
+
+.worktree > .g-notice {
+  margin-top: var(--space-2);
+}
+
+.new-task form {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.new-task legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font: 600 14px/20px var(--font-text);
+}
+
+.new-task fieldset > * + * {
+  margin-top: 0;
+}
+
+/* Below the text of its option, not below the circle. */
+.new-task .description {
+  margin: 0 0 var(--space-3) 24px;
+}
+
 /* Chat */
 
 .chat {
@@ -365,6 +425,7 @@ body {
 }
 
 .targets legend {
+  padding: 0;
   margin-bottom: var(--space-2);
   font: 600 14px/20px var(--font-text);
 }

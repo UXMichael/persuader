@@ -48,21 +48,21 @@ function Path({ path }: { path: string }) {
 }
 
 function Picker({ agent, project, onDone }: { agent: Agent; project: string; onDone: () => void }) {
-  const { files, addFiles, busy } = agent;
+  const { task, files, addFiles, busy } = agent;
   const [paths, setPaths] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
     let current = true;
-    projectFiles().then(
+    projectFiles(task).then(
       (paths) => current && setPaths(paths),
       (reason) => current && setError(String(reason)),
     );
     return () => {
       current = false;
     };
-  }, []);
+  }, [task]);
 
   const matches = useMemo(() => {
     const taken = new Set(files.map(({ path }) => path));
@@ -242,7 +242,11 @@ const RECENT_CHATS = 10;
 
 const dates = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 
-function Chats({ agent, project }: { agent: Agent; project: string }) {
+/** Shows the task that has a chat open, if another one does. */
+export type ShowChat = (session: string) => (() => void) | undefined;
+
+function Chats(props: { agent: Agent; project: string; openElsewhere: ShowChat }) {
+  const { agent, project, openElsewhere } = props;
   const { status, busy, start, newChat, deleteChat, items } = agent;
   const [all, setAll] = useState(false);
   if (status.state !== "ready" || !status.sessions) return null;
@@ -258,6 +262,17 @@ function Chats({ agent, project }: { agent: Agent; project: string }) {
         <FileList>
           {shown.map(({ sessionId, title, updatedAt }) => {
             const name = visible(title ?? "Untitled chat");
+            // Two agents would write over each other's part of the chat.
+            const show = openElsewhere(sessionId);
+            if (show) {
+              return (
+                <li key={sessionId} className="earlier">
+                  <FileOption onClick={show}>
+                    <FileName name={name} detail="Open in another task" />
+                  </FileOption>
+                </li>
+              );
+            }
             return (
               <li key={sessionId} className="earlier">
                 <FileOption disabled={busy} onClick={() => void start(project, sessionId)}>
@@ -295,7 +310,9 @@ function Chats({ agent, project }: { agent: Agent; project: string }) {
 
 type Tab = "files" | "changes" | "chats";
 
-export function SidePanel({ agent, project }: { agent: Agent; project: string }) {
+export function SidePanel(props: { agent: Agent; project: string; openElsewhere: ShowChat }) {
+  const { agent, project, openElsewhere } = props;
+  const tabsId = `project-${agent.task}`;
   const { settings, change } = useSettings();
   const collapsed = settings.sidePanelCollapsed;
   const [chosen, setChosen] = useState<Tab>("files");
@@ -319,19 +336,19 @@ export function SidePanel({ agent, project }: { agent: Agent; project: string })
       title="Project"
       collapsed={collapsed}
       onToggle={() => void change({ kind: "collapseSidePanel", on: !collapsed })}
-      toolbar={<Tabs id="project" label="Project" items={tabs} value={tab} onChange={setChosen} />}
+      toolbar={<Tabs id={tabsId} label="Project" items={tabs} value={tab} onChange={setChosen} />}
     >
-      <TabPanel tabs="project" value="files" current={tab}>
+      <TabPanel tabs={tabsId} value="files" current={tab}>
         <Files agent={agent} project={project} />
       </TabPanel>
       {status.undo && (
-        <TabPanel tabs="project" value="changes" current={tab}>
+        <TabPanel tabs={tabsId} value="changes" current={tab}>
           <LastChange agent={agent} />
         </TabPanel>
       )}
       {status.sessions && (
-        <TabPanel tabs="project" value="chats" current={tab}>
-          <Chats agent={agent} project={project} />
+        <TabPanel tabs={tabsId} value="chats" current={tab}>
+          <Chats agent={agent} project={project} openElsewhere={openElsewhere} />
         </TabPanel>
       )}
     </Panel>

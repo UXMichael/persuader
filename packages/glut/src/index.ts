@@ -71,6 +71,13 @@ export {
   type TabsProps,
 } from "./components/Tabs.tsx";
 export { DataTable, Table, type Column, type DataTableProps, type Sorting } from "./components/Table.tsx";
+export {
+  TaskList,
+  type TaskListGroup,
+  type TaskListItem,
+  type TaskListProps,
+  type TaskState,
+} from "./components/TaskList.tsx";
 export { Thinking, type ThinkingProps } from "./components/Thinking.tsx";
 export {
   matchingOptions,

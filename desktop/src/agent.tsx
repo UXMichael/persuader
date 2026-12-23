@@ -1,5 +1,5 @@
-// The agent process of the open project: its state, the conversation with it
-// and the controls for it.
+// The agent process of a task: its state, the conversation with it and the
+// controls for it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addFiles as addToChat,
@@ -37,9 +37,15 @@ export type AgentStatus =
 /** Streamed text is shown in steps of this many milliseconds. */
 const FLUSH_INTERVAL = 50;
 
-export function useAgent() {
+/**
+ * The agent of `task`; it ends with the component. `revision` changes with the
+ * config, of which a running agent still uses the old one.
+ */
+export function useAgent(task: string, revision: number) {
   const [status, setStatus] = useState<AgentStatus>({ state: "stopped" });
-  const [outdated, setOutdated] = useState(false);
+  const [startedWith, setStartedWith] = useState(revision);
+  const latest = useRef(revision);
+  latest.current = revision;
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [permissions, setPermissions] = useState<Permission[]>([]);
@@ -74,10 +80,12 @@ export function useAgent() {
   );
 
   useEffect(() => {
-    // After a reload of the page an agent of the old page may still run.
-    void stopAgent();
-    return () => window.clearTimeout(timer.current);
-  }, []);
+    return () => {
+      window.clearTimeout(timer.current);
+      attempt.current++;
+      void stopAgent(task);
+    };
+  }, [task]);
 
   /** Shows what a request returns, unless the agent changed meanwhile. */
   const update = useCallback(
@@ -123,7 +131,7 @@ export function useAgent() {
       setChange(null);
       setCommands([]);
       setStatus({ state: "starting" });
-      setOutdated(false);
+      setStartedWith(latest.current);
       const onEvent = (event: AgentEvent) => {
         if (attempt.current !== mine) return;
         if (event.type === "exited") {
@@ -159,16 +167,16 @@ export function useAgent() {
           setBusy(false);
           setPermissions([]);
           // A full context window makes the agent drop files; edits change sizes.
-          if (can.files) void update(chatFiles(), setFiles);
-          if (can.undo) void update(lastChange(), setChange);
-          if (can.sessions) void update(listSessions(project), setChats);
+          if (can.files) void update(chatFiles(task), setFiles);
+          if (can.undo) void update(lastChange(task), setChange);
+          if (can.sessions) void update(listSessions(task, project), setChats);
         } else if (!replaying) {
           timer.current ??= window.setTimeout(flush, FLUSH_INTERVAL);
         }
       };
       let next: AgentStatus;
       try {
-        const info = await startAgent(project, open, onEvent);
+        const info = await startAgent(task, project, open, onEvent);
         // It may have crashed before this result arrived.
         next = crash ? { state: "failed", error: crash } : { state: "ready", ...info };
       } catch (reason) {
@@ -193,8 +201,8 @@ export function useAgent() {
       current.current = next.sessions ? next.sessionId : null;
       can = next;
       // The config can name files, too.
-      if (can.files) void update(chatFiles(), setFiles);
-      if (can.sessions) void update(listSessions(project), setChats);
+      if (can.files) void update(chatFiles(task), setFiles);
+      if (can.sessions) void update(listSessions(task, project), setChats);
       if (open !== null) return;
       setItems((current) =>
         current.length === 0
@@ -205,7 +213,7 @@ export function useAgent() {
             ],
       );
     },
-    [flush, showMode, showModel, update],
+    [flush, showMode, showModel, task, update],
   );
 
   const stop = useCallback(async () => {
@@ -217,8 +225,8 @@ export function useAgent() {
     setChange(null);
     setCommands([]);
     setStatus({ state: "stopped" });
-    await stopAgent();
-  }, [flush]);
+    await stopAgent(task);
+  }, [flush, task]);
 
   const send = useCallback(
     async (text: string) => {
@@ -226,78 +234,78 @@ export function useAgent() {
       setItems((current) => [...current, { kind: "user", text }]);
       setBusy(true);
       try {
-        await sendPrompt(text);
+        await sendPrompt(task, text);
         session.current = current.current;
       } catch (reason) {
         note(String(reason), true);
         setBusy(false);
       }
     },
-    [flush, note],
+    [flush, note, task],
   );
 
   const cancel = useCallback(() => {
     // The backend rejects open requests together with the turn.
     setPermissions([]);
-    void cancelPrompt().catch(() => {});
-  }, []);
+    void cancelPrompt(task).catch(() => {});
+  }, [task]);
 
   const decide = useCallback(
     async ({ id, title }: Permission, option: Permission["options"][number] | null) => {
       setPermissions((current) => current.filter((other) => other.id !== id));
       try {
-        await answerPermission(id, option?.optionId ?? null);
+        await answerPermission(task, id, option?.optionId ?? null);
         note(`${option?.name ?? "Reject"}: ${visible(title)}`);
       } catch (reason) {
         note(String(reason), true);
       }
     },
-    [note],
+    [note, task],
   );
 
   const changeMode = useCallback(
     async (mode: string) => {
       try {
-        await setMode(mode);
+        await setMode(task, mode);
         showMode(mode);
       } catch (reason) {
         note(String(reason), true);
       }
     },
-    [note, showMode],
+    [note, showMode, task],
   );
 
   const changeModel = useCallback(
-    (model: string) => update(setModel(model), showModel),
-    [showModel, update],
+    (model: string) => update(setModel(task, model), showModel),
+    [showModel, task, update],
   );
 
   const addFiles = useCallback(
-    (paths: string[], readOnly: boolean) => update(addToChat(paths, readOnly), setFiles),
-    [update],
+    (paths: string[], readOnly: boolean) => update(addToChat(task, paths, readOnly), setFiles),
+    [task, update],
   );
 
   const dropFiles = useCallback(
-    (paths: string[]) => update(dropFromChat(paths), setFiles),
-    [update],
+    (paths: string[]) => update(dropFromChat(task, paths), setFiles),
+    [task, update],
   );
 
   const undo = useCallback(
     async (undone: Change) => {
       setChange(null);
-      await update(undoChange(undone.id), (next) => {
+      await update(undoChange(task, undone.id), (next) => {
         const commit = undone.commit ? ` (commit ${undone.commit.id.slice(0, 7)})` : "";
         note(`Undone${commit}: ${undone.files.map(visible).join(", ")}`);
         setChange(next);
       });
       // Shows the change again if it could not be undone, and the new sizes.
-      await update(lastChange(), setChange);
-      await update(chatFiles(), setFiles);
+      await update(lastChange(task), setChange);
+      await update(chatFiles(task), setFiles);
     },
-    [note, update],
+    [note, task, update],
   );
 
-  /** Forgets the conversation, for a new one or another project. */
+  /** Forgets the conversation, for a new one. */
   const clear = useCallback(() => {
     session.current = null;
     setItems([]);
@@ -315,18 +323,18 @@ export function useAgent() {
   const deleteChat = useCallback(
     (project: string, id: string) =>
       update(
-        deleteSession(id).then(() => listSessions(project)),
+        deleteSession(task, id).then(() => listSessions(task, project)),
         setChats,
       ),
-    [update],
+    [task, update],
   );
 
-  /** The config changed; a running agent still uses the old one. */
-  const configChanged = useCallback(() => setOutdated(true), []);
-
   return {
+    task,
     status,
-    outdated,
+    /** The stored session a start would continue, or the one that is open. */
+    session: status.state === "ready" ? status.sessionId : session.current,
+    outdated: startedWith !== revision,
     items,
     busy,
     permissions,
@@ -346,8 +354,6 @@ export function useAgent() {
     decide,
     changeMode,
     changeModel,
-    clear,
-    configChanged,
   };
 }
 

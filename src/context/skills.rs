@@ -41,7 +41,7 @@ const MAX_FILE_BYTES: u64 = 1 << 20;
 /// first: `cwd` and its parents up to the Git root. `None` when this is no
 /// persuader project, i.e. neither `cwd` nor the Git root has a config file.
 pub fn project_dirs(cwd: &Path, git_root: Option<&Path>) -> Option<Vec<PathBuf>> {
-    let is_project = |dir: &Path| persuader_config::config_file_in(dir).is_file();
+    let is_project = |dir: &Path| persuader_config::project_config_file(dir).is_file();
     if !is_project(cwd) && !git_root.is_some_and(is_project) {
         return None;
     }

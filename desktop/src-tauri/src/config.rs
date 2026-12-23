@@ -115,9 +115,15 @@ fn locations(user: &Path, project: Option<&Path>) -> Result<Vec<(LayerId, PathBu
     if let Some(project) = project {
         ensure_project(project)?;
         if let Some(root) = git_root(project).filter(|root| *root != project) {
-            locations.push((LayerId::Repository, persuader_config::config_file_in(root)));
+            locations.push((
+                LayerId::Repository,
+                persuader_config::project_config_file(root),
+            ));
         }
-        locations.push((LayerId::Project, persuader_config::config_file_in(project)));
+        locations.push((
+            LayerId::Project,
+            persuader_config::project_config_file(project),
+        ));
     }
     Ok(locations)
 }
