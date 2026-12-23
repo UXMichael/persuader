@@ -7,3 +7,4 @@
 pub mod alias;
 pub mod info;
 pub mod library;
+pub mod price;

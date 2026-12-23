@@ -646,6 +646,7 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         coder.observer = lead.observer.as_ref().map(member_observer);
         coder.lsp = lead.lsp.clone();
         coder.undo_log = lead.undo_log.clone();
+        coder.usage = Arc::clone(&lead.usage);
         coder.memory = lead.memory.clone();
         coder.skills = lead.skills.clone();
         coder.rag = lead.rag.clone();

@@ -123,6 +123,40 @@ const go = (name: string | RegExp) => user.click(screen.getByRole("button", { na
 const field = (path: string) =>
   within(document.querySelector<HTMLElement>(`[data-path="${path}"]`)!);
 
+test("tokens and costs of the answer and the session, and the context", async () => {
+  const report = await chat();
+  expect(screen.queryByRole("meter")).toBeNull();
+  const used = (promptTokens: number, cost: number | null, unpriced = 0): api.Usage => ({
+    requests: 2,
+    promptTokens,
+    completionTokens: 850,
+    cachedTokens: 400,
+    cost,
+    unpriced,
+    estimated: 0,
+  });
+  const usage = (answer: api.Usage, session: api.Usage): api.AgentEvent => ({
+    type: "update",
+    update: { sessionUpdate: "session_info_update", _meta: { persuader: { usage: { answer, session } } } },
+  });
+  const context = (used: number): api.AgentEvent => ({
+    type: "update",
+    update: { sessionUpdate: "usage_update", used, size: 200_000 },
+  });
+  report(context(38_000), say("Hi"), usage(used(12_345, 0.0123), used(1_500_000, 1.5, 1)), ended);
+  expect(screen.getByText("12.3K tokens in, 850 out · $0.0123")).toBeTruthy();
+  const session = screen.getByText("Session: 1.5M tokens in, 850 out · at least $1.50");
+  expect(session.title).toContain("1 request used a model without a known price");
+  const meter = screen.getByRole("meter", { name: "Context" });
+  expect(meter.getAttribute("aria-valuetext")).toBe("19% of 200K");
+  report(context(190_000), usage(used(10, null, 2), used(10, null, 2)), ended);
+  expect(meter.getAttribute("aria-valuetext")).toBe("95% of 200K, almost full");
+  expect(screen.getByText("10 tokens in, 850 out")).toBeTruthy();
+  // After a change to a smaller model.
+  report(context(300_000));
+  expect(meter.getAttribute("aria-valuetext")).toBe("150% of 200K, over the limit");
+});
+
 test("the header shows the logo", async () => {
   await open([layer("user", {})]);
   expect(screen.getByText("persuader").querySelector("img")).toBeTruthy();

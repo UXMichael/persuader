@@ -47,6 +47,7 @@ export { ForgeSymbol, type ForgeSymbolProps } from "./components/ForgeSymbol.tsx
 export { Icon, StarIcon } from "./components/Icon.tsx";
 export { IconToggle, type IconToggleProps } from "./components/IconToggle.tsx";
 export { Message, type MessageProps } from "./components/Message.tsx";
+export { Meter, type MeterProps } from "./components/Meter.tsx";
 export {
   NavBar,
   SideNav,

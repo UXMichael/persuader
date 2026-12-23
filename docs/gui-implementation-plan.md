@@ -64,7 +64,8 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 - Apps started from the macOS Dock or a Linux menu lack the variables of the shell, such as
   `ANTHROPIC_API_KEY`. The app has to say so or read them from a login shell.
 - API keys come only from environment variables. The system's keychain would spare setting them.
-- ACP reports no token usage or cost yet.
+- An overview of the usage over models, projects and days; the data is in `~/.persuader/usage/`
+  (`src/llm/usage.rs`).
 
 ## Testing
 

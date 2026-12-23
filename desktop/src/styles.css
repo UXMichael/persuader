@@ -229,6 +229,18 @@ body {
   min-width: 0;
 }
 
+.usage {
+  color: var(--ink-muted);
+  font: 450 12.5px/18px var(--font-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+}
+
 .composer .send {
   margin-left: auto;
 }

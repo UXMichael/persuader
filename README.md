@@ -301,6 +301,23 @@ JSON with comments:
 - `models` describes models that the metadata below does not know, or corrects it: `context_window` and
   `max_output_tokens` in tokens, `input_price` and `output_price` in USD per million tokens.
 
+### Tokens and costs
+
+After each answer persuader shows the tokens and the estimated costs of the answer and the session, the
+[desktop app](desktop/README.md) below the answer and below the message field. Counted are all requests:
+also commit messages, summaries of the history and the members of a team.
+
+- The prices come from the model library, else from the model metadata below, including those for cached
+  input and long requests. The provider's prices are not used for a server with its own `base_url` or
+  `api-base`; enter the price of such a model in the library, or under its full name in a metadata
+  file. The `claude-cli` models belong to your subscription and have no price.
+- Costs are left out when no price is known. If it is missing for some requests, the text says so.
+- When the server does not report tokens, they are estimated ("about"). Requests that fail or are
+  cancelled are not counted.
+- Every request is written down in `~/.persuader/usage/<year>-<month>.jsonl` (`PERSUADER_STATE_DIR`), one
+  JSON object per line: time (UTC), project folder, session, model, tokens and costs in USD, nothing of
+  the conversation. The files stay on your computer; you can delete them at any time.
+
 ### Model metadata and context window
 
 Like aider, persuader reads model metadata (context window, output limits, prices) from LiteLLM's
@@ -959,6 +976,9 @@ How it behaves:
   can list, continue and delete them. A continued session has its messages, mode and files again, but
   not its undo steps, "Always allow" decisions or the team members' memory of it. The files hold the
   whole conversation including diffs; the latest 100 sessions are kept, of long ones the last 4 MB.
+- Editors that support it (`usage_update`) show how full the context window is and what the session has
+  cost. The [tokens and costs](#tokens-and-costs) of an answer and the session follow each answer in
+  `_meta.persuader.usage` of a `session_info_update`.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
   logs. Suggested shell commands and `--auto-test` are not available in ACP mode.
 - [Slash commands](#in-chat-commands) are offered to the editor, except those that need a terminal:
@@ -1125,6 +1145,7 @@ accepted but does not currently alter behavior. Run `persuader --help` for the f
 - Memory notes in `.persuader/memory/` (project) and `memory/` next to the user config, see Memory.
 - Documents you add with `/docs add` in `.persuader/docs/` (project) and `docs/` next to the user
   config (global), and the vectors of the semantic search in `~/.persuader/rag/`.
+- The tokens and costs of all requests in `~/.persuader/usage/`, see [Tokens and costs](#tokens-and-costs).
 - The model library `models.json` next to the user config, only when you save a profile or model in the
   desktop app, which also keeps its own settings there (`gui.json`).
 - The LiteLLM model metadata cache in `caches/` next to the user config.

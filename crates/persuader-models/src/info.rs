@@ -74,6 +74,12 @@ impl ModelInfo {
             .find_map(|name| self.entries.get(name).and_then(Value::as_object))
     }
 
+    /// The entry with exactly this name.
+    pub fn exact(&self, model: &str) -> Option<&Map<String, Value>> {
+        let entry = self.entries.get(&model.trim().to_ascii_lowercase())?;
+        entry.as_object()
+    }
+
     /// The entry of `model` that is about `provider`, not about the same model
     /// elsewhere.
     pub fn of_provider(&self, provider: &str, model: &str) -> Option<&Map<String, Value>> {

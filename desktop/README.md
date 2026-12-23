@@ -56,6 +56,10 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   A profile names the environment variable with its API key, never the key. Stars mark favorites, and
   hidden models are not offered in the chat.
 
+- Shows below each answer its tokens and estimated costs, and below the message field those of the
+  session and how full the context window is. The numbers in detail appear when the pointer rests on
+  them. See [Tokens and costs](../README.md#tokens-and-costs).
+
 - The model next to the message field changes the model of this chat only, not the config.
 
 - Its own settings (appearance, open project, favorite and hidden models) are in `gui.json` next to the

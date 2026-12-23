@@ -27,6 +27,7 @@ import { openLink, type Command, type Permission } from "./api";
 import { visible, type Item, type ToolItem } from "./chat";
 import type { Json } from "./config";
 import { ModelPicker, type LibraryState } from "./library";
+import { AnswerUsage, SessionUsage } from "./usage";
 import { SidePanel } from "./SidePanel";
 
 const plugins = [remarkGfm];
@@ -134,6 +135,8 @@ const Message = memo(function Message({ item }: { item: Item }) {
       return <ToolCall item={item} />;
     case "note":
       return <p className={item.error ? "note error" : "note"}>{item.text}</p>;
+    case "usage":
+      return <AnswerUsage usage={item.usage} />;
   }
 });
 
@@ -361,6 +364,7 @@ export function ChatView(props: {
             </Button>
           )}
         </div>
+        {ready && <SessionUsage usage={agent.usage} context={agent.context} />}
       </form>
       </div>
       <SidePanel agent={agent} project={project} />

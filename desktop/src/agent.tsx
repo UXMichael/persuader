@@ -24,6 +24,7 @@ import {
   type Command,
   type Permission,
   type SessionInfo,
+  type Usage,
 } from "./api";
 import { applyEvents, visible, type Item } from "./chat";
 import { Badge, Button, CodeBlock, Disclosure } from "@uxmichael/glut";
@@ -47,6 +48,10 @@ export function useAgent() {
   /** What "Undo" takes back; null while it runs, too. */
   const [change, setChange] = useState<Change | null>(null);
   const [commands, setCommands] = useState<Command[]>([]);
+  /** Of the session; null before the first answer. */
+  const [usage, setUsage] = useState<Usage | null>(null);
+  /** Tokens in the context window; null before the first answer. */
+  const [context, setContext] = useState<{ used: number; size: number } | null>(null);
   const [chats, setChats] = useState<SessionInfo[]>([]);
   // The stored session of the conversation shown; a restart continues it.
   const session = useRef<string | null>(null);
@@ -122,6 +127,8 @@ export function useAgent() {
       setFiles([]);
       setChange(null);
       setCommands([]);
+      setUsage(null);
+      setContext(null);
       setStatus({ state: "starting" });
       setOutdated(false);
       const onEvent = (event: AgentEvent) => {
@@ -142,6 +149,15 @@ export function useAgent() {
           if (update.sessionUpdate === "available_commands_update") {
             setCommands(update.availableCommands);
             return;
+          }
+          if (update.sessionUpdate === "usage_update") {
+            setContext({ used: update.used, size: update.size });
+            return;
+          }
+          if (update.sessionUpdate === "session_info_update") {
+            const usage = update._meta?.persuader?.usage;
+            if (!usage) return;
+            setUsage(usage.session);
           }
           if (update.sessionUpdate === "current_mode_update") {
             showMode(update.currentModeId);
@@ -336,6 +352,8 @@ export function useAgent() {
     change,
     undo,
     commands,
+    usage,
+    context,
     chats,
     newChat,
     deleteChat,

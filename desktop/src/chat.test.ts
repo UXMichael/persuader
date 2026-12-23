@@ -6,6 +6,27 @@ const update = (update: SessionUpdate): AgentEvent => ({ type: "update", update 
 const chunk = (kind: "message" | "thought", text: string) =>
   update({ sessionUpdate: `agent_${kind}_chunk`, content: { type: "text", text } });
 
+test("the usage of an answer stands below it, other session info does not", () => {
+  const usage = {
+    requests: 1,
+    promptTokens: 10,
+    completionTokens: 2,
+    cachedTokens: 0,
+    cost: null,
+    unpriced: 1,
+    estimated: 0,
+  };
+  const items = applyEvents([], [
+    chunk("message", "a"),
+    update({ sessionUpdate: "session_info_update" }),
+    update({
+      sessionUpdate: "session_info_update",
+      _meta: { persuader: { usage: { answer: usage, session: usage } } },
+    }),
+  ]);
+  expect(items).toEqual([{ kind: "agent", text: "a" }, { kind: "usage", usage }]);
+});
+
 test("chunks of one kind are joined, tool calls separate them", () => {
   const before: Item[] = [{ kind: "user", text: "hi" }];
   const items = applyEvents(before, [

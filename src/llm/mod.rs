@@ -2,6 +2,7 @@ pub mod claude_cli;
 pub mod connection;
 pub mod model_info;
 pub mod models;
+pub mod usage;
 
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
@@ -14,6 +15,7 @@ use liter_llm::types::{
 };
 use liter_llm::{DefaultClient, LiterLlmError, LlmClient, LlmConfig};
 use persuader_models::library::Library;
+use persuader_models::price::{Price, Tokens};
 #[cfg(test)]
 use std::collections::VecDeque;
 #[cfg(test)]
@@ -142,8 +144,10 @@ impl ChatMessage {
 #[derive(Debug, Clone, Default)]
 pub struct LlmResponse {
     pub text: String,
-    pub prompt_tokens: u64,
-    pub completion_tokens: u64,
+    /// All 0 when the server does not report them.
+    pub tokens: Tokens,
+    /// The price of the model, if it is known.
+    pub price: Option<Price>,
     pub tool_calls: Vec<ToolCallRequest>,
     /// The model stopped because it hit the output token limit, so `text`
     /// is incomplete.
@@ -333,6 +337,7 @@ pub fn build_request(
 /// Tool calls without a name are dropped, missing ids are generated.
 pub fn convert_response(response: ChatCompletionResponse) -> LlmResponse {
     let usage = response.usage.unwrap_or_default();
+    let cache = usage.prompt_tokens_details.unwrap_or_default();
     let choice = response.choices.into_iter().next();
     let truncated = choice
         .as_ref()
@@ -357,8 +362,13 @@ pub fn convert_response(response: ChatCompletionResponse) -> LlmResponse {
         .collect();
     LlmResponse {
         text: message.into_text().unwrap_or_default(),
-        prompt_tokens: usage.prompt_tokens,
-        completion_tokens: usage.completion_tokens,
+        tokens: Tokens {
+            input: usage.prompt_tokens,
+            output: usage.completion_tokens,
+            cache_read: cache.cached_tokens,
+            cache_write: cache.cache_creation_tokens,
+        },
+        price: None,
         tool_calls,
         truncated,
     }
@@ -770,12 +780,22 @@ impl LlmBackend for ProviderBackend {
                 .send(model, messages, tools, stream, on_chunk)
                 .await
         } else {
-            let (model, config) = route(model, &self.liter.config)?;
-            LiterBackend::new(config)
-                .send(&model, messages, tools, stream, on_chunk)
-                .await
+            let (routed, config) = route(model, &self.liter.config)?;
+            let mut response = LiterBackend::new(config)
+                .send(&routed, messages, tools, stream, on_chunk)
+                .await?;
+            response.price = price(model, &self.liter.config);
+            Ok(response)
         }
     }
+}
+
+/// The price of `model`, if the model library or the metadata know it.
+fn price(model: &str, base: &LlmConfig) -> Option<Price> {
+    let library = Library::load_user().unwrap_or_default();
+    let nothing = model_info::ModelInfo::default();
+    let info = model_info::global().unwrap_or(&nothing);
+    library.price(info, model, base.base_url.is_some())
 }
 
 /// The model id for liter-llm and the client configuration for `model`: those of its profile
@@ -1240,8 +1260,8 @@ mod tests {
         )
         .await;
         assert_eq!(response.text, "Hello");
-        assert_eq!(response.prompt_tokens, 7);
-        assert_eq!(response.completion_tokens, 2);
+        assert_eq!(response.tokens.input, 7);
+        assert_eq!(response.tokens.output, 2);
         assert_eq!(
             *seen.lock().unwrap(),
             vec!["Hel".to_string(), "lo".to_string()]

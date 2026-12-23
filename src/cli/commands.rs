@@ -403,7 +403,7 @@ pub fn run_command(
             io.tool_output("Cleared the chat history and removed all files.");
         }
         "tokens" => io.tool_output(&format!(
-            "Estimated context: {} of {} tokens (files and repository map {}, chat history {}, tool definitions {}); last request usage: {} prompt + {} completion tokens",
+            "Estimated context: {} of {} tokens (files and repository map {}, chat history {}, tool definitions {}); last request usage: {} prompt + {} completion tokens; session: {}{}",
             crate::utils::estimate_tokens(&coder.context_text())
                 + coder.history_tokens()
                 + coder.tool_tokens(),
@@ -412,7 +412,9 @@ pub fn run_command(
             coder.history_tokens(),
             coder.tool_tokens(),
             coder.last_prompt_tokens,
-            coder.last_completion_tokens
+            coder.last_completion_tokens,
+            coder.usage.session().tokens_text(),
+            coder.usage.session().cost_text().map(|cost| format!(", {cost}")).unwrap_or_default(),
         )),
         "undo" => if coder.last_change().is_some() {
             let change = coder.undo(None)?;
