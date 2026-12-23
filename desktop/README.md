@@ -23,6 +23,9 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   the commit is removed. It refuses when a file was changed since, or when the commit is not the
   latest one or already pushed. Only changes of the running session can be undone.
 
+- Offers the slash commands of the terminal when a message starts with `/`, except `/run`, `/test`,
+  `/git`, `/brave` and `/exit`. Enter or Tab completes the name, Enter then sends it.
+
 - Asks before the agent calls an external tool. "Always allow" lasts until the agent stops; without a
   decision the tool does not run. `yes-always` and `brave` in the config switch the questions off.
 

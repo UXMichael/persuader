@@ -775,3 +775,48 @@ async fn an_edit_can_be_undone_once() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn slash_commands_are_announced_and_run_without_the_model() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("a_b.rs"), "x").unwrap();
+    let backend = Arc::new(MockBackend::new(["answer"]));
+    let factory = TestSessions::new(Some(Arc::clone(&backend)));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let mut id = 1;
+        let mut say = async |text: &str| {
+            id += 1;
+            let prompt = json!([{"type": "text", "text": text}]);
+            let params = json!({"sessionId": session, "prompt": prompt});
+            client.request(id, "session/prompt", params).await;
+            client.exchange(id, None).await
+        };
+        let first = say("/add a_b.rs").await;
+        let announced = first.updates[0]["availableCommands"].as_array().unwrap();
+        assert!(
+            announced
+                .iter()
+                .any(|command| command["name"] == "add" && command["input"]["hint"].is_string())
+        );
+        assert!(!announced.iter().any(|command| command["name"] == "run"));
+        assert_eq!(first.message_text(), "Added a\\_b.rs.");
+        assert_eq!(say("/ls").await.message_text(), "a\\_b.rs");
+        assert!(say("/help").await.message_text().starts_with("```\n/add"));
+
+        let mode = say("/ask").await;
+        let update = mode.updates_of("current_mode_update");
+        assert_eq!(update[0]["currentModeId"], "ask");
+
+        let run = say("/run echo hi").await;
+        assert!(run.message_text().contains("only in the terminal"));
+        // A failed command ends neither the turn with an error nor the agent.
+        let commit = say("/commit").await;
+        assert_eq!(commit.message_text(), "Git is unavailable.");
+        assert_eq!(commit.response["result"]["stopReason"], "end_turn");
+        // No command, so it goes to the model.
+        say("/home/me/x.rs is broken").await;
+    })
+    .await;
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+}

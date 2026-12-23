@@ -18,6 +18,7 @@ import {
   type AgentInfo,
   type Change,
   type ChatFile,
+  type Command,
   type Permission,
 } from "./api";
 import { applyEvents, visible, type Item } from "./chat";
@@ -41,6 +42,7 @@ export function useAgent() {
   const [files, setFiles] = useState<ChatFile[]>([]);
   /** What "Undo" takes back; null while it runs, too. */
   const [change, setChange] = useState<Change | null>(null);
+  const [commands, setCommands] = useState<Command[]>([]);
   // What a stopped or replaced agent still reports is ignored.
   const attempt = useRef(0);
   const queue = useRef<AgentEvent[]>([]);
@@ -82,6 +84,14 @@ export function useAgent() {
     [note],
   );
 
+  const showMode = useCallback((mode: string) => {
+    setStatus((current) =>
+      current.state === "ready"
+        ? { ...current, modes: { ...current.modes, currentModeId: mode } }
+        : current,
+    );
+  }, []);
+
   const start = useCallback(
     async (project: string) => {
       const mine = ++attempt.current;
@@ -92,6 +102,7 @@ export function useAgent() {
       setPermissions([]);
       setFiles([]);
       setChange(null);
+      setCommands([]);
       setStatus({ state: "starting" });
       setOutdated(false);
       const onEvent = (event: AgentEvent) => {
@@ -106,6 +117,17 @@ export function useAgent() {
           flush();
           setPermissions((current) => [...current, event]);
           return;
+        }
+        if (event.type === "update") {
+          const { update } = event;
+          if (update.sessionUpdate === "available_commands_update") {
+            setCommands(update.availableCommands);
+            return;
+          }
+          if (update.sessionUpdate === "current_mode_update") {
+            showMode(update.currentModeId);
+            return;
+          }
         }
         queue.current.push(event);
         if (event.type === "turnEnded") {
@@ -142,7 +164,7 @@ export function useAgent() {
             ],
       );
     },
-    [flush, update],
+    [flush, showMode, update],
   );
 
   const stop = useCallback(async () => {
@@ -152,6 +174,7 @@ export function useAgent() {
     setPermissions([]);
     setFiles([]);
     setChange(null);
+    setCommands([]);
     setStatus({ state: "stopped" });
     await stopAgent();
   }, [flush]);
@@ -194,16 +217,12 @@ export function useAgent() {
     async (mode: string) => {
       try {
         await setMode(mode);
-        setStatus((current) =>
-          current.state === "ready"
-            ? { ...current, modes: { ...current.modes, currentModeId: mode } }
-            : current,
-        );
+        showMode(mode);
       } catch (reason) {
         note(String(reason), true);
       }
     },
-    [note],
+    [note, showMode],
   );
 
   const addFiles = useCallback(
@@ -248,6 +267,7 @@ export function useAgent() {
     dropFiles,
     change,
     undo,
+    commands,
     start,
     stop,
     send,

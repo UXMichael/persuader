@@ -285,6 +285,21 @@ body {
   list-style: none;
 }
 
+.command {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.command[aria-selected="true"] {
+  background: var(--surface-sunken);
+}
+
+.command-name {
+  flex: 0 0 240px;
+  font-weight: 600;
+}
+
 /* Settings */
 
 .layers {

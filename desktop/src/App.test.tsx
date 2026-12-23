@@ -453,3 +453,40 @@ test("the last change can be undone, one step per click", async () => {
   expect(await screen.findByText("b.txt was changed after this edit")).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Undo change" })).toBeTruthy();
 });
+
+test("slash commands are completed first and sent with a second Enter", async () => {
+  const report = await chat();
+  const message = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await user.type(message, "/");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  report({
+    type: "update",
+    update: {
+      sessionUpdate: "available_commands_update",
+      availableCommands: [
+        { name: "add", description: "Add files", input: { hint: "<files>" } },
+        { name: "ask", description: "Only answer" },
+        { name: "ls", description: "List files" },
+      ],
+    },
+  });
+  expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(3);
+  await user.type(message, "a{ArrowDown}");
+  expect(within(screen.getByRole("listbox")).getByRole("option", { selected: true }).textContent).toContain("/ask");
+  await user.type(message, "{Enter}");
+  expect(message.value).toBe("/ask");
+  expect(api.sendPrompt).not.toHaveBeenCalled();
+  await user.type(message, "{Enter}");
+  expect(api.sendPrompt).toHaveBeenCalledWith("/ask");
+  report({ type: "update", update: { sessionUpdate: "current_mode_update", currentModeId: "ask" } }, ended);
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Mode" }).value).toBe("ask");
+
+  await user.type(message, "/");
+  await user.click(screen.getByRole("option", { name: /add/ }));
+  expect(message.value).toBe("/add ");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  // A message that only looks like a command is sent as it is.
+  await user.clear(message);
+  await user.type(message, "/x{Enter}");
+  expect(api.sendPrompt).toHaveBeenLastCalledWith("/x");
+});

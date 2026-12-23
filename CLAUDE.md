@@ -80,6 +80,7 @@ src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mod
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
                       their own Coder, editor approval, `CoderObserver` updates; files.rs: extension
                       methods `_persuader/files/*` (files in the chat); undo.rs: `_persuader/undo/*`;
+                      commands.rs: slash commands as ACP commands;
                       tests in tests.rs
 src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (merged
                       config -> options), commands.rs (/slash commands), io.rs (rustyline, output),
@@ -184,7 +185,9 @@ DEVELOP.md            longer build/run/debug guide for humans
   `--config`) > user default config. The `llm` object is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.
 - **New model alias/settings:** `src/llm/models.rs` and the model table in `README.md`.
-- **New slash command:** `src/cli/commands.rs`, `/help` output and the README command table.
+- **New slash command:** `src/cli/commands.rs`: the handler and an entry in `COMMANDS` (`/help`,
+  completion, ACP), and the README command table. Handlers in `run_command` also run in ACP mode;
+  what needs a terminal goes into `handle_command` and is marked `terminal`.
 - **New built-in tool:** implement `BuiltinTool` in `src/tools/builtin/` and list it in `all()`.
   Built-ins must be local, read-only and safe to run without approval. Anything else is an external
   tool that goes through `ToolApprover`.

@@ -849,7 +849,9 @@ How it behaves:
   with `_persuader/undo/next` and `run` (see `src/acp/undo.rs`); the
   [desktop app](desktop/README.md) uses them.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
-  logs. Slash commands, suggested shell commands and `--auto-test` are not available in ACP mode.
+  logs. Suggested shell commands and `--auto-test` are not available in ACP mode.
+- [Slash commands](#in-chat-commands) are offered to the editor, except those that need a terminal:
+  `/run`, `/test`, `/git`, `/brave` and `/exit`.
 
 ## Team mode
 

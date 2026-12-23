@@ -19,6 +19,9 @@
 //! - The chat modes `code`, `ask` and `architect` are offered as session
 //!   modes. In architect mode the editor is asked whether the editor model
 //!   should implement the plan.
+//! - Slash commands that need no terminal are announced with
+//!   `available_commands_update` and arrive as a prompt `/name arguments`
+//!   ([`commands`]).
 //! - There is no terminal, so suggested shell commands are not run and
 //!   `--auto-test` does not apply.
 //! - In team mode ([`crate::team`]) each session gets its own team once its
@@ -28,6 +31,7 @@
 //! - What ACP lacks are extension methods named `_persuader/...`: [`files`],
 //!   [`undo`].
 
+mod commands;
 mod files;
 mod rpc;
 mod undo;
@@ -188,6 +192,7 @@ where
     let mut next_session = 0u64;
     while let Some(mut request) = requests.recv().await {
         let params = &request.params;
+        let mut opened = None;
         let result = match request.method.as_str() {
             "initialize" => Ok(initialize_result()),
             "authenticate" => Ok(json!({})),
@@ -196,6 +201,7 @@ where
                 new_session(params, next_session, factory, &connection)
                     .await
                     .map(|(id, session)| {
+                        opened = Some(Arc::clone(&session.updates));
                         let result = json!({
                             "sessionId": id,
                             "modes": modes_state(&session.coder.chat_mode),
@@ -234,6 +240,10 @@ where
             )),
         };
         connection.respond(request.id, result);
+        // Only now the client knows the session.
+        if let Some(updates) = opened {
+            updates.update(commands::available());
+        }
     }
     for session in sessions.values_mut() {
         crate::shutdown_mcp(&mut session.coder).await;
@@ -514,6 +524,9 @@ async fn run_turn(
         if !input.files.is_empty() {
             updates.text(&format!("Added {} file(s) to the chat.", input.files.len()));
         }
+        return Ok(());
+    }
+    if commands::run(&input.text, coder, updates) {
         return Ok(());
     }
     if let Err(error) = coder.summarize_history().await {

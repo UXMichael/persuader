@@ -32,7 +32,8 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
    this session, or reject.
 5. **Tool calls and diffs** (done): collapsible calls with their output, one diff per edited file.
 6. **ACP extensions** for what the protocol lacks: files in the chat (done: `_persuader/files/*`),
-   undo (done: `_persuader/undo/*`), slash commands, memory notes, documents, repo map, team members. Each gets methods named
+   undo (done: `_persuader/undo/*`), slash commands (done, with ACP's own
+   `available_commands_update`), memory notes, documents, repo map, team members. Each gets methods named
    `_persuader/...` in `src/acp/` with tests, and is announced in `agentCapabilities._meta.persuader`
    so the app can tell what an older CLI lacks.
 7. **Sessions**: several at a time, reopening old ones (`session/load`, not supported yet).

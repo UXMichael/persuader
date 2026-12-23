@@ -42,39 +42,15 @@ impl Completer for PersuadorCompleter {
         let start = line.rfind(char::is_whitespace).map_or(0, |index| index + 1);
         let prefix = &line[start..];
         let candidates = if line.starts_with('/') && !line.contains(char::is_whitespace) {
-            [
-                "/add",
-                "/drop",
-                "/ls",
-                "/read-only",
-                "/clear",
-                "/reset",
-                "/tokens",
-                "/undo",
-                "/diff",
-                "/commit",
-                "/run",
-                "/test",
-                "/git",
-                "/ask",
-                "/code",
-                "/architect",
-                "/chat-mode",
-                "/model",
-                "/map",
-                "/map-refresh",
-                "/mcp",
-                "/brave",
-                "/help",
-                "/exit",
-            ]
-            .into_iter()
-            .filter(|command| command.starts_with(prefix))
-            .map(|command| Pair {
-                display: command.to_string(),
-                replacement: command.to_string(),
-            })
-            .collect()
+            crate::cli::commands::COMMANDS
+                .iter()
+                .map(|command| format!("/{}", command.name))
+                .filter(|command| command.starts_with(prefix))
+                .map(|command| Pair {
+                    display: command.clone(),
+                    replacement: command,
+                })
+                .collect()
         } else {
             crate::cli::commands::expand_paths(&self.root, &format!("{prefix}*"))
                 .into_iter()

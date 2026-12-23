@@ -1,8 +1,16 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Agent } from "./agent";
-import { openLink, type Permission } from "./api";
+import { openLink, type Command, type Permission } from "./api";
 import { visible, type Item, type ToolItem } from "./chat";
 import type { Json } from "./config";
 import { DiffView } from "./DiffView";
@@ -163,14 +171,22 @@ function Approval({ permission, onDecide }: { permission: Permission; onDecide: 
   );
 }
 
+/** The commands that complete `text`, as long as only a name is typed. */
+const completions = (commands: Command[], text: string) =>
+  /^\/\S*$/.test(text) ? commands.filter(({ name }) => name.startsWith(text.slice(1))) : [];
+
 export function ChatView(props: { agent: Agent; project: string; hidden: boolean }) {
   const { agent, project, hidden } = props;
-  const { status, items, busy, permissions, decide, send, cancel, changeMode } = agent;
+  const { status, items, busy, permissions, decide, send, cancel, changeMode, commands } = agent;
   const [text, setText] = useState("");
+  // The marked command; -1 when Escape closed the list.
+  const [marked, setMarked] = useState(0);
+  const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   // Follows the answer until the user scrolls up to read.
   const following = useRef(true);
   const ready = status.state === "ready";
+  const matches = marked < 0 ? [] : completions(commands, text);
 
   useLayoutEffect(() => {
     if (following.current && log.current) log.current.scrollTop = log.current.scrollHeight;
@@ -180,7 +196,38 @@ export function ChatView(props: { agent: Agent; project: string; hidden: boolean
     if (!ready || busy || text.trim() === "") return;
     following.current = true;
     void send(text);
-    setText("");
+    edit("");
+  };
+
+  const edit = (next: string) => {
+    setText(next);
+    setMarked(0);
+  };
+
+  /** Only fills in the name, so that a command never runs by accident. */
+  const complete = ({ name, input }: Command) => {
+    edit(`/${name}${input ? " " : ""}`);
+    field.current?.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
+    const command = matches[marked];
+    if (command) {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      const typed = text === `/${command.name}`;
+      if (step) setMarked((marked + step + matches.length) % matches.length);
+      else if (event.key === "Escape") setMarked(-1);
+      else if ((event.key === "Tab" || event.key === "Enter") && !event.shiftKey && !typed) {
+        complete(command);
+      } else if (event.key !== "Enter" || event.shiftKey) return;
+      else submit();
+      event.preventDefault();
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    submit();
   };
 
   return (
@@ -223,18 +270,40 @@ export function ChatView(props: { agent: Agent; project: string; hidden: boolean
           submit();
         }}
       >
+        {matches.length > 0 && (
+          <ul className="matches" id="commands" role="listbox" aria-label="Commands">
+            {matches.map((command, index) => (
+              <li
+                key={command.name}
+                id={`command-${command.name}`}
+                className="g-files__option command"
+                role="option"
+                aria-selected={index === marked}
+                ref={index === marked ? (item) => item?.scrollIntoView?.({ block: "nearest" }) : null}
+                // Keeps the focus in the message.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => complete(command)}
+              >
+                <span className="command-name">
+                  /{command.name} {command.input?.hint}
+                </span>
+                <span className="origin">{command.description}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
+          ref={field}
+          aria-autocomplete="list"
+          aria-controls={matches.length > 0 ? "commands" : undefined}
+          aria-activedescendant={matches[marked] && `command-${matches[marked].name}`}
           className="g-input g-textarea"
           aria-label="Message"
-          placeholder="Message (Enter sends, Shift+Enter starts a new line)"
+          placeholder={`Message (Enter sends, Shift+Enter starts a new line${commands.length > 0 ? ", / shows the commands" : ""})`}
           rows={Math.min(10, Math.max(3, text.split("\n").length))}
           value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            submit();
-          }}
+          onChange={(event) => edit(event.target.value)}
+          onKeyDown={onKeyDown}
         />
         <div className="row">
           {ready && (

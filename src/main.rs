@@ -496,10 +496,7 @@ async fn run() -> Result<()> {
             ) {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(error) => {
-                    shutdown_mcp(&mut coder).await;
-                    return Err(error);
-                }
+                Err(error) => io.tool_error(&format!("{error:#}")),
             }
             continue;
         }

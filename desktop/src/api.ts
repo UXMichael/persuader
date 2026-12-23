@@ -69,8 +69,18 @@ export type SessionUpdate =
       sessionUpdate: "agent_message_chunk" | "agent_thought_chunk";
       content: { type: string; text?: string };
     }
+  | { sessionUpdate: "available_commands_update"; availableCommands: Command[] }
+  | { sessionUpdate: "current_mode_update"; currentModeId: string }
   | ({ sessionUpdate: "tool_call"; title: string } & ToolCall)
   | ({ sessionUpdate: "tool_call_update"; title?: string } & ToolCall);
+
+/** A slash command; it is sent as a message `/name arguments`. */
+export interface Command {
+  name: string;
+  description: string;
+  /** Missing if the command takes no arguments. */
+  input?: { hint: string } | null;
+}
 
 interface ToolCall {
   toolCallId: string;
