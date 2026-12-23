@@ -1,8 +1,9 @@
 // The side panel. The files in the chat: the model sees their full text and
-// edits those that are not read-only. Below them the last change, to undo it.
+// edits those that are not read-only. Below them the last change, to undo it,
+// and the stored chats of the project.
 import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "./agent";
-import { chooseFiles, projectFiles, type ChatFile } from "./api";
+import { chooseFiles, confirmDelete, projectFiles, type ChatFile } from "./api";
 import { visible } from "./chat";
 import { Button } from "./ui";
 
@@ -231,12 +232,78 @@ function LastChange({ agent }: { agent: Agent }) {
   );
 }
 
+/** Chats shown until "Show all". */
+const RECENT_CHATS = 5;
+
+const dates = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
+
+function Chats({ agent, project }: { agent: Agent; project: string }) {
+  const { status, chats, busy, start, newChat, deleteChat, items } = agent;
+  const [all, setAll] = useState(false);
+  if (status.state !== "ready" || !status.sessions) return null;
+  const earlier = chats.filter(({ sessionId }) => sessionId !== status.sessionId);
+  const shown = all ? earlier : earlier.slice(0, RECENT_CHATS);
+  return (
+    <section>
+      <h2>Chats</h2>
+      <p className="origin">
+        {earlier.length === 0 ? "Earlier chats of this project appear here." : "Open one to continue it."}
+        {busy && " That is possible after this answer."}
+      </p>
+      {shown.length > 0 && (
+        <ul className="g-files">
+          {shown.map(({ sessionId, title, updatedAt }) => {
+            const name = visible(title ?? "Untitled chat");
+            return (
+              <li key={sessionId} className="earlier">
+                <button
+                  type="button"
+                  className="g-files__option"
+                  disabled={busy}
+                  onClick={() => void start(project, sessionId)}
+                >
+                  <span className="g-files__name">{name}</span>
+                  {updatedAt && (
+                    <span className="g-files__path">{dates.format(new Date(updatedAt))}</span>
+                  )}
+                </button>
+                <Button
+                  small
+                  variant="ghost"
+                  aria-label={`Delete chat ${name}`}
+                  disabled={busy}
+                  onClick={async () => {
+                    if (await confirmDelete(name)) await deleteChat(project, sessionId);
+                  }}
+                >
+                  Delete
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="row">
+        <Button small disabled={busy || items.length === 0} onClick={() => void newChat(project)}>
+          New chat
+        </Button>
+        {earlier.length > RECENT_CHATS && (
+          <Button small variant="ghost" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${earlier.length}`}
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function SidePanel({ agent, project }: { agent: Agent; project: string }) {
   if (agent.status.state !== "ready") return null;
   return (
     <aside className="side" aria-label="Project">
       <Files agent={agent} project={project} />
       <LastChange agent={agent} />
+      <Chats agent={agent} project={project} />
     </aside>
   );
 }

@@ -53,6 +53,7 @@ impl AgentError {
 
 /// A started agent, ready for prompts.
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
     version: String,
     /// The ACP `SessionModeState`: the current and the available chat modes.
@@ -64,6 +65,9 @@ pub struct AgentInfo {
     /// Whether this version can manage memory notes and documents.
     memory: bool,
     docs: bool,
+    /// Whether this version stores its sessions.
+    sessions: bool,
+    session_id: String,
 }
 
 /// What a started agent reports to the frontend, in order.
@@ -363,8 +367,9 @@ impl Agent {
     }
 
     /// Checks that this is a suitable persuader and opens a session in
-    /// `project`.
-    async fn handshake(&self, project: &Path) -> Result<AgentInfo, String> {
+    /// `project`: a new one, or the `stored` one, whose conversation then
+    /// arrives as events.
+    async fn handshake(&self, project: &Path, stored: Option<&str>) -> Result<AgentInfo, String> {
         let initialize = self.client.request(
             "initialize",
             json!({
@@ -377,16 +382,25 @@ impl Agent {
             .await
             .map_err(|_| "persuader did not answer in time".to_string())??;
         let version = check_agent(&result)?;
+        let capabilities = &result["agentCapabilities"];
+        let sessions = capabilities["loadSession"] == true
+            && capabilities["sessionCapabilities"]["list"].is_object()
+            && capabilities["sessionCapabilities"]["delete"].is_object();
+        let mut params = json!({"cwd": project.to_string_lossy(), "mcpServers": []});
+        let method = match stored {
+            Some(_) if !sessions => {
+                return Err(format!("persuader {version} cannot continue a chat"));
+            }
+            Some(id) => {
+                params["sessionId"] = json!(id);
+                "session/load"
+            }
+            None => "session/new",
+        };
         // Not limited: connecting MCP servers may download them first.
-        let session = self
-            .client
-            .request(
-                "session/new",
-                json!({"cwd": project.to_string_lossy(), "mcpServers": []}),
-            )
-            .await?;
-        let id = session["sessionId"]
-            .as_str()
+        let session = self.client.request(method, params).await?;
+        let id = stored
+            .or(session["sessionId"].as_str())
             .ok_or("persuader opened no session")?;
         let _ = self.session.set(id.to_string());
         let extensions = &result["agentCapabilities"]["_meta"]["persuader"];
@@ -397,6 +411,8 @@ impl Agent {
             undo: extensions["undo"] == true,
             memory: extensions["memory"] == true,
             docs: extensions["docs"] == true,
+            sessions,
+            session_id: id.to_string(),
         })
     }
 
@@ -453,13 +469,16 @@ impl Agent {
     /// Calls one of persuader's extensions of ACP, `_persuader/<method>`.
     async fn extension(&self, method: &str, mut params: Value) -> Result<Value, String> {
         params["sessionId"] = json!(self.session()?);
+        self.call(&format!("_persuader/{method}"), params).await
+    }
+
+    /// A request that is only possible between two answers.
+    async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         // The agent would answer only after the turn.
         if self.busy.load(Ordering::SeqCst) {
             return Err("the agent is still working on the last message".to_string());
         }
-        self.client
-            .request(&format!("_persuader/{method}"), params)
-            .await
+        self.client.request(method, params).await
     }
 
     /// Explains a failed handshake: when the process died, that is the reason.
@@ -556,6 +575,7 @@ impl AgentState {
         &self,
         command: Command,
         project: &Path,
+        session: Option<&str>,
         on_event: OnEvent,
     ) -> Result<AgentInfo, AgentError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -579,7 +599,7 @@ impl AgentState {
             agent
         };
         // Not locked here, so `stop` can end an agent that hangs at startup.
-        match agent.handshake(project).await {
+        match agent.handshake(project, session).await {
             Ok(info) => {
                 agent.watched.store(true, Ordering::SeqCst);
                 if agent.exited.borrow().is_some() {
@@ -616,6 +636,7 @@ impl AgentState {
 pub async fn start_agent(
     state: tauri::State<'_, AgentState>,
     project: PathBuf,
+    session: Option<String>,
     on_event: Channel<AgentEvent>,
 ) -> Result<AgentInfo, AgentError> {
     crate::config::ensure_project(&project)
@@ -625,7 +646,9 @@ pub async fn start_agent(
     let on_event = Arc::new(move |event| {
         let _ = on_event.send(event);
     });
-    state.start(command, &project, on_event).await
+    state
+        .start(command, &project, session.as_deref(), on_event)
+        .await
 }
 
 #[tauri::command]
@@ -730,6 +753,27 @@ pub async fn undo_change(state: tauri::State<'_, AgentState>, id: u64) -> Result
     let agent = state.running().await?;
     let result = agent.extension("undo/run", json!({"id": id})).await?;
     Ok(result["change"].clone())
+}
+
+/// The stored sessions of the project, the latest first.
+#[tauri::command]
+pub async fn list_sessions(
+    state: tauri::State<'_, AgentState>,
+    project: String,
+) -> Result<Value, String> {
+    let agent = state.running().await?;
+    let result = agent.call("session/list", json!({"cwd": project})).await?;
+    Ok(result["sessions"].clone())
+}
+
+#[tauri::command]
+pub async fn delete_session(
+    state: tauri::State<'_, AgentState>,
+    session: String,
+) -> Result<(), String> {
+    let agent = state.running().await?;
+    let params = json!({"sessionId": session});
+    agent.call("session/delete", params).await.map(|_| ())
 }
 
 /// What the page may call through [`knowledge`].
@@ -843,9 +887,17 @@ mod tests {
                 "initialize" => json!({
                     "protocolVersion": 1,
                     "agentInfo": {"name": "persuader", "version": version},
-                    "agentCapabilities": {"_meta": {"persuader": {"files": true}}},
+                    "agentCapabilities": {
+                        "loadSession": behavior == "stored",
+                        "sessionCapabilities": {"list": {}, "delete": {}},
+                        "_meta": {"persuader": {"files": true}},
+                    },
                 }),
                 "_persuader/files/add" => json!({"files": request["params"]}),
+                "session/load" => {
+                    say(request["params"]["sessionId"].as_str().unwrap());
+                    json!({"modes": {"currentModeId": "ask"}})
+                }
                 // Never answers, and does not notice the end of stdin either.
                 "session/new" if behavior == "hang" => {
                     std::thread::sleep(Duration::from_secs(60));
@@ -885,7 +937,17 @@ mod tests {
         let on_event = Arc::new(move |event| {
             let _ = sender.send(event);
         });
-        let result = state.start(command, Path::new("."), on_event).await;
+        let session =
+            if command.as_std().get_envs().any(|(_, value)| {
+                value.is_some_and(|value| value == "stored" || value == "forgetful")
+            }) {
+                Some("old-1")
+            } else {
+                None
+            };
+        let result = state
+            .start(command, Path::new("."), session, on_event)
+            .await;
         (result, events)
     }
 
@@ -924,6 +986,23 @@ mod tests {
                 assert!(!matches!(event, AgentEvent::Exited(_)), "{event:?}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_stored_session_is_continued_unless_the_version_cannot() {
+        let state = AgentState::default();
+        let (info, mut events) = start(&state, fake("stored")).await;
+        let info = info.unwrap();
+        assert_eq!(info.session_id, "old-1");
+        // The name the page reads.
+        let sent = serde_json::to_value(&info).unwrap();
+        assert_eq!(sent["sessionId"], "old-1");
+        assert_eq!(info.modes["currentModeId"], "ask");
+        let replayed = until(&mut events, "update").await;
+        assert_eq!(replayed[0]["update"]["content"]["text"], "old-1");
+        let (info, _events) = start(&state, fake("forgetful")).await;
+        assert!(info.unwrap_err().message.contains("cannot continue"));
+        state.stop().await;
     }
 
     #[tokio::test]

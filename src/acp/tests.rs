@@ -69,6 +69,8 @@ struct TestSessions {
     team_member: Option<Arc<MockBackend>>,
     /// With memory notes and documents in folders of the project.
     knowledge: bool,
+    /// Where sessions are stored.
+    sessions: Option<PathBuf>,
 }
 
 impl TestSessions {
@@ -80,12 +82,17 @@ impl TestSessions {
             editor_servers: Mutex::new(Vec::new()),
             team_member: None,
             knowledge: false,
+            sessions: None,
         }
     }
 }
 
 #[async_trait(?Send)]
 impl SessionFactory for TestSessions {
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        self.sessions.clone()
+    }
+
     async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
         self.editor_servers.lock().unwrap().push(editor_mcp_servers);
         let backend: Box<dyn LlmBackend> = match &self.backend {
@@ -906,4 +913,105 @@ async fn notes_and_documents_can_be_managed() {
         assert_eq!(documents[0]["name"], "import/sub/guide.md");
     })
     .await;
+}
+
+#[tokio::test]
+async fn sessions_are_listed_continued_and_deleted() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("main.rs"), "fn old() {}\n").unwrap();
+    let backend = Arc::new(MockBackend::new([EDIT, "It is done.", "Yes."]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
+    factory.sessions = Some(temp.path().join("sessions"));
+    let prompt = |session: &str, text: &str| json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+
+    let stored = Mutex::new(String::new());
+    with_agent(&factory, |mut client| {
+        let (project, stored) = (&project, &stored);
+        async move {
+            let session = client.new_session(1, project).await;
+            // Nothing was said in this one, so it is not stored.
+            client.new_session(2, project).await;
+            let add = json!({"sessionId": session, "paths": ["main.rs"]});
+            client.request(3, "_persuader/files/add", add).await;
+            client.exchange(3, None).await;
+            for (id, text) in [(4, "Rename old\nplease"), (5, "Done?")] {
+                client
+                    .request(id, "session/prompt", prompt(&session, text))
+                    .await;
+                client.exchange(id, None).await;
+            }
+            let mode = json!({"sessionId": session, "modeId": "ask"});
+            client.request(6, "session/set_mode", mode).await;
+            client.exchange(6, None).await;
+            *stored.lock().unwrap() = session;
+        }
+    })
+    .await;
+
+    // Another process of the agent.
+    let session = stored.into_inner().unwrap();
+    with_agent(&factory, |mut client| async move {
+        let mut id = 0;
+        let mut call = async |method: &str, params: Value| {
+            id += 1;
+            client.request(id, method, params).await;
+            client.exchange(id, None).await
+        };
+        let initialized = call("initialize", json!({})).await.response;
+        assert_eq!(
+            initialized["result"]["agentCapabilities"]["loadSession"],
+            true
+        );
+        let listed = call("session/list", json!({"cwd": project})).await.response;
+        let listed = listed["result"]["sessions"].as_array().unwrap().clone();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["sessionId"], json!(session));
+        assert_eq!(listed[0]["title"], "Rename old");
+        let other = call("session/list", json!({"cwd": temp.path()})).await;
+        assert_eq!(other.response["result"]["sessions"], json!([]));
+
+        let load = json!({"sessionId": session, "cwd": project, "mcpServers": []});
+        let loaded = call("session/load", load.clone()).await;
+        assert_eq!(loaded.response["result"]["modes"]["currentModeId"], "ask");
+        let kinds: Vec<&str> = loaded
+            .updates
+            .iter()
+            .map(|update| update["sessionUpdate"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "user_message_chunk",
+                "agent_message_chunk",
+                "tool_call",
+                "user_message_chunk",
+                "agent_message_chunk"
+            ]
+        );
+        assert_eq!(loaded.updates[2]["content"][0]["type"], "diff");
+        let files = call("_persuader/files/list", json!({"sessionId": session})).await;
+        assert_eq!(files.response["result"]["files"][0]["path"], "main.rs");
+        call("session/prompt", prompt(&session, "Really?")).await;
+
+        for _ in 0..2 {
+            let deleted = call("session/delete", json!({"sessionId": session})).await;
+            assert_eq!(deleted.response["result"], json!({}));
+        }
+        // It is still open, but not stored again.
+        call("session/prompt", prompt(&session, "/ls")).await;
+        let gone = call("session/load", load).await.response;
+        assert_eq!(gone["error"]["code"], rpc::RESOURCE_NOT_FOUND);
+        let bad = json!({"sessionId": "../x", "cwd": project});
+        assert!(call("session/load", bad).await.response["error"].is_object());
+    })
+    .await;
+    // The model knows what was said before.
+    let requests = backend.requests.lock().unwrap();
+    let last = requests.last().unwrap();
+    assert!(
+        last.iter()
+            .any(|message| message.content == "Rename old\nplease")
+    );
 }

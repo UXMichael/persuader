@@ -849,6 +849,10 @@ How it behaves:
   with `_persuader/undo/next` and `run` (see `src/acp/undo.rs`). Memory notes and documents are managed
   with `_persuader/memory/*` and `_persuader/docs/*` (see `src/acp/knowledge.rs`); the
   [desktop app](desktop/README.md) uses them.
+- Sessions are stored in `~/.persuader/sessions/` (`PERSUADER_STATE_DIR`), so editors that support it
+  can list, continue and delete them. A continued session has its messages, mode and files again, but
+  not its undo steps, "Always allow" decisions or the team members' memory of it. The files hold the
+  whole conversation including diffs; the latest 100 sessions are kept, of long ones the last 4 MB.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
   logs. Suggested shell commands and `--auto-test` are not available in ACP mode.
 - [Slash commands](#in-chat-commands) are offered to the editor, except those that need a terminal:

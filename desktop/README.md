@@ -23,6 +23,9 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   the commit is removed. It refuses when a file was changed since, or when the commit is not the
   latest one or already pushed. Only changes of the running session can be undone.
 
+- Lists the earlier chats of the project, to continue or delete them. Restarting the agent continues
+  the chat shown; "New chat" begins another one.
+
 - "Knowledge" lists, searches, adds and deletes the memory notes and the documents of the semantic
   search, for the project or for all projects. It needs the running agent.
 

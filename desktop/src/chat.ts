@@ -46,6 +46,9 @@ export function applyEvents(items: Item[], events: AgentEvent[]): Item[] {
 /** Changes the list, but never an item: unchanged items are not rendered again. */
 function applyUpdate(items: Item[], update: SessionUpdate) {
   switch (update.sessionUpdate) {
+    case "user_message_chunk":
+      items.push({ kind: "user", text: update.content.text ?? "" });
+      break;
     case "agent_message_chunk":
     case "agent_thought_chunk": {
       const kind = update.sessionUpdate === "agent_message_chunk" ? "agent" : "thought";

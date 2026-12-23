@@ -37,7 +37,8 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
    `_persuader/docs/*`), repo map, team members. Each gets methods named
    `_persuader/...` in `src/acp/` with tests, and is announced in `agentCapabilities._meta.persuader`
    so the app can tell what an older CLI lacks.
-7. **Sessions**: several at a time, reopening old ones (`session/load`, not supported yet).
+7. **Sessions**: listing, reopening and deleting old ones (done, with ACP's own `session/list`,
+   `session/load`, `session/delete`); several at a time.
 8. **Packaging**: the matching CLI bundled as a Tauri sidecar, installers, own release workflow
    (cargo-dist builds only the CLI), signing.
 

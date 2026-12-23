@@ -49,6 +49,9 @@ export interface AgentInfo {
   /** Whether this version can manage memory notes and documents. */
   memory: boolean;
   docs: boolean;
+  /** Whether this version stores its sessions. */
+  sessions: boolean;
+  sessionId: string;
 }
 
 export interface ChatFile {
@@ -69,7 +72,8 @@ export interface Change {
 /** The ACP `session/update` kinds the app shows; others are ignored. */
 export type SessionUpdate =
   | {
-      sessionUpdate: "agent_message_chunk" | "agent_thought_chunk";
+      /** The user's own messages arrive only from a stored session. */
+      sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk";
       content: { type: string; text?: string };
     }
   | { sessionUpdate: "available_commands_update"; availableCommands: Command[] }
@@ -119,9 +123,29 @@ export type AgentEvent =
   | { type: "turnEnded"; stopReason: string | null; error: string | null }
   | ({ type: "exited" } & AgentError);
 
-/** Resolves when the agent is ready, rejects with an `AgentError`. */
-export const startAgent = (project: string, onEvent: (event: AgentEvent) => void) =>
-  invoke<AgentInfo>("start_agent", { project, onEvent: new Channel(onEvent) });
+/**
+ * Resolves when the agent is ready, rejects with an `AgentError`. With the id
+ * of a stored session its conversation arrives as events.
+ */
+export const startAgent = (
+  project: string,
+  session: string | null,
+  onEvent: (event: AgentEvent) => void,
+) => invoke<AgentInfo>("start_agent", { project, session, onEvent: new Channel(onEvent) });
+
+/** A stored session. */
+export interface SessionInfo {
+  sessionId: string;
+  title?: string | null;
+  /** ISO 8601 */
+  updatedAt?: string | null;
+}
+
+/** The latest first. */
+export const listSessions = (project: string) =>
+  invoke<SessionInfo[]>("list_sessions", { project });
+
+export const deleteSession = (session: string) => invoke<void>("delete_session", { session });
 
 export const stopAgent = () => invoke<void>("stop_agent");
 

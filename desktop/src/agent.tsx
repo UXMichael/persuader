@@ -6,8 +6,10 @@ import {
   answerPermission,
   cancelPrompt,
   chatFiles,
+  deleteSession,
   dropFiles as dropFromChat,
   lastChange,
+  listSessions,
   sendPrompt,
   setMode,
   startAgent,
@@ -20,6 +22,7 @@ import {
   type ChatFile,
   type Command,
   type Permission,
+  type SessionInfo,
 } from "./api";
 import { applyEvents, visible, type Item } from "./chat";
 import { Button } from "./ui";
@@ -43,6 +46,11 @@ export function useAgent() {
   /** What "Undo" takes back; null while it runs, too. */
   const [change, setChange] = useState<Change | null>(null);
   const [commands, setCommands] = useState<Command[]>([]);
+  const [chats, setChats] = useState<SessionInfo[]>([]);
+  // The stored session of the conversation shown; a restart continues it.
+  const session = useRef<string | null>(null);
+  // The session of the running agent, stored once something is said in it.
+  const current = useRef<string | null>(null);
   // What a stopped or replaced agent still reports is ignored.
   const attempt = useRef(0);
   const queue = useRef<AgentEvent[]>([]);
@@ -92,11 +100,17 @@ export function useAgent() {
     );
   }, []);
 
+  /**
+   * Starts the agent. It continues the conversation shown if that is stored, or
+   * opens the session `open`; null begins a new one.
+   */
   const start = useCallback(
-    async (project: string) => {
+    async (project: string, open: string | null = session.current) => {
       const mine = ++attempt.current;
+      // Replaces the conversation, but only once the session is open.
+      let replaying = open !== null;
       let crash: AgentError | undefined;
-      let can = { files: false, undo: false };
+      let can = { files: false, undo: false, sessions: false };
       flush();
       setBusy(false);
       setPermissions([]);
@@ -137,13 +151,14 @@ export function useAgent() {
           // A full context window makes the agent drop files; edits change sizes.
           if (can.files) void update(chatFiles(), setFiles);
           if (can.undo) void update(lastChange(), setChange);
-        } else {
+          if (can.sessions) void update(listSessions(project), setChats);
+        } else if (!replaying) {
           timer.current ??= window.setTimeout(flush, FLUSH_INTERVAL);
         }
       };
       let next: AgentStatus;
       try {
-        const info = await startAgent(project, onEvent);
+        const info = await startAgent(project, open, onEvent);
         // It may have crashed before this result arrived.
         next = crash ? { state: "failed", error: crash } : { state: "ready", ...info };
       } catch (reason) {
@@ -151,10 +166,26 @@ export function useAgent() {
       }
       if (attempt.current !== mine) return;
       setStatus(next);
-      if (next.state !== "ready") return;
+      if (next.state !== "ready") {
+        // The next start does not depend on this session.
+        if (replaying) session.current = null;
+        queue.current = [];
+        return;
+      }
+      if (replaying) {
+        session.current = open;
+        replaying = false;
+        setItems([]);
+        flush();
+      } else {
+        session.current = null;
+      }
+      current.current = next.sessions ? next.sessionId : null;
       can = next;
       // The config can name files, too.
       if (can.files) void update(chatFiles(), setFiles);
+      if (can.sessions) void update(listSessions(project), setChats);
+      if (open !== null) return;
       setItems((current) =>
         current.length === 0
           ? current
@@ -186,6 +217,7 @@ export function useAgent() {
       setBusy(true);
       try {
         await sendPrompt(text);
+        session.current = current.current;
       } catch (reason) {
         note(String(reason), true);
         setBusy(false);
@@ -250,8 +282,29 @@ export function useAgent() {
     [note, update],
   );
 
-  /** Forgets the conversation, for another project. */
-  const clear = useCallback(() => setItems([]), []);
+  /** Forgets the conversation, for a new one or another project. */
+  const clear = useCallback(() => {
+    session.current = null;
+    setItems([]);
+    setChats([]);
+  }, []);
+
+  const newChat = useCallback(
+    (project: string) => {
+      clear();
+      return start(project);
+    },
+    [clear, start],
+  );
+
+  const deleteChat = useCallback(
+    (project: string, id: string) =>
+      update(
+        deleteSession(id).then(() => listSessions(project)),
+        setChats,
+      ),
+    [update],
+  );
 
   /** The config changed; a running agent still uses the old one. */
   const configChanged = useCallback(() => setOutdated(true), []);
@@ -268,6 +321,9 @@ export function useAgent() {
     change,
     undo,
     commands,
+    chats,
+    newChat,
+    deleteChat,
     start,
     stop,
     send,

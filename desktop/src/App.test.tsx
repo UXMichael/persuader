@@ -22,6 +22,8 @@ vi.mock("./api", () => ({
   projectFiles: vi.fn(() => Promise.resolve([])),
   chooseFiles: vi.fn(),
   openLink: vi.fn(),
+  listSessions: vi.fn(() => Promise.resolve([])),
+  deleteSession: vi.fn(() => Promise.resolve()),
   listNotes: vi.fn(),
   searchNotes: vi.fn(),
   readNote: vi.fn(),
@@ -54,6 +56,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.chatFiles).mockResolvedValue([]);
   vi.mocked(api.lastChange).mockResolvedValue(null);
+  vi.mocked(api.listSessions).mockResolvedValue([]);
 });
 afterEach(cleanup);
 
@@ -73,6 +76,8 @@ const info: api.AgentInfo = {
   undo: true,
   memory: true,
   docs: true,
+  sessions: true,
+  sessionId: "new-1",
   modes: {
     currentModeId: "code",
     availableModes: [
@@ -89,7 +94,7 @@ async function chat() {
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("Start agent");
   await screen.findByText("running");
-  const onEvent = vi.mocked(api.startAgent).mock.lastCall![1];
+  const onEvent = vi.mocked(api.startAgent).mock.lastCall![2];
   return (...events: api.AgentEvent[]) => act(() => events.forEach(onEvent));
 }
 
@@ -573,4 +578,57 @@ test("documents are added to the chosen scope and searched", async () => {
   await user.type(screen.getByRole("searchbox", { name: "Search documents" }), "start{Enter}");
   expect(await screen.findByText("Turn it on.")).toBeTruthy();
   expect(screen.getByText(/Ranked by meaning/)).toBeTruthy();
+});
+
+test("an earlier chat is opened, continued after a restart and deleted", async () => {
+  const chats: api.SessionInfo[] = [
+    { sessionId: "old-1", title: "Rename things", updatedAt: "2026-12-01T10:00:00Z" },
+    { sessionId: "old-2", title: null },
+  ];
+  vi.mocked(api.listSessions).mockResolvedValue(chats);
+  await chat();
+  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+  // The conversation arrives while the session is opened.
+  vi.mocked(api.startAgent).mockImplementation((_project, session, onEvent) => {
+    onEvent({
+      type: "update",
+      update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Old question" } },
+    });
+    onEvent(say("Old answer"));
+    return Promise.resolve({ ...info, sessionId: session! });
+  });
+  await user.click(await screen.findByRole("button", { name: /^Rename things/ }));
+  expect(await screen.findByText("Old question")).toBeTruthy();
+  expect(screen.getByText("Old answer")).toBeTruthy();
+  // The open chat is not among the earlier ones.
+  expect(screen.queryByRole("button", { name: /^Rename things/ })).toBeNull();
+
+  await go("Stop agent");
+  await go("Start agent");
+  await screen.findByText("running");
+  expect(api.startAgent).toHaveBeenLastCalledWith("/project", "old-1", expect.anything());
+  expect(screen.getAllByText("Old question")).toHaveLength(1);
+
+  vi.mocked(api.confirmDelete).mockResolvedValue(true);
+  vi.mocked(api.listSessions).mockResolvedValue(chats.slice(0, 1));
+  await go("Delete chat Untitled chat");
+  expect(api.deleteSession).toHaveBeenCalledWith("old-2");
+  await waitFor(() => expect(screen.queryByText("Untitled chat")).toBeNull());
+
+  vi.mocked(api.startAgent).mockResolvedValue(info);
+  await go("New chat");
+  await screen.findByText("running");
+  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+  expect(screen.queryByText("Old question")).toBeNull();
+});
+
+test("a chat that cannot be opened does not block the next start", async () => {
+  vi.mocked(api.listSessions).mockResolvedValue([{ sessionId: "old-1", title: "Gone" }]);
+  await chat();
+  vi.mocked(api.startAgent).mockRejectedValueOnce({ message: "there is no session", log: [] });
+  await user.click(await screen.findByRole("button", { name: /^Gone/ }));
+  expect(await screen.findByText("there is no session")).toBeTruthy();
+  await go("Start agent");
+  await screen.findByText("running");
+  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
 });
