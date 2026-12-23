@@ -364,7 +364,7 @@ function Editor(props: {
   const layer = snapshot.layers[index]!;
   const draft = draftOf(layer, drafts);
   const original = normalize(layer.values);
-  const readOnly = layer.legacy || layer.error !== null;
+  const readOnly = layer.error !== null;
 
   const below = snapshot.layers
     .slice(0, index)
@@ -437,12 +437,6 @@ function Editor(props: {
           {layer.error && (
             <Notice kind="danger" title="This file cannot be read">
               {layer.error}
-            </Notice>
-          )}
-          {layer.legacy && (
-            <Notice kind="warn" title="This is an old TOML config">
-              persuader still reads it, but it can only be edited after converting it to
-              .persuader.conf.json.
             </Notice>
           )}
           <Form.Provider value={context}>

@@ -11,7 +11,6 @@ export interface Layer {
   id: LayerId;
   path: string;
   exists: boolean;
-  legacy: boolean;
   values: JsonObject;
   error: string | null;
 }

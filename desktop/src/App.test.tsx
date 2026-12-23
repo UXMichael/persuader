@@ -44,7 +44,6 @@ const layer = (id: api.LayerId, values: JsonObject): api.Layer => ({
   id,
   path: `/${id}.json`,
   exists: true,
-  legacy: false,
   values,
   error: null,
 });
