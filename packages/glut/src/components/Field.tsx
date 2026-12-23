@@ -69,11 +69,18 @@ export function Field({ label, hint, error, live, children }: FieldProps) {
 export interface InputProps extends ComponentProps<"input"> {
   /** For codes and source text. */
   code?: boolean;
+  /** As high as a small button, for toolbars and above lists. */
+  small?: boolean;
 }
 
 /** One line of text. */
-export function Input({ code, className, ...props }: InputProps) {
-  return <input className={classes("g-input", code && "g-code-input", className)} {...props} />;
+export function Input({ code, small, className, ...props }: InputProps) {
+  return (
+    <input
+      className={classes("g-input", small && "g-input--sm", code && "g-code-input", className)}
+      {...props}
+    />
+  );
 }
 
 export interface TextareaProps extends ComponentProps<"textarea"> {

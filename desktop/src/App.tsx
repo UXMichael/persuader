@@ -506,9 +506,10 @@ function Editor(props: {
       <div className="settings">
         <nav aria-label="Settings">
           <Input
+            small
             type="search"
             aria-label="Search settings"
-            placeholder="Search settings"
+            placeholder="Search"
             value={query}
             onChange={(event) => props.onQuery(event.target.value)}
           />
