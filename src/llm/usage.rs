@@ -10,12 +10,10 @@
 //! A request that fails or is cancelled is missing: only its end tells what it
 //! used.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::fs;
-use std::io::Write;
+use persuader_models::usage::Record;
+pub use persuader_models::usage::Usage;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -23,88 +21,57 @@ use super::{ChatMessage, LlmBackend, LlmResponse, ToolSpec};
 use crate::coders::{messages_tokens, tool_specs_tokens};
 use crate::utils::{estimate_tokens, now_iso_8601};
 
-/// The sum of some requests.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Usage {
-    pub requests: u64,
-    pub prompt_tokens: u64,
-    pub completion_tokens: u64,
-    /// The part of `prompt_tokens` the provider had in its cache.
-    pub cached_tokens: u64,
-    /// USD; `None` if no price is known.
-    pub cost: Option<f64>,
-    /// Requests that are missing in `cost`, because their price is not known.
-    pub unpriced: u64,
-    /// Requests with estimated tokens, because the server reported none.
-    pub estimated: u64,
+/// The usage of one request. Tokens the server did not report are estimated.
+fn usage_of(response: &LlmResponse, messages: &[ChatMessage], tools: &[ToolSpec]) -> Usage {
+    let mut tokens = response.tokens;
+    let estimated = tokens.input == 0;
+    if estimated {
+        tokens.input = (messages_tokens(messages) + tool_specs_tokens(tools)) as u64;
+        let calls = response.tool_calls.iter();
+        let calls =
+            calls.map(|call| estimate_tokens(&call.name) + estimate_tokens(&call.arguments));
+        tokens.output = (estimate_tokens(&response.text) + calls.sum::<usize>()) as u64;
+    }
+    let cost = response.price.as_ref().map(|price| price.cost(tokens));
+    Usage {
+        requests: 1,
+        prompt_tokens: tokens.input,
+        completion_tokens: tokens.output,
+        cached_tokens: tokens.cache_read,
+        cost,
+        unpriced: u64::from(cost.is_none()),
+        estimated: u64::from(estimated),
+    }
 }
 
-impl Usage {
-    /// The usage of one request. Tokens the server did not report are estimated.
-    fn of(response: &LlmResponse, messages: &[ChatMessage], tools: &[ToolSpec]) -> Self {
-        let mut tokens = response.tokens;
-        let estimated = tokens.input == 0;
-        if estimated {
-            tokens.input = (messages_tokens(messages) + tool_specs_tokens(tools)) as u64;
-            let calls = response.tool_calls.iter();
-            let calls =
-                calls.map(|call| estimate_tokens(&call.name) + estimate_tokens(&call.arguments));
-            tokens.output = (estimate_tokens(&response.text) + calls.sum::<usize>()) as u64;
-        }
-        let cost = response.price.as_ref().map(|price| price.cost(tokens));
-        Self {
-            requests: 1,
-            prompt_tokens: tokens.input,
-            completion_tokens: tokens.output,
-            cached_tokens: tokens.cache_read,
-            cost,
-            unpriced: u64::from(cost.is_none()),
-            estimated: u64::from(estimated),
-        }
-    }
+/// For the terminal, e.g. `12.3k sent, 850 received`.
+pub fn tokens_text(usage: &Usage) -> String {
+    let about = if usage.estimated > 0 { "about " } else { "" };
+    format!(
+        "{about}{} sent, {} received",
+        short(usage.prompt_tokens),
+        short(usage.completion_tokens)
+    )
+}
 
-    fn add(&mut self, other: &Self) {
-        self.requests += other.requests;
-        self.prompt_tokens += other.prompt_tokens;
-        self.completion_tokens += other.completion_tokens;
-        self.cached_tokens += other.cached_tokens;
-        if let Some(cost) = other.cost {
-            *self.cost.get_or_insert(0.0) += cost;
-        }
-        self.unpriced += other.unpriced;
-        self.estimated += other.estimated;
-    }
-
-    /// For the terminal, e.g. `12.3k sent, 850 received`.
-    pub fn tokens_text(&self) -> String {
-        let about = if self.estimated > 0 { "about " } else { "" };
+/// E.g. `$0.012`; `None` if no price is known.
+pub fn cost_text(usage: &Usage) -> Option<String> {
+    let cost = usage.cost?;
+    let text = if cost > 0.0 && cost < 0.0001 {
+        "under $0.0001".to_string()
+    } else if cost > 0.0 && cost < 0.1 {
+        format!("${cost:.4}")
+    } else {
+        format!("${cost:.2}")
+    };
+    Some(if usage.unpriced > 0 {
         format!(
-            "{about}{} sent, {} received",
-            short(self.prompt_tokens),
-            short(self.completion_tokens)
+            "{text} (without {} request(s) of unknown price)",
+            usage.unpriced
         )
-    }
-
-    /// E.g. `$0.012`; `None` if no price is known.
-    pub fn cost_text(&self) -> Option<String> {
-        let cost = self.cost?;
-        let text = if cost > 0.0 && cost < 0.0001 {
-            "under $0.0001".to_string()
-        } else if cost > 0.0 && cost < 0.1 {
-            format!("${cost:.4}")
-        } else {
-            format!("${cost:.2}")
-        };
-        Some(if self.unpriced > 0 {
-            format!(
-                "{text} (without {} request(s) of unknown price)",
-                self.unpriced
-            )
-        } else {
-            text
-        })
-    }
+    } else {
+        text
+    })
 }
 
 fn short(tokens: u64) -> String {
@@ -115,9 +82,7 @@ fn short(tokens: u64) -> String {
     }
 }
 
-/// Where the requests are written down, one JSON object per line and one file
-/// per month (UTC): `usage/2026-12.jsonl` in the state directory. It names
-/// models and projects but holds nothing of the conversations.
+/// Where the requests are written down, see [`persuader_models::usage`].
 pub struct UsageLog {
     dir: PathBuf,
     project: PathBuf,
@@ -140,28 +105,18 @@ impl UsageLog {
     }
 
     fn write(&self, model: &str, usage: &Usage) -> Result<()> {
-        let time = now_iso_8601();
-        let line = json!({
-            "time": time,
-            "project": self.project.to_string_lossy(),
-            "session": self.session,
-            "model": model,
-            "promptTokens": usage.prompt_tokens,
-            "completionTokens": usage.completion_tokens,
-            "cachedTokens": usage.cached_tokens,
-            "cost": usage.cost,
-            "estimated": usage.estimated > 0,
-        });
-        let path = self.dir.join(format!("{}.jsonl", &time[..7]));
-        let mut options = fs::OpenOptions::new();
-        options.append(true).create(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        fs::create_dir_all(&self.dir)
-            .and_then(|()| options.open(&path))
-            // In one piece: other sessions write to the same file.
-            .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()))
-            .with_context(|| format!("could not record the usage in {}", path.display()))
+        let record = Record {
+            time: now_iso_8601(),
+            project: self.project.to_string_lossy().into_owned(),
+            session: self.session.clone(),
+            model: model.to_string(),
+            prompt_tokens: usage.prompt_tokens,
+            completion_tokens: usage.completion_tokens,
+            cached_tokens: usage.cached_tokens,
+            cost: usage.cost,
+            estimated: usage.estimated > 0,
+        };
+        record.append(&self.dir)
     }
 }
 
@@ -242,7 +197,7 @@ impl LlmBackend for Metered<'_> {
             .send(model, messages, tools, stream, on_chunk)
             .await?;
         self.meter
-            .record(model, &Usage::of(&response, messages, tools));
+            .record(model, &usage_of(&response, messages, tools));
         Ok(response)
     }
 }
@@ -254,6 +209,8 @@ mod tests {
     use persuader_models::info::ModelInfo;
     use persuader_models::library::Library;
     use persuader_models::price::Tokens;
+    use serde_json::json;
+    use std::fs;
 
     fn priced(input: u64, output: u64) -> LlmResponse {
         let info = ModelInfo::from_value(json!({"m": {
@@ -316,12 +273,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(meter.answer(), answer);
-        assert_eq!(answer.tokens_text(), "about 20 sent, 10 received");
-        assert_eq!(answer.cost_text(), None);
+        assert_eq!(tokens_text(&answer), "about 20 sent, 10 received");
+        assert_eq!(cost_text(&answer), None);
         let session = meter.session();
         assert_eq!((session.requests, session.prompt_tokens), (2, 1020));
         assert_eq!(
-            session.cost_text().unwrap(),
+            cost_text(&session).unwrap(),
             "$0.0020 (without 1 request(s) of unknown price)"
         );
 
@@ -378,7 +335,7 @@ mod tests {
                 cost: Some(cost),
                 ..Default::default()
             };
-            usage.cost_text().unwrap()
+            cost_text(&usage).unwrap()
         };
         assert_eq!(cost(0.0), "$0.00");
         assert_eq!(cost(0.00001), "under $0.0001");

@@ -9,7 +9,7 @@
 //!
 //! The updates are kept apart from the messages because the model's history is
 //! trimmed and summarized, while the user expects to see what was said.
-//! The state also holds the usage of the session and the size of its context.
+//! The state also holds the usage of the session, the steps of its task and the size of its context.
 //! Tool permissions and undo steps are not stored: they end with the session.
 
 use anyhow::{Context, Result, bail};
@@ -25,6 +25,7 @@ use crate::cli::commands::parse_command;
 use crate::coders::Coder;
 use crate::llm::ChatMessage;
 use crate::llm::usage::Usage;
+use crate::tools::builtin::todo::TodoList;
 use crate::utils::now_iso_8601;
 
 /// The oldest sessions beyond this number are deleted.
@@ -180,6 +181,9 @@ impl Stored {
                 ))
             })
             .collect();
+        if let Some(todos) = &coder.todos {
+            todos.set(Vec::deserialize(&self.state["todos"]).unwrap_or_default());
+        }
         let usage = Usage::deserialize(&self.state["usage"]);
         coder.usage.restore(usage.unwrap_or_default());
         let used = self.state["contextUsed"].as_u64().unwrap_or(0);
@@ -366,6 +370,7 @@ impl Recorder {
             "nextToolCall": next_tool_call,
             "usage": coder.usage.session(),
             "contextUsed": coder.context_used,
+            "todos": coder.todos.as_ref().map(TodoList::get),
         });
         let text = format!("{head}\n{state}\n{}\n", lines.join("\n"));
         store

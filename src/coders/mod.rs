@@ -33,6 +33,7 @@ use crate::prompts::{
 use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
 use crate::tools::builtin::edit::{self, Edit};
+use crate::tools::builtin::todo::{self, TODO_TOOL, Todo, TodoList};
 use crate::tools::{Decision, ToolContext, Toolbox};
 use crate::utils::{estimate_tokens, model_path, resolve_path};
 use similar::TextDiff;
@@ -168,6 +169,8 @@ pub trait CoderObserver: Send + Sync {
     /// A request was answered: `used` tokens of the context window `size` (0:
     /// not known) are taken.
     fn context(&self, _used: usize, _size: usize) {}
+    /// The steps of the task have changed; empty when there are none any more.
+    fn todos(&self, _todos: &[Todo]) {}
 }
 
 pub struct Coder {
@@ -259,6 +262,9 @@ pub struct Coder {
     pub team_prompt: String,
     /// The edits of this session that can be undone.
     pub undo_log: undo::UndoLog,
+    /// The steps of the current task (`update_todos`); `None` for team members,
+    /// whose work is a step of the lead.
+    pub todos: Option<TodoList>,
     /// What the edit tools wrote and nobody has committed yet.
     tool_edits: ToolEdits,
 }
@@ -328,6 +334,7 @@ impl Coder {
             skip_repo_map: false,
             memory: None,
             skills: None,
+            todos: Some(TodoList::default()),
             rag: None,
             rag_context_tokens: 1024,
             rag_turn: TurnContext::default(),
@@ -360,6 +367,21 @@ impl Coder {
 
     pub fn reset(&mut self) {
         self.messages.clear();
+        if let Some(todos) = &self.todos
+            && !todos.get().is_empty()
+        {
+            todos.set(Vec::new());
+            self.show_todos();
+        }
+    }
+
+    /// Shows the steps of the task to the user.
+    fn show_todos(&self) {
+        let todos = self.todos.as_ref().map(TodoList::get).unwrap_or_default();
+        match &self.observer {
+            Some(observer) => observer.todos(&todos),
+            None => terminal::show_todos(&todos),
+        }
     }
 
     pub fn context_text(&self) -> String {
@@ -525,6 +547,12 @@ impl Coder {
         if self.offers_agent_tools() {
             system.push_str("\n\n");
             system.push_str(prompts::AGENT_TOOLS.text().trim_end());
+            let todos = self.todos.as_ref().map(TodoList::get).unwrap_or_default();
+            if !todos.is_empty() {
+                let text = prompts::OPEN_TODOS.text().trim_end();
+                system.push_str("\n\n");
+                system.push_str(&text.replace("{todos}", &todo::lines(&todos)));
+            }
         }
         let skills = self
             .skills
@@ -657,6 +685,9 @@ impl Coder {
         self.commit_tool_edits().await;
         self.pending_shell_commands.clear();
         self.last_diff.clear();
+        if self.todos.as_ref().is_some_and(TodoList::clear_completed) {
+            self.show_todos();
+        }
         self.turn_files = std::mem::take(&mut self.new_files);
         self.skip_repo_map = false;
         self.skip_rag_context = false;
@@ -1075,6 +1106,7 @@ impl Coder {
             agent_tools: self.agent_tools,
             can_edit: self.chat_mode == "code",
             skills: self.skills.as_ref(),
+            todos: self.todos.as_ref(),
         });
         if self.compact_tool_specs {
             specs.iter().map(ToolSpec::compacted).collect()
@@ -1325,9 +1357,13 @@ impl Coder {
                         agent_tools: self.agent_tools,
                         can_edit: self.chat_mode == "code",
                         skills: self.skills.as_ref(),
+                        todos: self.todos.as_ref(),
                     };
                     let title = self.tools.title(call);
+                    // The list itself says more than the call that changed it.
+                    let is_todos = call.name == TODO_TOOL && context.todos.is_some();
                     match &self.observer {
+                        _ if is_todos => {}
                         Some(observer) => observer.tool_call(call, &title),
                         None => terminal::show_call(call, &title),
                     }
@@ -1338,6 +1374,7 @@ impl Coder {
                             self.tools.call(&context, call).await
                         };
                     match &self.observer {
+                        _ if is_todos => self.show_todos(),
                         Some(observer) => observer.tool_result(call, &output),
                         None => terminal::show_result(call, &output),
                     }

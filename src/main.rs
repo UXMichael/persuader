@@ -188,12 +188,13 @@ fn usage_dir() -> Option<PathBuf> {
 
 /// Shows what the answer and the session used, like aider.
 fn show_usage(coder: &Coder, io: &InputOutput) {
+    use llm::usage::{cost_text, tokens_text};
     let (answer, session) = (coder.usage.answer(), coder.usage.session());
     if answer.requests == 0 {
         return;
     }
-    let mut text = format!("Tokens: {}.", answer.tokens_text());
-    if let (Some(answer), Some(session)) = (answer.cost_text(), session.cost_text()) {
+    let mut text = format!("Tokens: {}.", tokens_text(&answer));
+    if let (Some(answer), Some(session)) = (cost_text(&answer), cost_text(&session)) {
         text.push_str(&format!(" Cost: {answer} message, {session} session."));
     }
     io.tool_output(&text);

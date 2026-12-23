@@ -319,7 +319,8 @@ also commit messages, summaries of the history and the members of a team.
   cancelled are not counted.
 - Every request is written down in `~/.persuader/usage/<year>-<month>.jsonl` (`PERSUADER_STATE_DIR`), one
   JSON object per line: time (UTC), project folder (for a Git worktree that of its main checkout), session,
-  model, tokens and costs in USD, nothing of the conversation. The files stay on your computer; you can delete them at any time.
+  model, tokens and costs in USD, nothing of the conversation. The
+  desktop app sums them up by day, model and project on the page *Usage*. The files stay on your computer; you can delete them at any time.
 
 ### Model metadata and context window
 
@@ -446,6 +447,7 @@ terminal, in the desktop app and in editors:
 | `write_file`  | creates a file of the project or replaces its content               | yes                  |
 | `run_command` | runs a shell command in the project folder, e.g. a build or test    | **always**           |
 | `fetch_url`   | reads a web page (as Markdown) or a text file from the web          | yes                  |
+| `update_todos` | shows you the steps of a longer task and how far it is             | no                   |
 
 - The file tools never leave the project folder, not through symlinks either. Files that Git
   ignores, `.env` files and `.git` count as private: finding and searching skip them, and reading
@@ -462,6 +464,10 @@ terminal, in the desktop app and in editors:
   and a file that Git ignores is not committed. The model can still make edits in its reply with its
   [edit format](#edit-formats), which do not ask. A file the model has read does not have to be added
   to the chat first.
+- `update_todos` keeps one list per chat: above the message field in the desktop app, as the agent's
+  plan in editors and as lines in the terminal. Steps that are still open are part of the next request.
+  The list goes away with the first message after its last step, and with `/clear`. The model decides
+  when a task is worth a list; with `"update_todos": "never"` in the [approvals](#approvals) it makes none.
 - `"agent-tools": false` (or `--agent-tools false`) turns these tools off, for example for a small
   local model that gets confused by them.
 
@@ -546,6 +552,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
 | `RUN_OUTPUT`, `ADDED_FILES`, `UNDONE`                  | command output, `/add` and `/undo` messages       |
 | `AGENT_TOOLS`                                          | how to use the [agent tools](#agent-tools)        |
+| `OPEN_TODOS`                                           | reminder of the steps that are still open         |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
@@ -1021,6 +1028,7 @@ How it behaves:
 - Editors that support it (`usage_update`) show how full the context window is and what the session has
   cost. The [tokens and costs](#tokens-and-costs) of an answer and the session follow each answer in
   `_meta.persuader.usage` of a `session_info_update`.
+- The steps of `update_todos` arrive as `plan` updates.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
   logs. Suggested shell commands and `--auto-test` are not available in ACP mode.
 - [Slash commands](#in-chat-commands) are offered to the editor, except those that need a terminal:
@@ -1236,7 +1244,8 @@ src/
   team/            team mode: config, team lead and members, the `team_ask` tool
   tools/           Toolbox: one entry point to offer and run tools, approval policy
     builtin/       built-in tools (read_offloaded_context, memory_read/search, semantic_search,
-                   lsp_*, read_file, find_files, search_text, run_command, fetch_url)
+                   lsp_*, read_file, find_files, search_text, run_command, fetch_url,
+                   update_todos)
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools

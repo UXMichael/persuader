@@ -638,6 +638,7 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         coder.chat_mode = agent.mode.clone().unwrap_or_else(|| "code".to_string());
         // Nobody would run the commands a member suggests.
         coder.suggest_shell_commands = false;
+        coder.todos = None;
         coder.spinner = lead.spinner;
         coder.observer = lead.observer.as_ref().map(member_observer);
         coder.lsp = lead.lsp.clone();

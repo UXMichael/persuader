@@ -238,7 +238,7 @@
       "default": true
     },
     "agent-tools": {
-      "description": "Offer the built-in tools of the agent: read_file, find_files and search_text look at the project without asking (files ignored by Git and .env files ask), edit_file and write_file change files after approval, run_command runs a shell command and asks every time, also with yes-always and brave, fetch_url reads a web page after approval. The rules in approvals change what asks. --agent-tools / PERSUADER_AGENT_TOOLS.",
+      "description": "Offer the built-in tools of the agent: read_file, find_files and search_text look at the project without asking (files ignored by Git and .env files ask), edit_file and write_file change files after approval, run_command runs a shell command and asks every time, also with yes-always and brave, fetch_url reads a web page after approval, update_todos shows you the steps of a longer task. The rules in approvals change what asks. --agent-tools / PERSUADER_AGENT_TOOLS.",
       "type": "boolean",
       "default": true
     },
@@ -263,6 +263,7 @@
               "default": "ask"
             },
             "fetch_url": { "description": "Reads a web page.", "$ref": "#/$defs/approval_rule", "default": "ask" },
+            "update_todos": { "description": "Shows you the steps of a longer task.", "$ref": "#/$defs/approval_rule", "default": "always" },
             "memory_write": { "description": "Saves a note for later chats.", "$ref": "#/$defs/approval_rule", "default": "ask" }
           },
           "propertyNames": { "$ref": "#/$defs/tool_pattern" },

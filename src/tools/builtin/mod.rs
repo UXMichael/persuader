@@ -14,6 +14,7 @@ pub mod memory;
 pub mod offload;
 pub mod rag;
 pub mod skill;
+pub mod todo;
 
 use super::ToolContext;
 use crate::llm::ToolSpec;
@@ -73,6 +74,7 @@ pub fn all() -> &'static [&'static dyn BuiltinTool] {
         &edit::WriteFile,
         &command::RunCommand,
         &fetch::FetchUrl,
+        &todo::UpdateTodos,
         &skill::LoadSkill,
         &lsp::Diagnostics,
         &lsp::Definition,

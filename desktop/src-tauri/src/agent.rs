@@ -5,6 +5,7 @@
 //! So stopping means closing stdin; killing is only the fallback. The same
 //! happens by itself when the app exits.
 
+use crate::terminal::Terminals;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -741,9 +742,14 @@ pub async fn stop_agent(state: tauri::State<'_, AgentState>, task: String) -> Re
     Ok(())
 }
 
-/// For a page that was loaded again and knows nothing of the agents before.
+/// For a page that was loaded again and knows nothing of the agents and
+/// terminals before.
 #[tauri::command]
-pub async fn stop_agents(state: tauri::State<'_, AgentState>) -> Result<(), ()> {
+pub async fn stop_agents(
+    state: tauri::State<'_, AgentState>,
+    terminals: tauri::State<'_, Terminals>,
+) -> Result<(), ()> {
+    terminals.close_all();
     state.stop_all().await;
     Ok(())
 }
