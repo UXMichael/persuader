@@ -61,6 +61,9 @@ pub struct AgentInfo {
     files: bool,
     /// Whether this version can take back its edits.
     undo: bool,
+    /// Whether this version can manage memory notes and documents.
+    memory: bool,
+    docs: bool,
 }
 
 /// What a started agent reports to the frontend, in order.
@@ -392,6 +395,8 @@ impl Agent {
             modes: session["modes"].clone(),
             files: extensions["files"] == true,
             undo: extensions["undo"] == true,
+            memory: extensions["memory"] == true,
+            docs: extensions["docs"] == true,
         })
     }
 
@@ -727,6 +732,34 @@ pub async fn undo_change(state: tauri::State<'_, AgentState>, id: u64) -> Result
     Ok(result["change"].clone())
 }
 
+/// What the page may call through [`knowledge`].
+const KNOWLEDGE: [&str; 9] = [
+    "memory/list",
+    "memory/search",
+    "memory/read",
+    "memory/write",
+    "memory/delete",
+    "docs/list",
+    "docs/search",
+    "docs/add",
+    "docs/delete",
+];
+
+/// Manages memory notes and documents; see `src/acp/knowledge.rs` of the CLI
+/// for the methods.
+#[tauri::command]
+pub async fn knowledge(
+    state: tauri::State<'_, AgentState>,
+    method: String,
+    params: Value,
+) -> Result<Value, String> {
+    if !KNOWLEDGE.contains(&method.as_str()) || !params.is_object() {
+        return Err(format!("`{method}` cannot be called"));
+    }
+    let agent = state.running().await?;
+    agent.extension(&method, params).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -876,7 +909,7 @@ mod tests {
         let first = first.unwrap();
         assert_eq!(first.version, "9.0.0");
         assert_eq!(first.modes["currentModeId"], "code");
-        assert!(first.files && !first.undo);
+        assert!(first.files && !first.undo && !first.memory && !first.docs);
         let old = state.running().await.unwrap();
         let (second, mut second_events) = start(&state, fake("ok")).await;
         second.unwrap();

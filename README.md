@@ -846,7 +846,8 @@ How it behaves:
   agent's thoughts, and their tool calls ask for approval in the editor like the lead's.
 - Clients can list, add, protect and drop the files in the chat with the extension methods
   `_persuader/files/list`, `add`, `drop` and `project` (see `src/acp/files.rs`) and take back edits
-  with `_persuader/undo/next` and `run` (see `src/acp/undo.rs`); the
+  with `_persuader/undo/next` and `run` (see `src/acp/undo.rs`). Memory notes and documents are managed
+  with `_persuader/memory/*` and `_persuader/docs/*` (see `src/acp/knowledge.rs`); the
   [desktop app](desktop/README.md) uses them.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
   logs. Suggested shell commands and `--auto-test` are not available in ACP mode.

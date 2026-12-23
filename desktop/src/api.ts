@@ -46,6 +46,9 @@ export interface AgentInfo {
   files: boolean;
   /** Whether this version can take back its edits. */
   undo: boolean;
+  /** Whether this version can manage memory notes and documents. */
+  memory: boolean;
+  docs: boolean;
 }
 
 export interface ChatFile {
@@ -147,6 +150,80 @@ export const undoChange = (id: number) => invoke<Change | null>("undo_change", {
 
 export const projectFiles = () => invoke<string[]>("project_files");
 
+/** `user`: for all projects. */
+export type Scope = "project" | "user";
+
+export interface Note {
+  scope: Scope;
+  name: string;
+  description: string;
+  path: string;
+}
+
+export interface NoteText {
+  description: string;
+  text: string;
+}
+
+export interface Document {
+  scope: Scope;
+  /** Path below the folder of its scope. */
+  name: string;
+  path: string;
+  bytes: number;
+}
+
+export interface Documents {
+  /** Null when the config switches the search off. */
+  documents: Document[] | null;
+  formats?: string;
+}
+
+export interface Excerpt {
+  location: string;
+  title: string;
+  text: string;
+}
+
+/** How a search ranked: by meaning, or else by keywords. */
+export interface Found {
+  semantic: boolean;
+  warning: string | null;
+}
+
+// Notes and documents; like the files only between two answers.
+const knowledge = <T>(method: string, params: Record<string, unknown> = {}) =>
+  invoke<T>("knowledge", { method, params });
+
+/** Null when the config switches the memory off. */
+export const listNotes = async () =>
+  (await knowledge<{ notes: Note[] | null }>("memory/list")).notes;
+
+export const searchNotes = (query: string) =>
+  knowledge<Found & { notes: Note[] }>("memory/search", { query });
+
+export const readNote = ({ scope, name }: Note) =>
+  knowledge<NoteText>("memory/read", { scope, name });
+
+/** Replaces the note `name`, or creates one when it is null. */
+export const writeNote = (scope: Scope, name: string | null, text: NoteText) =>
+  knowledge<unknown>("memory/write", { scope, ...(name !== null && { name }), ...text });
+
+export const deleteNote = ({ scope, name }: Note) =>
+  knowledge<unknown>("memory/delete", { scope, name });
+
+export const listDocuments = () => knowledge<Documents>("docs/list");
+
+export const searchDocuments = (query: string) =>
+  knowledge<Found & { excerpts: Excerpt[] }>("docs/search", { query });
+
+/** Copies files and folders to the documents. */
+export const addDocuments = (scope: Scope, paths: string[]) =>
+  knowledge<unknown>("docs/add", { scope, paths });
+
+export const deleteDocument = ({ scope, name }: Document) =>
+  knowledge<unknown>("docs/delete", { scope, name });
+
 /** Answers a permission request; without an option it is rejected. */
 export const answerPermission = (id: number, option: string | null) =>
   invoke<void>("answer_permission", { id, option });
@@ -158,6 +235,17 @@ export const chooseFolder = () => open({ directory: true, title: "Open project f
 
 export const chooseFiles = (project: string) =>
   open({ multiple: true, defaultPath: project, title: "Add files to the chat" });
+
+export const chooseDocuments = (folder: boolean) =>
+  open({ multiple: true, directory: folder, title: "Add documents" });
+
+export const confirmDelete = (name: string) =>
+  ask(`“${name}” will be deleted. This cannot be undone.`, {
+    title: "Delete?",
+    kind: "warning",
+    okLabel: "Delete",
+    cancelLabel: "Keep",
+  });
 
 export const confirmDiscard = () =>
   ask("Unsaved changes will be lost.", {

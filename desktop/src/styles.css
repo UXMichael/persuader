@@ -300,6 +300,40 @@ body {
   font-weight: 600;
 }
 
+/* Knowledge */
+
+.knowledge > section {
+  margin-top: var(--space-4);
+}
+
+.knowledge section > * {
+  margin: 0 0 var(--space-4);
+}
+
+.search > .g-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-form {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+}
+
+.note-form > .g-field {
+  width: 100%;
+}
+
+.note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.documents-head {
+  flex-wrap: wrap;
+}
+
 /* Settings */
 
 .layers {

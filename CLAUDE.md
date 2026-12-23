@@ -71,7 +71,7 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       the schema), sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
                       (events -> conversation), ChatView.tsx (model output is untrusted: no raw
                       HTML, no images, links only in the browser), DiffView.tsx,
-                      SidePanel.tsx (files in the chat, undo); ui.tsx + glut/ (design system "Glut", copied: use its tokens
+                      SidePanel.tsx (files in the chat, undo), KnowledgeView.tsx (notes, documents); ui.tsx + glut/ (design system "Glut", copied: use its tokens
                       and `g-` classes, see desktop/README.md);
                       src-tauri/: config.rs (read and change config files), agent.rs (runs
                       `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
@@ -81,6 +81,7 @@ src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs
                       their own Coder, editor approval, `CoderObserver` updates; files.rs: extension
                       methods `_persuader/files/*` (files in the chat); undo.rs: `_persuader/undo/*`;
                       commands.rs: slash commands as ACP commands;
+                      knowledge.rs: `_persuader/memory/*`, `_persuader/docs/*`;
                       tests in tests.rs
 src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (merged
                       config -> options), commands.rs (/slash commands), io.rs (rustyline, output),

@@ -37,6 +37,7 @@ fn main() {
             agent::cancel_prompt,
             agent::chat_files,
             agent::drop_files,
+            agent::knowledge,
             agent::last_change,
             agent::project_files,
             agent::send_prompt,

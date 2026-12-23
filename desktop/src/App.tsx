@@ -25,6 +25,7 @@ import {
 } from "./config";
 import { ChatView } from "./ChatView";
 import { Field, Form } from "./fields";
+import { KnowledgeView } from "./KnowledgeView";
 import { sections } from "./sections";
 import { Button, Notice } from "./ui";
 
@@ -51,8 +52,9 @@ export function App() {
   const [revision, setRevision] = useState(0);
 
   const agent = useAgent();
-  const [view, setView] = useState<"chat" | "settings">("chat");
+  const [view, setView] = useState<"chat" | "knowledge" | "settings">("chat");
   const chatting = project !== null && view === "chat";
+  const configuring = project === null || view === "settings";
 
   const layers = snapshot?.layers ?? [];
   const dirty = layers.some((layer) => changesOf(layer, drafts).length > 0);
@@ -167,7 +169,15 @@ export function App() {
             <button
               type="button"
               className="g-nav__link"
-              aria-current={chatting ? undefined : "page"}
+              aria-current={view === "knowledge" ? "page" : undefined}
+              onClick={() => setView("knowledge")}
+            >
+              Knowledge
+            </button>
+            <button
+              type="button"
+              className="g-nav__link"
+              aria-current={configuring ? "page" : undefined}
               onClick={() => setView("settings")}
             >
               Settings{dirty && " (unsaved)"}
@@ -206,7 +216,10 @@ export function App() {
         </div>
       )}
       {project && <ChatView key={project} agent={agent} project={project} hidden={!chatting} />}
-      {!chatting && (
+      {project && (
+        <KnowledgeView key={`knowledge ${project}`} agent={agent} hidden={view !== "knowledge"} />
+      )}
+      {configuring && (
         <div className="layers">
           <div className="g-segment" role="group" aria-label="Config file">
           {layers.map((other) => (
@@ -223,7 +236,7 @@ export function App() {
           </div>
         </div>
       )}
-      {!chatting && layer && snapshot && (
+      {configuring && layer && snapshot && (
         <Editor
           key={`${layer.id}-${revision}`}
           snapshot={snapshot}

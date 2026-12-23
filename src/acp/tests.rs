@@ -1,4 +1,6 @@
 use super::*;
+use crate::context::memory::MemoryStore;
+use crate::context::rag::RagIndex;
 use crate::llm::models::ModelSettings;
 use crate::llm::{ChatMessage, LlmBackend, LlmResponse, MockBackend, ToolSpec};
 use crate::tools::ToolExecutor;
@@ -65,6 +67,8 @@ struct TestSessions {
     editor_servers: Mutex<Vec<Map<String, Value>>>,
     /// Backend of the team member `coder`; the session runs in team mode.
     team_member: Option<Arc<MockBackend>>,
+    /// With memory notes and documents in folders of the project.
+    knowledge: bool,
 }
 
 impl TestSessions {
@@ -75,6 +79,7 @@ impl TestSessions {
             auto_approve: false,
             editor_servers: Mutex::new(Vec::new()),
             team_member: None,
+            knowledge: false,
         }
     }
 }
@@ -95,6 +100,16 @@ impl SessionFactory for TestSessions {
         );
         coder.auto_commits = false;
         coder.stream = true;
+        if self.knowledge {
+            let dir = |name: &str| Some(cwd.join(name));
+            coder.memory = Some(MemoryStore::new(dir("notes"), dir("user-notes")));
+            coder.rag = Some(Arc::new(RagIndex::new(
+                cwd.to_path_buf(),
+                dir("docs"),
+                dir("user-docs"),
+                None,
+            )));
+        }
         if let Some(calls) = &self.tool_calls {
             coder.tools.mcp = Some(Box::new(FakeTools {
                 calls: Arc::clone(calls),
@@ -819,4 +834,76 @@ async fn slash_commands_are_announced_and_run_without_the_model() {
     })
     .await;
     assert_eq!(backend.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn notes_and_documents_can_be_managed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for dir in ["notes", "import/sub"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    // Made by hand, so its name is no slug.
+    fs::write(root.join("notes/My Note.md"), "# By hand\n\nText").unwrap();
+    fs::write(
+        root.join("import/guide.md"),
+        "# Guide\n\nInstall the turbine.",
+    )
+    .unwrap();
+    fs::write(root.join("import/sub/guide.md"), "# Other\n\nNothing here.").unwrap();
+    let mut factory = TestSessions::new(None);
+    factory.knowledge = true;
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, root).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client
+                .request(id, &format!("_persuader/{method}"), params)
+                .await;
+            client.exchange(id, None).await.response
+        };
+        let new = json!({"scope": "user", "description": "Use tabs", "text": "Tabs, always."});
+        let written = call("memory/write", new.clone()).await;
+        assert_eq!(written["result"]["name"], "use-tabs");
+        // A new note never replaces another one, an edit does.
+        let again = call("memory/write", new).await;
+        assert_eq!(again["error"]["code"], rpc::INVALID_PARAMS);
+        let edit = json!({"scope": "user", "name": "use-tabs", "description": "Use spaces", "text": "Spaces."});
+        call("memory/write", edit).await;
+        let read = call("memory/read", json!({"scope": "user", "name": "use-tabs"})).await;
+        assert_eq!(
+            read["result"],
+            json!({"description": "Use spaces", "text": "Spaces."})
+        );
+        let found = call("memory/search", json!({"query": "spaces"})).await;
+        assert_eq!(found["result"]["notes"][0]["name"], "use-tabs");
+        assert_eq!(found["result"]["semantic"], false);
+        // Only the scope that was asked for.
+        let other = call("memory/delete", json!({"scope": "project", "name": "use-tabs"})).await;
+        assert!(other["error"].is_object());
+        let by_hand = json!({"scope": "project", "name": "My Note"});
+        assert!(call("memory/delete", by_hand).await["result"].is_object());
+        let notes = call("memory/list", json!({})).await;
+        assert_eq!(notes["result"]["notes"].as_array().unwrap().len(), 1);
+
+        let add = json!({"scope": "project", "paths": ["import"]});
+        assert_eq!(call("docs/add", add).await["result"]["added"], 2);
+        let bad = json!({"scope": "project", "paths": ["missing.md"]});
+        assert!(call("docs/add", bad).await["error"].is_object());
+        let found = call("docs/search", json!({"query": "turbine"})).await;
+        let text = found["result"]["excerpts"][0]["text"].as_str().unwrap();
+        assert!(text.contains("turbine"));
+        // Not the file with this name in a subfolder.
+        let vague = call("docs/delete", json!({"scope": "project", "name": "guide.md"})).await;
+        assert_eq!(vague["error"]["code"], rpc::INVALID_PARAMS);
+        let exact = json!({"scope": "project", "name": "import/guide.md"});
+        assert!(call("docs/delete", exact).await["result"].is_object());
+        let documents = call("docs/list", json!({})).await;
+        let documents = documents["result"]["documents"].as_array().unwrap();
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0]["name"], "import/sub/guide.md");
+    })
+    .await;
 }

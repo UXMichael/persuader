@@ -22,6 +22,17 @@ vi.mock("./api", () => ({
   projectFiles: vi.fn(() => Promise.resolve([])),
   chooseFiles: vi.fn(),
   openLink: vi.fn(),
+  listNotes: vi.fn(),
+  searchNotes: vi.fn(),
+  readNote: vi.fn(),
+  writeNote: vi.fn(() => Promise.resolve()),
+  deleteNote: vi.fn(() => Promise.resolve()),
+  listDocuments: vi.fn(),
+  searchDocuments: vi.fn(),
+  addDocuments: vi.fn(() => Promise.resolve()),
+  deleteDocument: vi.fn(() => Promise.resolve()),
+  chooseDocuments: vi.fn(),
+  confirmDelete: vi.fn(),
   chooseFolder: vi.fn(),
   confirmDiscard: vi.fn(),
   guardClose: vi.fn(() => Promise.resolve(() => {})),
@@ -60,6 +71,8 @@ const info: api.AgentInfo = {
   version: "0.8.1",
   files: true,
   undo: true,
+  memory: true,
+  docs: true,
   modes: {
     currentModeId: "code",
     availableModes: [
@@ -489,4 +502,75 @@ test("slash commands are completed first and sent with a second Enter", async ()
   await user.clear(message);
   await user.type(message, "/x{Enter}");
   expect(api.sendPrompt).toHaveBeenLastCalledWith("/x");
+});
+
+const note = (name: string, scope: api.Scope = "project"): api.Note => ({
+  scope,
+  name,
+  description: `About ${name}`,
+  path: `/notes/${name}.md`,
+});
+
+test("notes are written, edited and deleted after a question", async () => {
+  vi.mocked(api.listNotes).mockResolvedValue([]);
+  await chat();
+  await go("Knowledge");
+  expect(await screen.findByText("No notes yet.")).toBeTruthy();
+  await go("New note");
+  await user.type(screen.getByRole("textbox", { name: "Description" }), "Use tabs");
+  await user.type(screen.getByRole("textbox", { name: "Text" }), "Always.");
+  // Looking at the chat keeps the draft; a refused note keeps it, too.
+  await go("Chat");
+  await go("Knowledge");
+  vi.mocked(api.writeNote).mockRejectedValueOnce("there is already a note");
+  await go("Save note");
+  expect(await screen.findByText("there is already a note")).toBeTruthy();
+  vi.mocked(api.listNotes).mockResolvedValue([note("tabs")]);
+  await go("All projects");
+  await go("Save note");
+  const text = { description: "Use tabs", text: "Always." };
+  expect(api.writeNote).toHaveBeenLastCalledWith("user", null, text);
+
+  vi.mocked(api.readNote).mockResolvedValue({ description: "About tabs", text: "Old" });
+  await user.click(await screen.findByText("About tabs"));
+  await screen.findByText("Old");
+  await go("Edit tabs");
+  await user.type(screen.getByRole("textbox", { name: "Text" }), " and new");
+  await go("Save note");
+  const edited = { description: "About tabs", text: "Old and new" };
+  expect(api.writeNote).toHaveBeenLastCalledWith("project", "tabs", edited);
+
+  vi.mocked(api.confirmDelete).mockResolvedValueOnce(false);
+  const remove = () => user.click(screen.getByRole("button", { name: "Delete tabs", hidden: true }));
+  await remove();
+  expect(api.deleteNote).not.toHaveBeenCalled();
+  vi.mocked(api.confirmDelete).mockResolvedValueOnce(true);
+  await remove();
+  expect(api.deleteNote).toHaveBeenCalledWith(note("tabs"));
+});
+
+test("documents are added to the chosen scope and searched", async () => {
+  const manual = { scope: "user" as const, name: "a/manual.md", path: "/d/a/manual.md", bytes: 2000 };
+  vi.mocked(api.listNotes).mockResolvedValue(null);
+  vi.mocked(api.listDocuments).mockResolvedValue({ documents: [manual], formats: "md" });
+  await chat();
+  await go("Knowledge");
+  expect(await screen.findByText(/Memory is switched off/)).toBeTruthy();
+  await go("Documents");
+  expect(await screen.findByText("No documents yet.")).toBeTruthy();
+  await go("All projects");
+  expect(screen.getByText("a/manual.md")).toBeTruthy();
+  vi.mocked(api.chooseDocuments).mockResolvedValue(["/x/spec.md"]);
+  await go("Add files…");
+  expect(api.addDocuments).toHaveBeenCalledWith("user", ["/x/spec.md"]);
+
+  const excerpt = { location: "docs/a/manual.md:3", title: "Setup", text: "Turn it on." };
+  vi.mocked(api.searchDocuments).mockResolvedValue({
+    excerpts: [excerpt],
+    semantic: true,
+    warning: null,
+  });
+  await user.type(screen.getByRole("searchbox", { name: "Search documents" }), "start{Enter}");
+  expect(await screen.findByText("Turn it on.")).toBeTruthy();
+  expect(screen.getByText(/Ranked by meaning/)).toBeTruthy();
 });

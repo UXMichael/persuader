@@ -23,6 +23,9 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   the commit is removed. It refuses when a file was changed since, or when the commit is not the
   latest one or already pushed. Only changes of the running session can be undone.
 
+- "Knowledge" lists, searches, adds and deletes the memory notes and the documents of the semantic
+  search, for the project or for all projects. It needs the running agent.
+
 - Offers the slash commands of the terminal when a message starts with `/`, except `/run`, `/test`,
   `/git`, `/brave` and `/exit`. Enter or Tab completes the name, Enter then sends it.
 
