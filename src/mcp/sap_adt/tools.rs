@@ -8,7 +8,7 @@
 //! sub-agents, repository workflows) have no counterpart in a terminal agent.
 //! Names drop the `abapfs_` prefix because persuader exposes them as
 //! `sap_adt__<tool>` anyway; there is no `connectionId` because one system is
-//! configured.
+//! configured. The extension is under the MIT license, see `THIRD-PARTY-NOTICES.md`.
 
 use super::client::{AdtClient, Call, Session, adt_path, status_of};
 use super::xml;

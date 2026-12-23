@@ -1,4 +1,4 @@
-import { Badge, Button, ErrorSummary, Input, NavBar, Notice, Segment, SideNav } from "@uxmichael/glut";
+import { Badge, Button, ErrorSummary, Input, NavBar, Notice, Panel, Segment, SideNav } from "@uxmichael/glut";
 import logo from "../app-icon.svg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentBar, useAgent } from "./agent";
@@ -18,16 +18,15 @@ import {
   isObject,
   merge,
   normalize,
-  resolve,
   schema,
   type Json,
   type JsonObject,
 } from "./config";
 import { ChatView } from "./ChatView";
-import { Field, Form, type FieldProblem } from "./fields";
+import { Field, Form, Problems, Property, type FieldProblem } from "./fields";
 import { KnowledgeView } from "./KnowledgeView";
 import { addressesOf } from "./providers";
-import { sections } from "./sections";
+import { nodeOf, pageOf, pages, splitKey, type Part } from "./sections";
 import { NoProject, projectState, Setup } from "./Setup";
 import { isWithin, problemsOf, sameProblem, type Problem } from "./validation";
 
@@ -56,7 +55,7 @@ export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [drafts, setDrafts] = useState<Drafts>({});
   const [layerId, setLayerId] = useState<LayerId>("user");
-  const [section, setSection] = useState(0);
+  const [page, setPage] = useState(pages[0]!.id);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<{ title: string; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -304,6 +303,12 @@ export function App() {
             value={layer?.id ?? layerId}
             onChange={setLayerId}
           />
+          {layer && (
+            <span className="path" title={layer.path}>
+              <bdi>{layer.path}</bdi>
+            </span>
+          )}
+          {layer && !layer.exists && <span className="origin new-file">created when you save</span>}
         </div>
       )}
       {configuring && layer && snapshot && (
@@ -312,9 +317,9 @@ export function App() {
           snapshot={snapshot}
           index={index}
           drafts={drafts}
-          section={section}
+          page={page}
           query={query}
-          onSection={setSection}
+          onPage={setPage}
           onQuery={setQuery}
           reportInvalid={reportInvalid}
           onChange={(draft) => setDrafts((current) => ({ ...current, [layer.id]: draft }))}
@@ -336,9 +341,9 @@ function Editor(props: {
   snapshot: Snapshot;
   index: number;
   drafts: Drafts;
-  section: number;
+  page: string;
   query: string;
-  onSection: (section: number) => void;
+  onPage: (page: string) => void;
   onQuery: (query: string) => void;
   reportInvalid: (path: string, message: string | null) => void;
   onChange: (draft: JsonObject) => void;
@@ -348,7 +353,7 @@ function Editor(props: {
   onSave: () => void;
   onDiscard: () => void;
 }) {
-  const { snapshot, index, drafts, section, query, invalid, changeCount, reportInvalid } = props;
+  const { snapshot, index, drafts, query, invalid, changeCount, reportInvalid } = props;
   // After an attempt to save, empty fields that need a value are marked, too.
   const [attempted, setAttempted] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
@@ -367,7 +372,6 @@ function Editor(props: {
     // Text that is not in the draft yet.
     ...Object.entries(invalid).map(([path, message]) => ({
       path,
-      key: Object.keys(schema.properties!).find((key) => isWithin(path, key)) ?? "",
       message,
       missing: false,
     })),
@@ -390,7 +394,11 @@ function Editor(props: {
   const llm = merge(below, draft) as JsonObject;
   const llmModel = { label: "llm.model", value: isObject(llm.llm) ? llm.llm.model : undefined };
 
-  const keys = useMemo(() => matching(query, section), [query, section]);
+  const page = pages.find(({ id }) => id === props.page) ?? pages[0]!;
+  const parts = useMemo(() => (query === "" ? page.parts : matching(query)), [query, page]);
+  const shown = parts.flatMap(({ keys }) => keys);
+  // Objects that are spread over pages have no field that shows their own problems.
+  const spread = [...new Set(shown.map(splitKey).flatMap(([top, name]) => (name ? [top] : [])))];
   const context = {
     environment: snapshot.environment,
     shared: layer.id !== "user",
@@ -413,12 +421,31 @@ function Editor(props: {
     props.onChange(next);
   };
 
+  const field = (key: string) => {
+    const [top, name] = splitKey(key);
+    const common = {
+      path: top,
+      node: schema.properties![top]!,
+      value: draft[top],
+      lower: [
+        ...sources(top, snapshot.layers.slice(0, index).reverse()),
+        ...(top === "model" ? [llmModel] : []),
+      ],
+      upper: sources(top, snapshot.layers.slice(index + 1).reverse()),
+      onChange: (value: Json | undefined) => change(top, value),
+    };
+    return name === undefined ? (
+      <Field key={key} name={top} {...common} />
+    ) : (
+      <Property key={key} name={name} {...common} />
+    );
+  };
+
   const goTo = (path: string) => {
-    const key = found.find((problem) => problem.path === path)?.key;
-    const position = sections.findIndex(({ keys }) => key !== undefined && keys.includes(key));
-    if (position < 0) return;
+    const target = pageOf(path);
+    if (!target) return;
     props.onQuery("");
-    props.onSection(position);
+    props.onPage(target.id);
     setTarget(path);
   };
   useEffect(() => {
@@ -426,6 +453,12 @@ function Editor(props: {
     showField(target);
     setTarget(null);
   }, [target]);
+
+  // A mistake can lead to a page that is out of sight in the navigation.
+  useEffect(() => {
+    const current = document.querySelector(".settings > nav [aria-current]");
+    current?.scrollIntoView?.({ block: "nearest" });
+  }, [page.id]);
 
   const save = () => {
     const first = blocking[0];
@@ -450,26 +483,22 @@ function Editor(props: {
             onChange={(event) => props.onQuery(event.target.value)}
           />
           <SideNav
-            items={sections.map(({ title, keys }, position) => ({
-              value: position,
+            items={pages.map(({ id, title, group }) => ({
+              value: id,
               label: title,
-              errors: paths.filter((path) =>
-                loud.some((problem) => problem.path === path && keys.includes(problem.key)),
-              ).length,
+              group,
+              errors: paths.filter((path) => pageOf(path)?.id === id).length,
             }))}
-            value={query === "" ? section : null}
-            onChange={(position) => {
+            value={query === "" ? page.id : null}
+            onChange={(id) => {
               props.onQuery("");
-              props.onSection(position);
+              props.onPage(id);
             }}
           />
         </nav>
-        <main key={query === "" ? section : "search"}>
-          <h2 className="title-2">{query === "" ? sections[section]?.title : "Search results"}</h2>
-          <p className="path">
-            {layer.path}
-            {!layer.exists && " (created when you save)"}
-          </p>
+        <main key={query === "" ? page.id : "search"}>
+          <h2 className="title-2">{query === "" ? page.title : "Search results"}</h2>
+          {query === "" && <p className="page-description">{page.description}</p>}
           {layer.error && (
             <Notice kind="danger" title="This file cannot be read">
               {layer.error}
@@ -482,22 +511,20 @@ function Editor(props: {
           )}
           <Form.Provider value={context}>
             <fieldset disabled={readOnly || props.saving}>
-              {keys.map((key) => (
-                <Field
-                  key={key}
-                  name={key}
-                  path={key}
-                  node={schema.properties![key]!}
-                  value={draft[key]}
-                  lower={[
-                    ...sources(key, snapshot.layers.slice(0, index).reverse()),
-                    ...(key === "model" ? [llmModel] : []),
-                  ]}
-                  upper={sources(key, snapshot.layers.slice(index + 1).reverse())}
-                  onChange={(value) => change(key, value)}
-                />
+              {spread.map((top) => (
+                <Problems key={top} path={top} />
               ))}
-              {keys.includes("sap_adt") && (
+              {parts.map((part) => (
+                <Panel
+                  small
+                  key={part.title ?? part.keys[0]}
+                  title={part.title}
+                  subtitle={part.description}
+                >
+                  {part.keys.map((key) => field(key))}
+                </Panel>
+              ))}
+              {shown.some((key) => splitKey(key)[0] === "sap_adt") && (
                 <p className="description">
                   The password is only read from the environment variable PERSUADER_SAP_ADT_PASSWORD
                   (currently{" "}
@@ -507,7 +534,7 @@ function Editor(props: {
               )}
             </fieldset>
           </Form.Provider>
-          {keys.length === 0 && <p>No setting matches “{query}”.</p>}
+          {shown.length === 0 && <p>No setting matches “{query}”.</p>}
         </main>
       </div>
       <footer>
@@ -556,14 +583,18 @@ function showField(path: string) {
   control?.focus({ preventScroll: true });
 }
 
-/** The keys of the section, or of all sections that match the search. */
-function matching(query: string, section: number): string[] {
+/** The settings that match the search, by page. */
+function matching(query: string): Part[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return sections[section]?.keys ?? [];
-  return sections
-    .flatMap(({ keys }) => keys)
-    .filter((key) => {
-      const text = `${key} ${describe(resolve(schema.properties![key]!))}`.toLowerCase();
-      return words.every((word) => text.includes(word));
-    });
+  return pages
+    .map(({ title, parts }) => ({
+      title,
+      keys: parts
+        .flatMap(({ keys }) => keys)
+        .filter((key) => {
+          const text = `${key} ${describe(nodeOf(key))}`.toLowerCase();
+          return words.every((word) => text.includes(word));
+        }),
+    }))
+    .filter(({ keys }) => keys.length > 0);
 }

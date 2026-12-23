@@ -62,9 +62,9 @@ test("explains all mistakes at once, each at its field", () => {
 
 test("tells values nobody has entered from wrong ones", () => {
   const found = validate({ team: { agents: { a: {}, "b c": { prompt: "x" } } } });
-  expect(found.map(({ path, key, missing }) => [path, key, missing])).toEqual([
-    ["team.agents.a.prompt", "team", true],
-    ["team.agents.b c", "team", false],
+  expect(found.map(({ path, missing }) => [path, missing])).toEqual([
+    ["team.agents.a.prompt", true],
+    ["team.agents.b c", false],
   ]);
 });
 

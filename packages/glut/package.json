@@ -2,7 +2,7 @@
   "name": "@uxmichael/glut",
   "version": "0.1.0",
   "description": "React components of the design system Glut",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/UXMichael/persuader.git",

@@ -89,6 +89,8 @@ const info: api.AgentInfo = {
   },
 };
 
+const openTab = async (name: RegExp) => user.click(await screen.findByRole("tab", { name }));
+
 /** Opens a project, starts its agent and returns a way to send its events. */
 async function chat() {
   await open([layer("user", {}), layer("project", {})]);
@@ -135,7 +137,7 @@ test("the logo moves while the model thinks, not while it waits for a decision",
 test("saves only the changed keys to the selected file", async () => {
   await open([layer("user", { llm: { model: "a", max_retries: 3 } }), layer("project", {})]);
   await go("Project config");
-  await go("LLM client");
+  await go("Requests");
   const retries = field("llm.max_retries");
   expect(retries.getByText("from User config")).toBeTruthy();
   await user.type(retries.getByRole("textbox"), "5");
@@ -145,9 +147,45 @@ test("saves only the changed keys to the selected file", async () => {
   ]);
 });
 
+test("the search finds settings inside of objects and names their page", async () => {
+  await open([layer("user", {})]);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "retries 429");
+  expect(screen.getByRole("heading", { name: "Requests" })).toBeTruthy();
+  await user.type(field("llm.max_retries").getByRole("textbox"), "4");
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith(null, "user", [
+    { kind: "set", path: ["llm"], value: { max_retries: 4 } },
+  ]);
+});
+
+test("an object with the wrong type is explained on its page", async () => {
+  await open([layer("user", { llm: "gpt" })]);
+  await go("llm");
+  expect(screen.getByRole("heading", { name: "Provider" })).toBeTruthy();
+  expect(screen.getByText("Must be an object.")).toBeTruthy();
+});
+
+test("the settings of an object in an entry are closed until a mistake in them is opened", async () => {
+  await open([layer("user", { team: { agents: { a: { prompt: "x", llm: { max_retries: -1 } } } } })]);
+  await go(/^Team members/);
+  const details = field("team.agents.a.llm.max_retries").getByRole("textbox", { hidden: true }).closest("details")!;
+  expect(details.open).toBe(false);
+  await go("team.agents.a.llm.max_retries");
+  expect(details.isConnected && details.open).toBe(true);
+});
+
+test("the side panel offers only what the agent supports", async () => {
+  await open([layer("user", {}), layer("project", {})]);
+  await go("Chat");
+  vi.mocked(api.startAgent).mockResolvedValue({ ...info, undo: false, sessions: false });
+  await go("Start agent");
+  await screen.findByText("running");
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Files"]);
+});
+
 test("a provider without a model cannot be saved", async () => {
   await open([layer("user", { model: "top" })]);
-  await go("LLM client");
+  await go("Provider");
   await user.type(field("llm.provider").getByRole("combobox"), "open{Enter}");
   expect(field("llm.model").getByText("Choose a model.")).toBeTruthy();
   await go("Save");
@@ -169,7 +207,7 @@ test("the model falls back to llm.model", async () => {
 
 test("a value can be reset to the inherited one", async () => {
   await open([layer("user", { stream: false })]);
-  await go("Chat and context");
+  await go("Conversation");
   await user.click(field("stream").getByRole("button", { name: "Reset stream" }));
   expect(field("stream").getByText("default")).toBeTruthy();
   await go("Save");
@@ -178,7 +216,7 @@ test("a value can be reset to the inherited one", async () => {
 
 test("new mistakes block saving, decimals can be typed", async () => {
   await open([layer("user", { typo: 1 })]);
-  await go("Chat and context");
+  await go("Context");
   expect(screen.getByRole("alert").textContent).toContain("“typo” is not a known key.");
   const input = field("context-compaction-threshold").getByRole<HTMLInputElement>("textbox");
   await user.type(input, "2");
@@ -254,7 +292,7 @@ test("the name of an agent is checked and can be corrected", async () => {
 
 test("an agent with a wrong name cannot be added", async () => {
   await open([layer("user", {})]);
-  await go("Team");
+  await go("Team members");
   const agents = field("team.agents");
   await user.type(agents.getByRole("textbox", { name: "New name" }), "Rust developer");
   expect(agents.getByText("May only contain letters, digits, _ and -.")).toBeTruthy();
@@ -528,7 +566,7 @@ test("the side panel collapses, keeps its state and stays collapsed", async () =
   await user.click(toggle());
   expect(toggle().getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(toggle());
-  expect(screen.queryByRole("heading", { name: "Files in the chat" })).toBeNull();
+  expect(screen.queryByRole("tab")).toBeNull();
   await user.click(toggle());
   expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Project files" }).value).toBe(
     "main",
@@ -580,6 +618,7 @@ test("the last change can be undone, one step per click", async () => {
   expect(screen.queryByRole("button", { name: "Undo change" })).toBeNull();
   vi.mocked(api.lastChange).mockResolvedValue(newer);
   report(ended);
+  await openTab(/^Changes 1/);
   await screen.findByText("persuader: Rename");
   vi.mocked(api.lastChange).mockResolvedValue(older);
   vi.mocked(api.undoChange).mockResolvedValue(older);
@@ -720,6 +759,7 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
     onEvent(say("Old answer"));
     return Promise.resolve({ ...info, sessionId: session! });
   });
+  await openTab(/^Chats 2/);
   await user.click(await screen.findByRole("button", { name: /^Rename things/ }));
   expect(await screen.findByText("Old question")).toBeTruthy();
   expect(screen.getByText("Old answer")).toBeTruthy();
@@ -749,6 +789,7 @@ test("a chat that cannot be opened does not block the next start", async () => {
   vi.mocked(api.listSessions).mockResolvedValue([{ sessionId: "old-1", title: "Gone" }]);
   await chat();
   vi.mocked(api.startAgent).mockRejectedValueOnce({ message: "there is no session", log: [] });
+  await openTab(/^Chats 1/);
   await user.click(await screen.findByRole("button", { name: /^Gone/ }));
   expect(await screen.findByText("there is no session")).toBeTruthy();
   await go("Start agent");
