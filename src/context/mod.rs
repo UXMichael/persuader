@@ -16,6 +16,7 @@ pub mod embeddings;
 pub mod history;
 pub mod memory;
 pub mod rag;
+pub mod skills;
 pub mod trim;
 
 use crate::llm::ChatMessage;

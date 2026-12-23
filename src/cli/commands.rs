@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use regex::Regex;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,7 +68,8 @@ pub const COMMANDS: &[CommandInfo] = &[
     command("model", "[name]", "Show or switch the main model"),
     command("map", "", "Show the repository map"),
     command("map-refresh", "", "Rebuild and show the repository map"),
-    command("mcp", "", "List the connected MCP servers and their tools"),
+    command("mcp", "[reset]", "List the MCP servers, or forget choices about .mcp.json"),
+    command("skills", "", "List Claude's skills; /<skill> [arguments] uses one"),
     command("lsp", "", "Show the language servers"),
     command("memory", "[query]", "List or search the memory notes"),
     command("remember", "[--user] <text>", "Save a memory note"),
@@ -129,6 +130,20 @@ pub fn parse_command(input: &str) -> Option<ParsedCommand> {
         name: name.to_ascii_lowercase(),
         arguments: arguments.trim().to_string(),
     })
+}
+
+/// Whether `name` is one of persuader's own commands.
+pub fn is_command(name: &str) -> bool {
+    name == "quit" || COMMANDS.iter().any(|command| command.name == name)
+}
+
+/// The message for the model when `input` calls a skill (`/name arguments`).
+/// persuader's own commands win over skills of the same name.
+pub fn skill_message(input: &str, coder: &Coder) -> Option<String> {
+    let command = parse_command(input).filter(|command| !is_command(&command.name))?;
+    let store = coder.skills.as_ref()?;
+    let skill = store.find(&command.name).filter(|skill| skill.for_user)?;
+    Some(store.render(&skill, &command.arguments))
 }
 
 pub fn expand_paths(root: &Path, patterns: &str) -> Vec<PathBuf> {
@@ -377,6 +392,29 @@ pub fn run_command(
             let paths = coder.repo.as_ref().and_then(|repo| repo.tracked_files().ok()).unwrap_or_default();
             io.tool_output(&crate::repo::map::RepoMap::build(&coder.root, &paths)?.render(coder.map_tokens));
         }
+        "mcp" if arguments.trim() == "reset" => {
+            let dirs = crate::claude_dirs(&coder.root).unwrap_or_default();
+            let state_dir = crate::context::embeddings::state_dir().context("there is no state directory")?;
+            let count = crate::mcp::project::forget_choices(&dirs, &state_dir)?;
+            io.tool_output(&format!("Forgot {count} choice(s) about the servers of .mcp.json. The next session asks again."));
+        }
+        "mcp" if !arguments.trim().is_empty() => io.tool_warning("Usage: /mcp [reset]"),
+        "skills" => {
+            let skills = coder.skills.as_ref().map(|store| store.skills()).unwrap_or_default();
+            if skills.is_empty() {
+                io.tool_output("No skills. In a project with a .persuader.conf.json persuader reads .claude/skills/ and ~/.claude/skills/.");
+            }
+            for skill in skills {
+                let usage = format!("/{} {}", skill.name, skill.argument_hint);
+                let note = match (skill.for_user && !is_command(&skill.name), skill.for_model) {
+                    (true, true) => "",
+                    (true, false) => ", only on request",
+                    (false, true) => ", only for the model",
+                    (false, false) => ", off",
+                };
+                io.tool_output(&format!("{} ({}{note}): {}", usage.trim_end(), skill.scope.name(), skill.description));
+            }
+        }
         "mcp" => match &coder.tools.mcp {
             Some(mcp) => io.tool_output(&mcp.describe()),
             None => io.tool_output("No MCP servers connected."),
@@ -586,6 +624,39 @@ mod tests {
         fn tool_warning(&self, text: &str) {
             self.tool_output(text);
         }
+    }
+
+    #[test]
+    fn skills_are_commands_unless_persuader_has_one_of_that_name() {
+        let temp = tempfile::tempdir().unwrap();
+        for (name, front) in [("Review", ""), ("add", ""), ("inner", "user-invocable: false")] {
+            let dir = temp.path().join(".claude/skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("SKILL.md"), format!("---\n{front}\n---\nLook at $0.")).unwrap();
+        }
+        let mut coder = Coder::new(
+            temp.path().to_path_buf(),
+            ModelSettings::from_name("sonnet", Some("diff")),
+            Box::new(crate::llm::MockBackend::new(Vec::<String>::new())),
+            None,
+        );
+        assert_eq!(skill_message("/review PR", &coder), None);
+        coder.skills = Some(crate::context::skills::SkillStore::new(
+            None,
+            vec![temp.path().to_path_buf()],
+        ));
+        let message = skill_message("/review PR", &coder).unwrap();
+        assert!(message.ends_with("Look at PR."), "{message}");
+        for other in ["/add x", "/inner", "/missing", "review"] {
+            assert_eq!(skill_message(other, &coder), None, "{other}");
+        }
+        let system = &coder.format_messages()[0].content;
+        assert!(system.contains("- Review: Look at $0."), "{system}");
+        let lines = Lines::default();
+        assert!(run_command("skills", "", &mut coder, &lines).unwrap());
+        let lines = lines.0.into_inner();
+        assert!(lines[0].starts_with("/Review (project)"), "{lines:?}");
+        assert!(lines[1].starts_with("/add (project, only for the model)"));
     }
 
     #[test]

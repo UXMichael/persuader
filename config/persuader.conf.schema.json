@@ -270,6 +270,16 @@
       "type": "boolean",
       "default": true
     },
+    "claude-skills": {
+      "description": "Offer Claude's skills in this project: .claude/skills/ of the project and your personal ~/.claude/skills/. Only in projects with a .persuader.conf.json. The model loads a skill when it fits the task, you use one with /<skill>. --claude-skills / PERSUADER_CLAUDE_SKILLS.",
+      "type": "boolean",
+      "default": true
+    },
+    "claude-mcp": {
+      "description": "Offer the MCP servers of Claude's .mcp.json. Only in projects with a .persuader.conf.json. persuader asks before it starts a server for the first time and when its definition has changed; servers in mcp_servers win over those of the same name. --claude-mcp / PERSUADER_CLAUDE_MCP.",
+      "type": "boolean",
+      "default": true
+    },
     "lsp": {
       "description": "Check every edit with the installed language servers (rust-analyzer, typescript-language-server, abaplint, pyright, gopls, clangd, ...) and send new errors back to the model; also enables the lsp_* navigation tools. --lsp / PERSUADER_LSP.",
       "type": "boolean",

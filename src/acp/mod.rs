@@ -16,6 +16,9 @@
 //! - MCP servers the editor passes in `session/new` are connected in
 //!   addition to `[mcp_servers]` from the config (config entries win on a
 //!   name clash).
+//! - Servers of the project's `.mcp.json` that the user has not decided about
+//!   are asked for with the first prompt, because only then the client knows
+//!   the session. The team is set up after that, as it shares the tools.
 //! - The chat modes `code`, `ask` and `architect` are offered as session
 //!   modes. In architect mode the editor is asked whether the editor model
 //!   should implement the plan.
@@ -47,13 +50,16 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::cli::args::Args;
+use crate::cli::commands::skill_message;
 use crate::cli::errors::describe_send_error;
 use crate::coders::{Coder, CoderObserver};
 use crate::llm::models::ModelSettings;
 use crate::llm::{ProviderBackend, ToolCallRequest};
+use crate::mcp::project::{Choice, FILE, ProjectMcp, ProjectServer};
 use crate::repo::GitRepo;
 use crate::tools::{TOOL_DECLINED, ToolApprover};
 use crate::utils::model_path;
@@ -102,6 +108,14 @@ pub trait SessionFactory {
     async fn finish(&self, _coder: &mut Coder) -> Result<()> {
         Ok(())
     }
+    /// The servers of the project's `.mcp.json` that are still to be asked for.
+    fn project_mcp(&self, _cwd: &Path, _editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
+        ProjectMcp::default()
+    }
+    /// Limit for starting an MCP server.
+    fn mcp_timeout(&self) -> Duration {
+        Duration::from_secs(crate::MCP_TIMEOUT_SECS)
+    }
     /// Whether external tool calls run without asking (`--yes-always`, `--brave`).
     fn auto_approve(&self) -> bool;
     fn api_key_configured(&self) -> bool;
@@ -127,20 +141,29 @@ impl SessionFactory for AgentSetup {
             repo,
         );
         crate::configure_coder(&mut coder, args);
-        let mut servers = args.mcp_servers.as_object().cloned().unwrap_or_default();
-        for (name, server) in editor_mcp_servers {
-            servers.entry(name).or_insert(server);
-        }
+        let servers = self.configured_servers(&editor_mcp_servers);
         crate::connect_mcp(
             args,
-            &Value::Object(servers),
+            &servers,
             &mut coder,
             &|warning| eprintln!("Warning: {warning}"),
             &|message| eprintln!("{message}"),
         )
         .await;
+        // Those the user has always allowed; `project_mcp` returns the rest.
+        let mut project = crate::project_mcp(args, cwd, &servers, &|warning| {
+            eprintln!("Warning: {warning}")
+        });
+        let notify = |message: &str| eprintln!("{message}");
+        for warning in project
+            .connect(&mut coder.tools, crate::mcp_timeout(args), &notify)
+            .await
+        {
+            eprintln!("Warning: {warning}");
+        }
         crate::setup_lsp(args, &mut coder, &|warning| eprintln!("Warning: {warning}"));
         crate::setup_memory(args, &mut coder);
+        crate::setup_skills(args, &mut coder);
         for file in &args.files {
             coder.add_file(file, false);
         }
@@ -167,6 +190,16 @@ impl SessionFactory for AgentSetup {
         Ok(())
     }
 
+    fn project_mcp(&self, cwd: &Path, editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
+        let servers = self.configured_servers(editor_mcp_servers);
+        // `create` has already warned about unreadable files.
+        crate::project_mcp(&self.args, cwd, &servers, &|_| {})
+    }
+
+    fn mcp_timeout(&self) -> Duration {
+        crate::mcp_timeout(&self.args)
+    }
+
     fn auto_approve(&self) -> bool {
         self.args.yes_always || self.args.brave
     }
@@ -180,6 +213,17 @@ impl SessionFactory for AgentSetup {
     }
 }
 
+impl AgentSetup {
+    /// `mcp_servers` of the config and those of the editor; the config wins.
+    fn configured_servers(&self, editor_mcp_servers: &Map<String, Value>) -> Value {
+        let mut servers = editor_mcp_servers.clone();
+        if let Some(configured) = self.args.mcp_servers.as_object() {
+            servers.extend(configured.clone());
+        }
+        Value::Object(servers)
+    }
+}
+
 /// Runs the ACP agent on stdin/stdout until the editor closes the connection.
 pub async fn serve_stdio(setup: AgentSetup) -> Result<()> {
     serve(tokio::io::stdin(), tokio::io::stdout(), &setup).await
@@ -187,10 +231,17 @@ pub async fn serve_stdio(setup: AgentSetup) -> Result<()> {
 
 struct Session {
     coder: Coder,
+    /// Until the first prompt, with servers to ask for: see [`complete`].
+    incomplete: Option<ProjectMcp>,
     updates: Arc<SessionUpdates>,
 }
 
 impl Session {
+    /// The commands to announce once the client knows the session.
+    fn announcement(&self) -> (Arc<SessionUpdates>, Value) {
+        (Arc::clone(&self.updates), commands::available(&self.coder))
+    }
+
     /// Stores the session; a failure must not end the conversation.
     fn save(&self) {
         let updates = &self.updates;
@@ -232,7 +283,7 @@ where
                 open_session(params, &id, None, &store, factory, &connection)
                     .await
                     .map(|session| {
-                        opened = Some(Arc::clone(&session.updates));
+                        opened = Some(session.announcement());
                         let result = json!({
                             "sessionId": id,
                             "modes": modes_state(&session.coder.chat_mode),
@@ -251,7 +302,7 @@ where
                         .await
                         .map(|session| {
                             session.updates.replay();
-                            opened = Some(Arc::clone(&session.updates));
+                            opened = Some(session.announcement());
                             let result = json!({"modes": modes_state(&session.coder.chat_mode)});
                             sessions.insert(id, session);
                             result
@@ -286,7 +337,7 @@ where
             "session/prompt" => match session_for(&mut sessions, params) {
                 Ok(session) => {
                     let cancelled = request.cancelled.take();
-                    prompt(session, params, cancelled, factory.api_key_configured()).await
+                    prompt(session, params, cancelled, factory).await
                 }
                 Err(error) => Err(error),
             },
@@ -321,8 +372,8 @@ where
         }
         connection.respond(request.id, result);
         // Only now the client knows the session.
-        if let Some(updates) = opened {
-            updates.update(commands::available());
+        if let Some((updates, available)) = opened {
+            updates.update(available);
         }
     }
     for session in sessions.values_mut() {
@@ -426,6 +477,8 @@ async fn open_session(
         )));
     }
     let servers = editor_mcp_servers(params.get("mcpServers").unwrap_or(&Value::Null));
+    let project = factory.project_mcp(&cwd, &servers);
+    let incomplete = (!project.undecided().is_empty()).then_some(project);
     let mut coder = factory
         .create(&cwd, servers)
         .await
@@ -446,11 +499,42 @@ async fn open_session(
     });
     coder.observer = Some(updates.clone());
     coder.tools.approver = Box::new(EditorApprover(Arc::clone(&updates)));
+    if incomplete.is_none() {
+        finish(factory, &mut coder).await?;
+    }
+    Ok(Session {
+        coder,
+        incomplete,
+        updates,
+    })
+}
+
+async fn finish(factory: &dyn SessionFactory, coder: &mut Coder) -> Result<(), RpcError> {
     factory
-        .finish(&mut coder)
+        .finish(coder)
         .await
-        .map_err(|error| RpcError::internal(format!("{error:#}")))?;
-    Ok(Session { coder, updates })
+        .map_err(|error| RpcError::internal(format!("{error:#}")))
+}
+
+/// Asks for the project's MCP servers and starts the allowed ones.
+async fn start_project_servers(session: &mut Session, timeout: Duration) {
+    let Session {
+        coder,
+        incomplete: Some(project),
+        updates,
+    } = session
+    else {
+        return;
+    };
+    for server in project.undecided() {
+        let choice = updates.ask_project_server(&server).await;
+        if let Err(error) = project.decide(&server.name, choice) {
+            coder.notices.push(format!("{error:#}"));
+        }
+    }
+    let notify = |message: &str| updates.text(&format!("> {message}\n\n"));
+    let warnings = project.connect(&mut coder.tools, timeout, &notify).await;
+    coder.notices.extend(warnings);
 }
 
 /// Converts the ACP `mcpServers` list into the `[mcp_servers]` config format.
@@ -587,7 +671,7 @@ async fn prompt(
     session: &mut Session,
     params: &Value,
     cancelled: Option<tokio::sync::oneshot::Receiver<()>>,
-    api_key_configured: bool,
+    factory: &dyn SessionFactory,
 ) -> Result<Value, RpcError> {
     let blocks = params
         .get("prompt")
@@ -609,9 +693,19 @@ async fn prompt(
         // Stored before the turn, too: a crash must not lose the message.
         session.save();
     }
+    tokio::pin!(cancelled);
+    if session.incomplete.is_some() {
+        // Cancelled here, the next prompt goes on with the open questions.
+        tokio::select! {
+            () = start_project_servers(session, factory.mcp_timeout()) => {}
+            () = &mut cancelled => return Ok(json!({"stopReason": "cancelled"})),
+        }
+        finish(factory, &mut session.coder).await?;
+        session.incomplete = None;
+    }
     let outcome = tokio::select! {
-        result = run_turn(session, input, api_key_configured) => Some(result),
-        () = cancelled => None,
+        result = run_turn(session, input, factory.api_key_configured()) => Some(result),
+        () = &mut cancelled => None,
     };
     let result = match outcome {
         Some(Ok(())) => Ok(json!({"stopReason": "end_turn"})),
@@ -647,7 +741,7 @@ async fn run_turn(
     input: PromptInput,
     api_key_configured: bool,
 ) -> Result<(), String> {
-    let Session { coder, updates } = session;
+    let Session { coder, updates, .. } = session;
     for file in &input.files {
         coder.add_file(file, false);
     }
@@ -667,7 +761,8 @@ async fn run_turn(
         ));
     }
     let mode = coder.chat_mode.clone();
-    let result = coder.send(&input.text).await;
+    let skill = skill_message(&input.text, coder);
+    let result = coder.send(skill.as_deref().unwrap_or(&input.text)).await;
     let result = match result {
         Ok(response) => {
             if !coder.stream {
@@ -776,7 +871,7 @@ impl SessionUpdates {
         allowed
     }
 
-    /// Sends `session/request_permission`. Returns the chosen option id when
+    /// Asks for a permission. Returns the chosen option id when
     /// the user allowed it, `None` when they rejected or cancelled.
     async fn ask(
         &self,
@@ -793,6 +888,59 @@ impl SessionUpdates {
             );
         }
         options.push(json!({"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}));
+        self.request_permission(tool_call_id, title, raw_input, Value::Array(options))
+            .await
+            .filter(|option| option.starts_with("allow"))
+    }
+
+    /// Asks whether a server of the project's `.mcp.json` may start, also
+    /// when tool calls need no approval.
+    async fn ask_project_server(&self, server: &ProjectServer) -> Choice {
+        let id = self.new_id("mcp");
+        let title = format!(
+            "Start the MCP server of this project ({FILE}): {}",
+            server.describe()
+        );
+        self.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": id,
+            "title": title,
+            "kind": "execute",
+            "status": "pending",
+            "rawInput": server.definition,
+        }));
+        let options = json!([
+            {"optionId": "allow_once", "name": "Start for this session", "kind": "allow_once"},
+            {"optionId": "allow_always", "name": "Always start", "kind": "allow_always"},
+            {"optionId": "reject_once", "name": "Not now", "kind": "reject_once"},
+            {"optionId": "reject_always", "name": "Never start", "kind": "reject_always"},
+        ]);
+        let answer = self
+            .request_permission(&id, &title, server.definition.clone(), options)
+            .await;
+        let choice = match answer.as_deref() {
+            Some("allow_once") => Choice::Allow,
+            Some("allow_always") => Choice::AlwaysAllow,
+            Some("reject_always") => Choice::NeverAllow,
+            _ => Choice::Reject,
+        };
+        let allowed = matches!(choice, Choice::Allow | Choice::AlwaysAllow);
+        self.update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": id,
+            "status": if allowed { "completed" } else { "failed" },
+        }));
+        choice
+    }
+
+    /// Sends `session/request_permission`; returns the chosen option.
+    async fn request_permission(
+        &self,
+        tool_call_id: &str,
+        title: &str,
+        raw_input: Value,
+        options: Value,
+    ) -> Option<String> {
         let mut tool_call = json!({"toolCallId": tool_call_id, "title": title});
         if !raw_input.is_null() {
             tool_call["rawInput"] = raw_input;
@@ -810,7 +958,7 @@ impl SessionUpdates {
             return None;
         }
         let option = outcome.get("optionId").and_then(Value::as_str)?;
-        option.starts_with("allow").then(|| option.to_string())
+        Some(option.to_string())
     }
 }
 

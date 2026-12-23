@@ -6,6 +6,7 @@ pub mod lsp;
 pub mod memory;
 pub mod offload;
 pub mod rag;
+pub mod skill;
 
 use super::ToolContext;
 use crate::llm::ToolSpec;
@@ -28,6 +29,7 @@ pub fn all() -> &'static [&'static dyn BuiltinTool] {
         &memory::ReadMemory,
         &memory::SearchMemory,
         &rag::SemanticSearch,
+        &skill::LoadSkill,
         &lsp::Diagnostics,
         &lsp::Definition,
         &lsp::References,

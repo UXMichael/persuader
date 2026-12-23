@@ -40,6 +40,8 @@
     "rag": true,
     "rag-context-tokens": 1024,
     "project-instructions": true,
+    "claude-skills": true,
+    "claude-mcp": true,
     "lsp": true,
     "lsp-timeout": 30,
     "max-tool-calls": 10,

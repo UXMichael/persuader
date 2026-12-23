@@ -77,6 +77,7 @@ mod tests {
             root: std::path::Path::new("."),
             memory: None,
             rag: None,
+            skills: None,
         }
     }
 

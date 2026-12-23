@@ -366,6 +366,7 @@ mod tests {
             root,
             memory: None,
             rag: None,
+            skills: None,
         };
         assert!(Definition.available(&context));
         let found = Definition
@@ -428,6 +429,7 @@ mod tests {
             root,
             memory: None,
             rag: None,
+            skills: None,
         };
         assert!(!Definition.available(&disabled));
         manager.shutdown().await;

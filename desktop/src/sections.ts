@@ -19,7 +19,7 @@ const named: Section[] = [
   {
     title: "Chat and context",
     keys: [
-      "chat-language", "file", "read", "project-instructions", "prompts-dir", "stream",
+      "chat-language", "file", "read", "project-instructions", "claude-skills", "prompts-dir", "stream",
       "max-reflections", "map-tokens", "max-chat-history-tokens", "context-compaction-threshold",
       "tool-offload-tokens",
     ],
@@ -43,7 +43,7 @@ const named: Section[] = [
     keys: ["memory", "memory-embedding-model", "rag", "rag-context-tokens"],
   },
   { title: "Team", keys: ["team"] },
-  { title: "MCP servers", keys: ["mcp", "mcp_servers"] },
+  { title: "MCP servers", keys: ["mcp", "mcp_servers", "claude-mcp"] },
   { title: "SAP ADT", keys: ["sap_adt"] },
   { title: "Language servers", keys: ["lsp", "lsp-timeout", "lsp_servers"] },
 ];

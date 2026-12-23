@@ -41,6 +41,13 @@ pub(crate) async fn handle_dispatch(setup: AgentSetup) -> anyhow::Result<()> {
             .create(&cwd, serde_json::Map::new())
             .await
             .context("failed to build the GUI session")?;
+        // The window cannot ask; what was always allowed runs already.
+        for server in setup.project_mcp(&cwd, &serde_json::Map::new()).undecided() {
+            eprintln!(
+                "Warning: MCP server `{}` of .mcp.json was not started: allow it once in the terminal.",
+                server.name
+            );
+        }
         // Team setup completes the coder once the observer is attached, the
         // same order the ACP session factory uses.
         setup.finish(&mut coder).await.context("failed to finish the GUI session")?;

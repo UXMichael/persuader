@@ -1,4 +1,5 @@
 pub mod oauth;
+pub mod project;
 pub mod sap_adt;
 pub mod sse;
 
@@ -14,6 +15,7 @@ use rmcp::transport::{StreamableHttpClientTransport, TokioChildProcess};
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -28,6 +30,8 @@ pub enum McpServerConfig {
         command: String,
         args: Vec<String>,
         env: BTreeMap<String, String>,
+        /// Working directory, `None` for persuader's.
+        cwd: Option<PathBuf>,
     },
     Http {
         url: String,
@@ -70,6 +74,8 @@ pub struct McpOAuthConfig {
     pub token_endpoint: Option<String>,
     /// Allow OAuth endpoints on private network addresses.
     pub allow_private_addresses: bool,
+    /// Name of the cached sign-in instead of the server's name; no config key.
+    pub credentials_name: Option<String>,
 }
 
 const OAUTH_KEYS: [&str; 8] = [
@@ -146,6 +152,7 @@ impl McpOAuthConfig {
             authorization_endpoint: text("authorization_endpoint")?,
             token_endpoint: text("token_endpoint")?,
             allow_private_addresses,
+            credentials_name: None,
         }))
     }
 
@@ -154,7 +161,7 @@ impl McpOAuthConfig {
         let mut settings = oauth::OAuthSettings::new(
             format!("MCP server `{name}`"),
             url,
-            oauth::mcp_credentials_path(name)?,
+            oauth::mcp_credentials_path(self.credentials_name.as_deref().unwrap_or(name))?,
         );
         if let Some(metadata_url) = &self.client_metadata_url {
             settings.client_metadata_url = Some(metadata_url.clone());
@@ -221,6 +228,7 @@ pub fn parse_mcp_config(value: &Value) -> Result<BTreeMap<String, McpServerConfi
                 command,
                 args,
                 env: string_map(field("env"), &name, "env")?,
+                cwd: None,
             }
         } else if let Some(url) = field("url") {
             let url = config_scalar(url)
@@ -369,6 +377,11 @@ pub fn flatten_tool_result(result: &Value) -> String {
     }
 }
 
+/// The warning about a server that could not be connected.
+pub fn unavailable(name: &str, error: &anyhow::Error) -> String {
+    format!("MCP server `{name}` unavailable: {error:#}")
+}
+
 struct ExposedTool {
     server: usize,
     tool: String,
@@ -389,15 +402,24 @@ pub struct McpManager {
 }
 
 impl McpManager {
-    /// Connects all servers. Servers without OAuth connect in parallel;
+    pub fn new(timeout: Duration) -> Self {
+        Self {
+            timeout,
+            ..Default::default()
+        }
+    }
+
+    /// Connects the servers in `config` in addition to the connected ones and
+    /// returns the failures. Servers without OAuth connect in parallel;
     /// OAuth servers follow one by one, because a sign-in may open the
     /// browser (`notify` tells the user) and wait for the user, which the
     /// MCP timeout does not cover.
-    pub async fn connect_all(
+    pub async fn connect(
+        &mut self,
         config: BTreeMap<String, McpServerConfig>,
-        timeout: Duration,
         notify: &dyn Fn(&str),
-    ) -> (Self, Vec<String>) {
+    ) -> Vec<(String, anyhow::Error)> {
+        let timeout = self.timeout;
         let (oauth, plain): (Vec<_>, Vec<_>) = config
             .into_iter()
             .partition(|(_, server)| server.oauth().is_some());
@@ -408,15 +430,11 @@ impl McpManager {
                 .and_then(|result| result);
             (name, result)
         });
-        let mut manager = Self {
-            timeout,
-            ..Default::default()
-        };
-        let mut warnings = Vec::new();
+        let mut failures = Vec::new();
         for (name, result) in futures::future::join_all(attempts).await {
             match result {
-                Ok((client, tools)) => manager.add_server(&name, client, tools),
-                Err(error) => warnings.push(format!("MCP server `{name}` unavailable: {error:#}")),
+                Ok((client, tools)) => self.add_server(&name, client, tools),
+                Err(error) => failures.push((name, error)),
             }
         }
         for (name, server) in oauth {
@@ -429,11 +447,11 @@ impl McpManager {
                 continue;
             };
             match connect_oauth(&name, url, headers, oauth, timeout, notify).await {
-                Ok((client, tools)) => manager.add_server(&name, client, tools),
-                Err(error) => warnings.push(format!("MCP server `{name}` unavailable: {error:#}")),
+                Ok((client, tools)) => self.add_server(&name, client, tools),
+                Err(error) => failures.push((name, error)),
             }
         }
-        (manager, warnings)
+        failures
     }
 
     fn add_server(
@@ -579,6 +597,10 @@ impl ToolExecutor for McpManager {
         lines.join("\n")
     }
 
+    fn as_mcp_manager(&mut self) -> Option<&mut McpManager> {
+        Some(self)
+    }
+
     async fn shutdown(&mut self) {
         self.tools.clear();
         self.tool_index.clear();
@@ -601,12 +623,28 @@ fn parse_arguments(args_json: &str) -> Result<Option<serde_json::Map<String, Val
 
 async fn connect(config: &McpServerConfig) -> Result<(RunningService<RoleClient, ()>, Vec<Value>)> {
     let client = match config {
-        McpServerConfig::Stdio { command, args, env } => {
-            let program = rmcp::transport::which_command(command)
+        McpServerConfig::Stdio {
+            command,
+            args,
+            env,
+            cwd,
+        } => {
+            // A relative path belongs to the server's working directory;
+            // where else it would be looked for depends on the system.
+            let command = match cwd {
+                Some(cwd) if command.contains(['/', '\\']) && cwd.join(command).is_file() => {
+                    cwd.join(command).to_string_lossy().into_owned()
+                }
+                _ => command.clone(),
+            };
+            let program = rmcp::transport::which_command(&command)
                 .map(|cmd| cmd.as_std().get_program().to_os_string())
-                .unwrap_or_else(|_| command.into());
+                .unwrap_or_else(|_| command.clone().into());
             let mut cmd = tokio::process::Command::new(program);
             cmd.args(args).envs(env);
+            if let Some(cwd) = cwd {
+                cmd.current_dir(cwd);
+            }
             let (transport, _) = TokioChildProcess::builder(cmd)
                 .stderr(Stdio::null())
                 .spawn()
@@ -736,6 +774,7 @@ headers = { Authorization = "Bearer abc" }
                     ".".into()
                 ],
                 env: BTreeMap::from([("FOO".into(), "bar".into())]),
+                cwd: None,
             }
         );
         assert_eq!(
