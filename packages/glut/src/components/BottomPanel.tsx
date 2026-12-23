@@ -62,6 +62,8 @@ export function BottomPanel(props: BottomPanelProps) {
         aria-valuemin={minHeight}
         aria-valuemax={max()}
         tabIndex={0}
+        // Dragging selects no text, and the focus stays in the content.
+        onMouseDown={(event) => event.preventDefault()}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={() => (start.current = null)}
