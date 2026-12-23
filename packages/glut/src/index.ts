@@ -43,6 +43,7 @@ export {
   type FileActionsProps,
   type FileNameProps,
 } from "./components/FileList.tsx";
+export { ForgeSymbol, type ForgeSymbolProps } from "./components/ForgeSymbol.tsx";
 export { Icon } from "./components/Icon.tsx";
 export { Message, type MessageProps } from "./components/Message.tsx";
 export {
@@ -60,6 +61,7 @@ export { SidePanel, type SidePanelLabels, type SidePanelProps } from "./componen
 export { Stat, StatGroup, type StatProps } from "./components/Stat.tsx";
 export { Stepper, type StepperProps } from "./components/Stepper.tsx";
 export { DataTable, Table, type Column, type DataTableProps } from "./components/Table.tsx";
+export { Thinking, type ThinkingProps } from "./components/Thinking.tsx";
 export {
   matchingOptions,
   Typeahead,

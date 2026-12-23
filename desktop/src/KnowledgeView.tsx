@@ -9,10 +9,12 @@ import {
   FileActions,
   FileList,
   FileName,
+  ForgeSymbol,
   Input,
   Notice,
   Segment,
   Textarea,
+  Thinking,
 } from "@uxmichael/glut";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Agent } from "./agent";
@@ -418,7 +420,9 @@ function DocumentList({ active, busy }: ListProps) {
         onSearch={(query) => void run(async () => setFound(await searchDocuments(query)))}
         onReset={found ? () => setFound(null) : undefined}
       />
-      {running && <p className="origin">Working… The first search may load a model.</p>}
+      {running && (
+        <Thinking symbol={<ForgeSymbol />}>Thinking. The first search may load a model.</Thinking>
+      )}
       {entries}
     </>
   );
