@@ -12,8 +12,9 @@ runs as an ACP agent for editors, uses language servers, keeps memory notes acro
 code and documents semantically (RAG) and has a team mode with several agents.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
-- The root crate is binary only (**no lib target**). The one workspace member is the library
-  `crates/persuader-config` (config files), shared with future frontends such as a desktop app.
+- The root crate is binary only (**no lib target**). Workspace members: the library
+  `crates/persuader-config` (config files) and `desktop/src-tauri`, the Tauri desktop app that shares
+  it. The app is not a default member: plain `cargo build`/`test` skip it.
 - LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
 - Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
   URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
@@ -34,6 +35,9 @@ cargo test                       # all unit tests of both crates (~270, live tes
 cargo test -p persuader-config   # only the config crate (seconds)
 cargo test editblock             # filter by name
 cargo clippy                     # lint
+cd desktop && pnpm install && pnpm build && pnpm test   # desktop frontend (type check, tests)
+cargo test -p persuader-desktop  # its Rust side; needs desktop/dist from `pnpm build`
+cd desktop && pnpm tauri dev     # run the desktop app
 cargo fmt                        # format
 cargo run -- -m "say hi" --dry-run true --no-git true   # one-shot smoke test
 cargo live-test                  # live tests against local LLMs + IntelliJ MCP (alias in .cargo/config.toml)
@@ -62,6 +66,11 @@ crates/persuader-config/
                       config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
                       (`update_file`: changes single values and keeps the user's comments)
+desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
+                      src/: config.ts (schema, diff, validation), fields.tsx (form generated from
+                      the schema), sections.ts (grouping), App.tsx; src-tauri/: commands to read
+                      and change the config files. Everything beyond the config is meant to go
+                      through `persuader --acp`, never around it
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
                       their own Coder, editor approval, `CoderObserver` updates; tests in tests.rs
@@ -157,6 +166,7 @@ DEVELOP.md            longer build/run/debug guide for humans
   matching top-level config key works through `config_to_args` in `src/cli/config.rs`, document it in
   `config/persuader.conf.json`, `config/persuader.conf.schema.json` (property with `description`)
   and the options table in `README.md`. The schema tests fail when an option has no schema entry.
+  The desktop app shows it under "Other" unless `desktop/src/sections.ts` puts it in a section.
 - **Integrated MCP servers** (`sap_adt`) have their own config sections; keys map to
   `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
   `sap_adt.password` come only from the environment.

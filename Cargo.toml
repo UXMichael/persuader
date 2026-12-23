@@ -1,6 +1,7 @@
 [workspace]
-members = ["crates/persuader-config"]
-# Plain `cargo test`/`cargo clippy` cover the config crate, too.
+members = ["crates/persuader-config", "desktop/src-tauri"]
+# Plain `cargo test`/`cargo clippy` cover the config crate, too, but not the
+# desktop app: it needs the built frontend and, on Linux, WebKitGTK.
 default-members = [".", "crates/persuader-config"]
 
 [package]
