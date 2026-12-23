@@ -20,7 +20,7 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 - **Opening a folder runs nothing.** A project config can name programs (`mcp_servers`,
   `lsp_servers`), so the agent starts only when the user asks for it.
 - **Model output is untrusted.** Markdown is rendered without raw HTML, links open in the browser,
-  and the CSP allows no foreign scripts.
+  and the CSP allows no foreign scripts. Inline styles are allowed, because the terminal emulator needs them.
 - **Design system "Glut"**. `packages/glut` has its styles and React components, for this app and
   others; missing components are added to the system first. The fonts are bundled.
 - **One project, one agent process.** The app has one project open at a time for now.
@@ -46,7 +46,10 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
    `session/load`, `session/delete`); several at a time.
 8. **Model library** (done): provider profiles, own models and prices in `models.json`, favorites,
    the model of a chat with ACP's session config options.
-9. **Packaging**: the matching CLI bundled as a Tauri sidecar and the Windows installer (done:
+9. **Workspace** (done): the steps of a task (ACP's `plan`), comments on changes, a terminal for each
+   task, and the usage by day, model and project. Terminal and usage work without an agent, so they are on
+   the app's Rust side; the usage is summed up in `persuader-models`.
+10. **Packaging**: the matching CLI bundled as a Tauri sidecar and the Windows installer (done:
    `pnpm bundle`); macOS and Linux packages, own release workflow (cargo-dist builds only the CLI),
    signing.
 
@@ -64,8 +67,6 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 - Apps started from the macOS Dock or a Linux menu lack the variables of the shell, such as
   `ANTHROPIC_API_KEY`. The app has to say so or read them from a login shell.
 - API keys come only from environment variables. The system's keychain would spare setting them.
-- An overview of the usage over models, projects and days; the data is in `~/.persuader/usage/`
-  (`src/llm/usage.rs`).
 
 ## Testing
 

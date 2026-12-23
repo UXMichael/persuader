@@ -5,6 +5,7 @@
 use crate::llm::ToolCallRequest;
 use crate::tools::TOOL_DECLINED;
 use crate::tools::builtin::command::COMMAND_TOOL;
+use crate::tools::builtin::todo::{self, Todo};
 use crate::utils::visible;
 
 /// Lines shown of a command's output; the model gets more.
@@ -25,6 +26,13 @@ pub fn show_call(call: &ToolCallRequest, title: &str) {
 pub fn show_result(call: &ToolCallRequest, output: &str) {
     if call.name == COMMAND_TOOL && output != TOOL_DECLINED {
         eprintln!("{}", visible(&last_lines(output)));
+    }
+}
+
+/// Shows the steps of the task, unless there are none any more.
+pub fn show_todos(todos: &[Todo]) {
+    if !todos.is_empty() {
+        eprintln!("{}", visible(&todo::lines(todos)));
     }
 }
 

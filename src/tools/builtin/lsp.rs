@@ -369,6 +369,7 @@ mod tests {
             agent_tools: false,
             can_edit: false,
             skills: None,
+            todos: None,
         };
         assert!(Definition.available(&context));
         let found = Definition
@@ -434,6 +435,7 @@ mod tests {
             agent_tools: false,
             can_edit: false,
             skills: None,
+            todos: None,
         };
         assert!(!Definition.available(&disabled));
         manager.shutdown().await;

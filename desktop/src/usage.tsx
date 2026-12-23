@@ -1,11 +1,12 @@
 // Tokens and costs: below each answer, and for the session below the message field.
+// The overview of all sessions is in UsageView.tsx.
 import { Meter } from "@uxmichael/glut";
 import type { Usage } from "./api";
 
-const short = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const exact = new Intl.NumberFormat("en");
+export const short = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+export const exact = new Intl.NumberFormat("en");
 
-function dollars(cost: number): string {
+export function dollars(cost: number): string {
   if (cost > 0 && cost < 0.0001) return "under $0.0001";
   return `$${cost.toFixed(cost > 0 && cost < 0.1 ? 4 : 2)}`;
 }
@@ -18,7 +19,7 @@ function summary({ promptTokens, completionTokens, cost, unpriced, estimated }: 
 }
 
 /** The numbers behind the summary, one fact per line. */
-function details(usage: Usage): string {
+export function details(usage: Usage): string {
   const { requests, promptTokens, completionTokens, cachedTokens, cost, unpriced, estimated } = usage;
   const used = (count: number) => (count === 1 ? "1 request" : `${count} requests`);
   return [

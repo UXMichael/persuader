@@ -1,0 +1,3 @@
+# Open list of steps
+The list you last showed the user with `update_todos` is not finished. Go on with it if the user's message is about it, and keep it up to date; if they want something else, replace or remove it.
+{todos}

@@ -48,6 +48,15 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Starts the agent of a task on request: the `persuader` next to the app, else the one on
   the `PATH`. If it fails, the app shows what it wrote to stderr.
 
+- Shows the steps of a longer task above the message field; the agent ticks them off.
+
+- Takes comments on the lines of a change in the chat: the button at the line number, or the arrow keys
+  from line to line. They are collected and go to the agent with the next message.
+
+- "Terminal" opens a shell in the folder of the task, on Windows PowerShell, elsewhere your login shell.
+  It is yours alone: the agent neither sees nor uses it. What runs in it goes on while it is hidden or
+  another task is in front, and ends with "Close", with the task or with the app. There is one for each task.
+
 - Lists the files in the chat with their size in tokens. Add project files by a part of their path or
   any text file with "Browse…"; the model cannot edit those marked read-only. The list can change only
   between two answers and starts anew (with `file` and `read` of the config) when the agent restarts.
@@ -77,6 +86,9 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Shows below each answer its tokens and estimated costs, and below the message field those of the
   session and how full the context window is. The numbers in detail appear when the pointer rests on
   them. See [Tokens and costs](../README.md#tokens-and-costs).
+
+- "Usage" sums up tokens and costs of app and terminal by day or month, by model and by project. The
+  numbers come from the log in `~/.persuader/usage/`.
 
 - The model next to the message field changes the model of this chat only, not the config.
 

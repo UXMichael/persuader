@@ -1,6 +1,6 @@
 // The agent process of a task: its state, the conversation with it and the
 // controls for it.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   addFiles as addToChat,
   answerPermission,
@@ -26,6 +26,7 @@ import {
   type ConfigOption,
   type Permission,
   type SessionInfo,
+  type Todo,
   type Usage,
 } from "./api";
 import { applyEvents, visible, type Item } from "./chat";
@@ -60,6 +61,8 @@ export function useAgent(task: string, revision: number) {
   const [usage, setUsage] = useState<Usage | null>(null);
   /** Tokens in the context window; null before the first answer. */
   const [context, setContext] = useState<{ used: number; size: number } | null>(null);
+  /** The steps of the current task. */
+  const [todos, setTodos] = useState<Todo[]>([]);
   const [chats, setChats] = useState<SessionInfo[]>([]);
   // The stored session of the conversation shown; a restart continues it.
   const session = useRef<string | null>(null);
@@ -152,6 +155,7 @@ export function useAgent(task: string, revision: number) {
       setCommands([]);
       setUsage(null);
       setContext(null);
+      setTodos([]);
       setStatus({ state: "starting" });
       setStartedWith(latest.current);
       const onEvent = (event: AgentEvent) => {
@@ -171,6 +175,10 @@ export function useAgent(task: string, revision: number) {
           const { update } = event;
           if (update.sessionUpdate === "available_commands_update") {
             setCommands(update.availableCommands);
+            return;
+          }
+          if (update.sessionUpdate === "plan") {
+            setTodos(update.entries);
             return;
           }
           if (update.sessionUpdate === "usage_update") {
@@ -381,6 +389,7 @@ export function useAgent(task: string, revision: number) {
     commands,
     usage,
     context,
+    todos,
     chats,
     newChat,
     deleteChat,
@@ -397,8 +406,14 @@ export function useAgent(task: string, revision: number) {
 
 export type Agent = ReturnType<typeof useAgent>;
 
-export function AgentBar(props: { agent: Agent; project: string; onReview?: () => void }) {
-  const { agent, project, onReview } = props;
+export function AgentBar(props: {
+  agent: Agent;
+  project: string;
+  onReview?: () => void;
+  /** Buttons next to those of the agent. */
+  tools?: ReactNode;
+}) {
+  const { agent, project, onReview, tools } = props;
   const { status, outdated, permissions, start, stop } = agent;
   const running = status.state === "starting" || status.state === "ready";
   const restart = status.state === "ready" && outdated;
@@ -433,6 +448,7 @@ export function AgentBar(props: { agent: Agent; project: string; onReview?: () =
             Restart agent
           </Button>
         )}
+        {tools}
         {running ? (
           <Button small onClick={stop}>
             Stop agent

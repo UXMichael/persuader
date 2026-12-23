@@ -2,12 +2,15 @@
 // (styles.css) and an element with the class `g-root` around them.
 export { Approval, type ApprovalAction, type ApprovalProps } from "./components/Approval.tsx";
 export { Badge, type BadgeProps } from "./components/Badge.tsx";
+export { axisSteps, BarChart, type Bar, type BarChartProps } from "./components/BarChart.tsx";
+export { BottomPanel, type BottomPanelProps } from "./components/BottomPanel.tsx";
 export { Button, type ButtonProps } from "./components/Button.tsx";
 export { CodeBlock, type CodeBlockProps } from "./components/CodeBlock.tsx";
 export {
   compare,
   Diff,
   type Comparison,
+  type DiffComment,
   type DiffLabels,
   type DiffLine,
   type DiffProps,
@@ -87,4 +90,10 @@ export {
   type TypeaheadOption,
   type TypeaheadProps,
 } from "./components/Typeahead.tsx";
+export {
+  TodoList,
+  type TodoItem,
+  type TodoListLabels,
+  type TodoListProps,
+} from "./components/TodoList.tsx";
 export { applyTheme, followSystemTheme, type Theme } from "./theme.ts";

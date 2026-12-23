@@ -16,11 +16,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The provider list and the model lists of the settings; the CLI uses the same version.
 liter-llm = "3"
 persuader-config = { path = "../../crates/persuader-config" }
 persuader-extensions = { path = "../../crates/persuader-extensions" }
 persuader-models = { path = "../../crates/persuader-models" }
+# The terminal of a task: a pseudo terminal on every system (ConPTY on Windows).
+portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }

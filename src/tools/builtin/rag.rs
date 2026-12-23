@@ -136,6 +136,7 @@ mod tests {
             agent_tools: false,
             can_edit: false,
             skills: None,
+            todos: None,
         };
         assert!(SemanticSearch.available(&context));
         let found = SemanticSearch
