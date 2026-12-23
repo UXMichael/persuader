@@ -69,7 +69,8 @@ build.rs              linker arguments for the prebuilt ONNX Runtime on Apple Si
 crates/persuader-config/
                       config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
-                      (`update_file`: changes single values and keeps the user's comments)
+                      (`update_file`: changes single values and keeps the user's comments), worktree.rs (linked Git
+                      worktrees use config, notes and documents of the main checkout)
 crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
@@ -86,11 +87,13 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       ModelsView.tsx + library.tsx (page "Models", model of a chat), settings.tsx (the
                       app's own settings), testing.ts (stand-in for the tests);
                       Setup.tsx (is the folder a project? stepper that creates its config);
-                      SidePanel.tsx (tabs: files in the chat, undo, chats), KnowledgeView.tsx (notes, documents);
+                      SidePanel.tsx (tabs: files in the chat, undo, chats), tasks.tsx (tasks that run at the same
+                      time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for settings and library), library.rs (`models.json` and the models of
-                      all sources), settings.rs (`gui.json`), agent.rs (runs
-                      `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
+                      all sources), settings.rs (`gui.json`), worktrees.rs (creates, merges
+                      and removes the tasks' worktrees with `git`), agent.rs (runs a
+                      `persuader --acp` per task, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
                       through `persuader --acp`, never around it
 packages/glut/        component library of the design system "Glut" (React, `@uxmichael/glut`), also for
                       other applications: components and their stories (Storybook), styles copied from
@@ -252,6 +255,8 @@ DEVELOP.md            longer build/run/debug guide for humans
   steer the agent ask in spite of `always` (`steers` in `src/tools/builtin/edit.rs`).
 - Servers of a project's `.mcp.json` start only after the user allowed their exact definition;
   neither `--yes-always`, brave mode nor anything inside the project may answer that question.
+- Removing a worktree (`desktop/src-tauri/src/worktrees.rs`) must never lose uncommitted work without the
+  user's confirmation: it needs the token of the state the user has seen.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
   report through `Coder::observer` or stderr.
 - Auto-commits must commit only the paths persuader changed and preserve the user's other staged

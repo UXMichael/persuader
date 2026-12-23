@@ -479,6 +479,41 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_worktree_commits_to_its_own_branch() {
+        let temp = tempfile::tempdir().unwrap();
+        let (main, task) = (temp.path().join("main"), temp.path().join("task"));
+        let repo = init_repo(&main);
+        fs::write(main.join("a.txt"), "before\n").unwrap();
+        let initial = repo
+            .commit(&[main.join("a.txt")], "initial")
+            .unwrap()
+            .unwrap();
+        let output = Command::new("git")
+            .args(["worktree", "add", "-q", "-b", "task"])
+            .arg(&task)
+            .current_dir(&main)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+
+        let linked = GitRepo::discover(&task).unwrap();
+        fs::write(task.join("a.txt"), "after\n").unwrap();
+        let commit = linked
+            .commit(&[linked.root.join("a.txt")], "persuader: change")
+            .unwrap()
+            .unwrap();
+        assert_eq!(linked.last_commit().unwrap(), commit);
+        assert_eq!(repo.last_commit().unwrap(), initial);
+        assert!(repo.dirty_files().unwrap().is_empty());
+        assert!(linked.dirty_files().unwrap().is_empty());
+
+        linked
+            .undo_commit(&commit, &[linked.root.join("a.txt")])
+            .unwrap();
+        assert_eq!(linked.last_commit().unwrap(), initial);
+    }
+
+    #[test]
     fn commits_only_requested_paths_and_preserves_other_staged_changes() {
         let temp = tempfile::tempdir().unwrap();
         let repo = init_repo(temp.path());

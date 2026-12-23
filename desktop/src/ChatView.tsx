@@ -28,7 +28,7 @@ import { visible, visibleFile, type Item, type ToolItem } from "./chat";
 import { isObject, type Json } from "./config";
 import { ModelPicker, type LibraryState } from "./library";
 import { AnswerUsage, SessionUsage } from "./usage";
-import { SidePanel } from "./SidePanel";
+import { SidePanel, type ShowChat } from "./SidePanel";
 
 const plugins = [remarkGfm];
 
@@ -236,12 +236,17 @@ const completions = (commands: Command[], text: string) =>
 export function ChatView(props: {
   agent: Agent;
   library: LibraryState;
+  /** The folder the agent works in. */
   project: string;
   hidden: boolean;
+  openElsewhere: ShowChat;
   /** Offers a rule for a question to the user, in the settings. */
   onAddRule: (rule: ApprovalRules) => void;
 }) {
-  const { agent, library, project, hidden, onAddRule } = props;
+  const { agent, library, project, hidden, openElsewhere, onAddRule } = props;
+  // Other tasks have a list, too.
+  const list = `commands-${agent.task}`;
+  const optionId = (name: string) => `${list}-${name}`;
   const { status, items, busy, permissions, decide, send, cancel, changeMode, changeModel, commands } =
     agent;
   const [text, setText] = useState("");
@@ -345,11 +350,11 @@ export function ChatView(props: {
         }}
       >
         {matches.length > 0 && (
-          <ul className="matches" id="commands" role="listbox" aria-label="Commands">
+          <ul className="matches" id={list} role="listbox" aria-label="Commands">
             {matches.map((command, index) => (
               <li
                 key={command.name}
-                id={`command-${command.name}`}
+                id={optionId(command.name)}
                 className="g-files__option command"
                 role="option"
                 aria-selected={index === marked}
@@ -369,8 +374,8 @@ export function ChatView(props: {
         <Textarea
           ref={field}
           aria-autocomplete="list"
-          aria-controls={matches.length > 0 ? "commands" : undefined}
-          aria-activedescendant={matches[marked] && `command-${matches[marked].name}`}
+          aria-controls={matches.length > 0 ? list : undefined}
+          aria-activedescendant={matches[marked] && optionId(matches[marked].name)}
           aria-label="Message"
           placeholder={`Message (Enter sends, Shift+Enter starts a new line${commands.length > 0 ? ", / shows the commands" : ""})`}
           rows={Math.min(10, Math.max(3, text.split("\n").length))}
@@ -416,7 +421,7 @@ export function ChatView(props: {
         {ready && <SessionUsage usage={agent.usage} context={agent.context} />}
       </form>
       </div>
-      <SidePanel agent={agent} project={project} />
+      <SidePanel agent={agent} project={project} openElsewhere={openElsewhere} />
     </div>
   );
 }

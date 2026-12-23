@@ -17,6 +17,7 @@ import {
   Stepper,
   TabPanel,
   Tabs,
+  TaskList,
   DataTable,
   IconToggle,
   StarIcon,
@@ -221,6 +222,21 @@ test("an icon toggle tells its state", async () => {
   expect(byName("Favorite").getAttribute("aria-pressed")).toBe("true");
   await user.click(byName("Favorite"));
   expect(change).toHaveBeenCalledWith(false);
+});
+
+test("the task list groups tasks, names their state and reports the chosen one", async () => {
+  const choose = vi.fn();
+  const items = [
+    { value: "a", label: "Fix export", detail: "task/fix", state: { label: "Working", tone: "info" as const } },
+    { value: "b", label: "Docs", actions: <Button small>Close Docs</Button> },
+  ];
+  render(<TaskList label="Tasks" groups={[{ id: "shop", title: "shop", items }]} value="a" onChange={choose} />);
+  const group = within(screen.getByRole("region", { name: "shop" }));
+  expect(group.getByRole("button", { name: "Fix export Working task/fix" }).getAttribute("aria-current")).toBe("true");
+  await user.click(byName("Close Docs"));
+  expect(choose).not.toHaveBeenCalled();
+  await user.click(byName("Docs"));
+  expect(choose).toHaveBeenCalledWith("b");
 });
 
 test("a question is not answered before its buttons are armed, and takes no focus", async () => {

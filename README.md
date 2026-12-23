@@ -125,6 +125,9 @@ merged key by key. The precedence is command-line options, environment variables
 user default config. Unsupported keys are ignored and are listed when verbose output is enabled.
 TOML configs from earlier versions (`.persuader.conf.toml` in 0.5.3, `.persuader.toml` before) are
 still read wherever no `.persuader.conf.json` exists, and `--config` accepts a `*.toml` file.
+In a linked Git worktree (`git worktree add`) that does not have the project config, persuader uses the one
+of the main checkout. The same goes for `.persuader/memory/`, `.persuader/docs/`, `.persuader/prompts/` and
+`.persuader.model.metadata.json`, so notes that are not committed outlive the worktree.
 Saving settings in the desktop app writes all values of such a file to a new `.persuader.conf.json`
 next to it; the TOML file stays but is no longer read.
 

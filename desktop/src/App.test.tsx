@@ -23,6 +23,14 @@ vi.mock("./api", () => ({
   listModels: vi.fn(() => Promise.resolve(["gpt-a", "gpt-b"])),
   startAgent: vi.fn(),
   stopAgent: vi.fn(() => Promise.resolve()),
+  stopAgents: vi.fn(() => Promise.resolve()),
+  listWorktrees: vi.fn(),
+  createWorktree: vi.fn(),
+  worktreeState: vi.fn(),
+  removeWorktree: vi.fn(() => Promise.resolve(null)),
+  mergeWorktree: vi.fn(),
+  confirmRemove: vi.fn(),
+  confirmStop: vi.fn(),
   sendPrompt: vi.fn(() => Promise.resolve()),
   cancelPrompt: vi.fn(() => Promise.resolve()),
   answerPermission: vi.fn(() => Promise.resolve()),
@@ -62,6 +70,8 @@ const layer = (id: api.LayerId, values: JsonObject): api.Layer => ({
 });
 
 const user = userEvent.setup();
+/** The id of the task, which every call for an agent names first. */
+const ANY = expect.any(String);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -69,6 +79,7 @@ beforeEach(() => {
   vi.mocked(api.chatFiles).mockResolvedValue([]);
   vi.mocked(api.lastChange).mockResolvedValue(null);
   vi.mocked(api.listSessions).mockResolvedValue([]);
+  vi.mocked(api.listWorktrees).mockResolvedValue({ problem: null, worktrees: [] });
 });
 afterEach(cleanup);
 
@@ -109,7 +120,7 @@ async function chat(more: Partial<api.Settings> = {}) {
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("Start agent");
   await screen.findByText("running");
-  const onEvent = vi.mocked(api.startAgent).mock.lastCall![2];
+  const onEvent = vi.mocked(api.startAgent).mock.lastCall![3];
   return (...events: api.AgentEvent[]) => act(() => events.forEach(onEvent));
 }
 
@@ -401,7 +412,7 @@ test("a remembered project that is gone falls back to the user config", async ()
   render(<App />);
   await screen.findByRole("button", { name: "User config" });
   expect(screen.getByText("No project open")).toBeTruthy();
-  expect(api.changeSettings).toHaveBeenCalledWith({ kind: "openProject", path: null });
+  expect(api.changeSettings).toHaveBeenCalledWith({ kind: "closeProject", path: "/gone" });
 });
 
 test("the agent starts on request and offers a restart after a config change", async () => {
@@ -437,7 +448,7 @@ test("a message is sent with Enter and answered with formatted text", async () =
   const report = await chat();
   const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
   await user.type(input, "one{Shift>}{Enter}{/Shift}two{Enter}");
-  expect(api.sendPrompt).toHaveBeenCalledWith("one\ntwo");
+  expect(api.sendPrompt).toHaveBeenCalledWith(ANY, "one\ntwo");
   expect(input.value).toBe("");
   // A second message has to wait.
   await user.type(input, "next{Enter}");
@@ -447,7 +458,7 @@ test("a message is sent with Enter and answered with formatted text", async () =
   report(say("Use **bo"), say("ld**"), ended);
   expect(screen.getByText("bold").tagName).toBe("STRONG");
   await go("Send");
-  expect(api.sendPrompt).toHaveBeenLastCalledWith("next");
+  expect(api.sendPrompt).toHaveBeenLastCalledWith(ANY, "next");
 });
 
 test("model output cannot add HTML, load images or leave the app", async () => {
@@ -470,7 +481,7 @@ test("the mode can be changed between messages", async () => {
   await chat();
   const mode = screen.getByRole<HTMLSelectElement>("combobox", { name: "Mode" });
   await user.selectOptions(mode, "ask");
-  expect(api.setMode).toHaveBeenCalledWith("ask");
+  expect(api.setMode).toHaveBeenCalledWith(ANY, "ask");
   expect(mode.value).toBe("ask");
 });
 
@@ -513,10 +524,10 @@ test("tool calls are decided one after the other", async () => {
   await decide("Allow");
   // The double click did not decide the next question, too.
   expect(api.answerPermission).toHaveBeenCalledTimes(1);
-  expect(api.answerPermission).toHaveBeenLastCalledWith(7, "allow_once");
+  expect(api.answerPermission).toHaveBeenLastCalledWith(ANY, 7, "allow_once");
   expect(screen.getByRole("heading", { name: "Tool call: fs/delete" })).toBeTruthy();
   await decide("Reject");
-  expect(api.answerPermission).toHaveBeenLastCalledWith(8, "reject_once");
+  expect(api.answerPermission).toHaveBeenLastCalledWith(ANY, 8, "reject_once");
   expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
   expect(screen.getByText("Allow: Tool call: fs/write")).toBeTruthy();
 });
@@ -665,19 +676,19 @@ test("files are searched, added, protected and removed", async () => {
   expect(screen.queryByRole("button", { name: "Add README.md" })).toBeNull();
   vi.mocked(api.addFiles).mockResolvedValue([file("README.md"), file("src/main.rs")]);
   await user.type(screen.getByRole("searchbox", { name: "Project files" }), "MAIN src{Enter}");
-  expect(api.addFiles).toHaveBeenLastCalledWith(["src/main.rs"], false);
+  expect(api.addFiles).toHaveBeenLastCalledWith(ANY, ["src/main.rs"], false);
   expect(await screen.findByText("About 2,400 tokens per request.")).toBeTruthy();
 
   vi.mocked(api.addFiles).mockResolvedValue([file("README.md", true), file("src/main.rs")]);
   const readOnly = () =>
     screen.getByRole<HTMLInputElement>("checkbox", { name: "README.md is read-only" });
   await user.click(readOnly());
-  expect(api.addFiles).toHaveBeenLastCalledWith(["README.md"], true);
+  expect(api.addFiles).toHaveBeenLastCalledWith(ANY, ["README.md"], true);
   expect(readOnly().checked).toBe(true);
 
   vi.mocked(api.dropFiles).mockResolvedValue([file("README.md", true)]);
   await go("Remove src/main.rs");
-  expect(api.dropFiles).toHaveBeenLastCalledWith(["src/main.rs"]);
+  expect(api.dropFiles).toHaveBeenLastCalledWith(ANY, ["src/main.rs"]);
   expect(screen.getByRole("button", { name: "Add src/main.rs" })).toBeTruthy();
 });
 
@@ -750,7 +761,7 @@ test("the last change can be undone, one step per click", async () => {
   vi.mocked(api.lastChange).mockResolvedValue(older);
   vi.mocked(api.undoChange).mockResolvedValue(older);
   await go("Undo change");
-  expect(api.undoChange).toHaveBeenCalledWith(2);
+  expect(api.undoChange).toHaveBeenCalledWith(ANY, 2);
   expect(await screen.findByText("Undone (commit 1234567): src/a.txt")).toBeTruthy();
   expect(await screen.findByText("b.txt")).toBeTruthy();
 
@@ -784,7 +795,7 @@ test("slash commands are completed first and sent with a second Enter", async ()
   expect(message.value).toBe("/ask");
   expect(api.sendPrompt).not.toHaveBeenCalled();
   await user.type(message, "{Enter}");
-  expect(api.sendPrompt).toHaveBeenCalledWith("/ask");
+  expect(api.sendPrompt).toHaveBeenCalledWith(ANY, "/ask");
   report({ type: "update", update: { sessionUpdate: "current_mode_update", currentModeId: "ask" } }, ended);
   expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Mode" }).value).toBe("ask");
 
@@ -795,7 +806,7 @@ test("slash commands are completed first and sent with a second Enter", async ()
   // A message that only looks like a command is sent as it is.
   await user.clear(message);
   await user.type(message, "/x{Enter}");
-  expect(api.sendPrompt).toHaveBeenLastCalledWith("/x");
+  expect(api.sendPrompt).toHaveBeenLastCalledWith(ANY, "/x");
 });
 
 const note = (name: string, scope: api.Scope = "project"): api.Note => ({
@@ -823,7 +834,7 @@ test("notes are written, edited and deleted after a question", async () => {
   await go("All projects");
   await go("Save note");
   const text = { description: "Use tabs", text: "Always." };
-  expect(api.writeNote).toHaveBeenLastCalledWith("user", null, text);
+  expect(api.writeNote).toHaveBeenLastCalledWith(ANY, "user", null, text);
 
   vi.mocked(api.readNote).mockResolvedValue({ description: "About tabs", text: "Old" });
   await user.click(await screen.findByText("About tabs"));
@@ -832,7 +843,7 @@ test("notes are written, edited and deleted after a question", async () => {
   await user.type(screen.getByRole("textbox", { name: "Text" }), " and new");
   await go("Save note");
   const edited = { description: "About tabs", text: "Old and new" };
-  expect(api.writeNote).toHaveBeenLastCalledWith("project", "tabs", edited);
+  expect(api.writeNote).toHaveBeenLastCalledWith(ANY, "project", "tabs", edited);
 
   vi.mocked(api.confirmDelete).mockResolvedValueOnce(false);
   const remove = () => user.click(screen.getByRole("button", { name: "Delete tabs", hidden: true }));
@@ -840,7 +851,7 @@ test("notes are written, edited and deleted after a question", async () => {
   expect(api.deleteNote).not.toHaveBeenCalled();
   vi.mocked(api.confirmDelete).mockResolvedValueOnce(true);
   await remove();
-  expect(api.deleteNote).toHaveBeenCalledWith(note("tabs"));
+  expect(api.deleteNote).toHaveBeenCalledWith(ANY, note("tabs"));
 });
 
 test("documents are added to the chosen scope and searched", async () => {
@@ -856,7 +867,7 @@ test("documents are added to the chosen scope and searched", async () => {
   expect(screen.getByText("a/manual.md")).toBeTruthy();
   vi.mocked(api.chooseDocuments).mockResolvedValue(["/x/spec.md"]);
   await go("Add files…");
-  expect(api.addDocuments).toHaveBeenCalledWith("user", ["/x/spec.md"]);
+  expect(api.addDocuments).toHaveBeenCalledWith(ANY, "user", ["/x/spec.md"]);
 
   const excerpt = { location: "docs/a/manual.md:3", title: "Setup", text: "Turn it on." };
   vi.mocked(api.searchDocuments).mockResolvedValue({
@@ -876,9 +887,9 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   ];
   vi.mocked(api.listSessions).mockResolvedValue(chats);
   await chat();
-  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
   // The conversation arrives while the session is opened.
-  vi.mocked(api.startAgent).mockImplementation((_project, session, onEvent) => {
+  vi.mocked(api.startAgent).mockImplementation((_task, _project, session, onEvent) => {
     onEvent({
       type: "update",
       update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Old question" } },
@@ -888,7 +899,8 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   });
   await openTab(/^Chats 2/);
   await user.click(await screen.findByRole("button", { name: /^Rename things/ }));
-  expect(await screen.findByText("Old question")).toBeTruthy();
+  const log = () => within(screen.getByRole("log"));
+  expect(await log().findByText("Old question")).toBeTruthy();
   expect(screen.getByText("Old answer")).toBeTruthy();
   // The open chat is not among the earlier ones.
   expect(screen.queryByRole("button", { name: /^Rename things/ })).toBeNull();
@@ -896,19 +908,19 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   await go("Stop agent");
   await go("Start agent");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith("/project", "old-1", expect.anything());
-  expect(screen.getAllByText("Old question")).toHaveLength(1);
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", "old-1", expect.anything());
+  expect(log().getAllByText("Old question")).toHaveLength(1);
 
   vi.mocked(api.confirmDelete).mockResolvedValue(true);
   vi.mocked(api.listSessions).mockResolvedValue(chats.slice(0, 1));
   await go("Delete chat Untitled chat");
-  expect(api.deleteSession).toHaveBeenCalledWith("old-2");
+  expect(api.deleteSession).toHaveBeenCalledWith(ANY, "old-2");
   await waitFor(() => expect(screen.queryByText("Untitled chat")).toBeNull());
 
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("New chat");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
   expect(screen.queryByText("Old question")).toBeNull();
 });
 
@@ -921,7 +933,7 @@ test("a chat that cannot be opened does not block the next start", async () => {
   expect(await screen.findByText("there is no session")).toBeTruthy();
   await go("Start agent");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
 });
 
 test("the model is changed for the open chat, also by a command", async () => {
@@ -932,7 +944,7 @@ test("the model is changed for the open chat, also by a command", async () => {
   vi.mocked(api.setModel).mockResolvedValue("work/b");
   await user.click(picker);
   await user.click(await screen.findByRole("option", { name: /work\/b/ }));
-  expect(api.setModel).toHaveBeenCalledWith("work/b");
+  expect(api.setModel).toHaveBeenCalledWith(ANY, "work/b");
   await waitFor(() => expect(picker.value).toBe("work/b"));
   const configOptions = [{ id: "model", currentValue: "work/c" }];
   report({ type: "update", update: { sessionUpdate: "config_option_update", configOptions } });

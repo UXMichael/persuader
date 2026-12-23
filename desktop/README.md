@@ -27,7 +27,22 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   last one and holds only the values you chose. Skipping is remembered per folder, "Set up project"
   in the header brings the form back.
 
-- Starts the agent for the open project on request: the `persuader` next to the app, else the one on
+- Works on several tasks at the same time (`src/tasks.tsx`). The list on the left shows the open projects
+  with their tasks and what each one is doing; a task has an agent and a chat of its own and goes on
+  while another one is in front. "New task" creates one
+  - in a Git worktree of its own: a second copy of the project on the new branch `persuader/<name>`, so
+    that tasks do not get in each other's way. It starts from the last commit. The worktrees are in
+    `~/.persuader/worktrees/` (`PERSUADER_STATE_DIR`) and appear again after a restart of the app.
+  - or in the project folder, together with the other tasks there.
+
+- "Merge into <branch>" takes the commits of a worktree over into the branch of the project folder. It
+  needs both sides committed, and takes a merge with conflicts back.
+
+- "Remove task" deletes the worktree after a question that names the files with uncommitted changes, the
+  commits without a branch and the ignored files. If anything changes after the question, nothing is
+  deleted. A branch with commits that are not merged stays.
+
+- Starts the agent of a task on request: the `persuader` next to the app, else the one on
   the `PATH`. If it fails, the app shows what it wrote to stderr.
 
 - Lists the files in the chat with their size in tokens. Add project files by a part of their path or
@@ -62,7 +77,7 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 
 - The model next to the message field changes the model of this chat only, not the config.
 
-- Its own settings (appearance, open project, favorite and hidden models) are in `gui.json` next to the
+- Its own settings (appearance, open projects, favorite and hidden models) are in `gui.json` next to the
   user config; "Settings" > "This app" shows them. What the agent does stays in the config files that
   the terminal reads, too.
 
