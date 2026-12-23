@@ -554,6 +554,26 @@ async fn cancel_ends_the_turn_with_cancelled() {
 }
 
 #[tokio::test]
+async fn a_closed_connection_ends_the_running_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let factory = TestSessions::new(None);
+    let agent = with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "hang"}]}),
+            )
+            .await;
+        // Dropping the client closes the connection.
+    });
+    tokio::time::timeout(Duration::from_secs(10), agent)
+        .await
+        .expect("the agent kept working for a client that is gone");
+}
+
+#[tokio::test]
 async fn team_members_work_as_thoughts_and_ask_the_editor_for_their_tools() {
     let temp = tempfile::tempdir().unwrap();
     let lead = Arc::new(MockBackend::with_responses([

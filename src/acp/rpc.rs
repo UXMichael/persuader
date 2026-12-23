@@ -4,7 +4,8 @@
 //! A reader task routes what the client sends: answers to our own requests
 //! (permission prompts) go straight to the waiting caller and
 //! `session/cancel` fires the cancel signal of the running prompt turn, so
-//! both work while the server is busy with that turn. Client requests are
+//! both work while the server is busy with that turn. A closed input cancels
+//! the running turns as well. Client requests are
 //! handed to the server loop in order. A writer task owns the output stream,
 //! so every part of the agent can send updates without blocking.
 
@@ -230,7 +231,12 @@ where
                 ),
             }
         }
-        // The client is gone: fail requests that still wait for an answer.
+        // The client is gone: end running turns, so the agent does not go on
+        // changing files nobody asked for anymore, and fail requests that
+        // still wait for an answer.
+        for (_, cancel) in lock(&reader_connection.cancels).drain() {
+            let _ = cancel.send(());
+        }
         lock(&reader_connection.pending).clear();
     });
     Transport {
