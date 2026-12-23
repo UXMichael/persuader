@@ -416,6 +416,29 @@ test("files are searched, added, protected and removed", async () => {
   expect(screen.getByRole("button", { name: "Add src/main.rs" })).toBeTruthy();
 });
 
+test("the side panel collapses, keeps its state and stays collapsed", async () => {
+  vi.mocked(api.projectFiles).mockResolvedValue(["src/main.rs"]);
+  await chat();
+  await go("Add files");
+  await user.type(screen.getByRole("searchbox", { name: "Project files" }), "main");
+  const toggle = () => screen.getByRole("button", { name: "Side panel" });
+  expect(toggle().getAttribute("aria-expanded")).toBe("true");
+
+  await user.click(toggle());
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(toggle());
+  expect(screen.queryByRole("heading", { name: "Files in the chat" })).toBeNull();
+  await user.click(toggle());
+  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Project files" }).value).toBe(
+    "main",
+  );
+
+  await user.click(toggle());
+  cleanup();
+  await chat();
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+});
+
 test("files wait for the answer and are read again after it", async () => {
   vi.mocked(api.chatFiles).mockResolvedValue([file("a.txt"), file("b.txt")]);
   const report = await chat();
