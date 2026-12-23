@@ -281,6 +281,11 @@ async fn run() -> Result<()> {
     let (api_key, api_base) = args.credentials();
     let api_key_configured = api_key.is_some();
     let llm_config = args.llm_config();
+    // Only the interactive terminal greets with the logo: one-shot output is
+    // often piped, and in ACP mode stdout belongs to the protocol.
+    if !args.acp && !args.gui && args.message.is_none() && args.pretty {
+        cli::banner::show();
+    }
     // ACP editors start the agent in the background; the check would only add
     // startup time there, and stdout belongs to the protocol.
     let uses_claude_cli = claude_cli::is_claude_cli(&settings.name);

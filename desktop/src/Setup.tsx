@@ -104,12 +104,7 @@ export function Setup(props: {
   );
 
   const context = useMemo(
-    () => ({
-      environment: snapshot.environment,
-      shared: true,
-      reportInvalid: () => {},
-      llm: { overridden: false, addresses: [] },
-    }),
+    () => ({ environment: snapshot.environment, shared: true, reportInvalid: () => {} }),
     [snapshot.environment],
   );
 

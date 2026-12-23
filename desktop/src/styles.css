@@ -29,6 +29,11 @@ body {
   outline-offset: -2px;
 }
 
+/* The app's logo takes the place of Glut's neutral square. */
+.g-nav__brand:has(.brand-mark)::before {
+  content: none;
+}
+
 .app {
   display: flex;
   flex-direction: column;

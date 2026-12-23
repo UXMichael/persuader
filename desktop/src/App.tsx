@@ -1,4 +1,5 @@
 import { Badge, Button, Input, NavBar, Notice, Segment, SideNav } from "@uxmichael/glut";
+import logo from "../app-icon.svg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentBar, useAgent } from "./agent";
 import {
@@ -210,7 +211,12 @@ export function App() {
   return (
     <div className="app g-root">
       <NavBar
-        brand="persuader"
+        brand={
+          <>
+            <img className="brand-mark" src={logo} alt="" width={28} height={28} />
+            persuader
+          </>
+        }
         label="Main"
         items={
           project && !settingUp
