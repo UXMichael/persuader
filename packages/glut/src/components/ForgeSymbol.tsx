@@ -8,7 +8,8 @@ export interface ForgeSymbolProps extends Omit<ComponentProps<"svg">, "children"
 
 /**
  * A sledgehammer that forges hot iron, over and over: the logo of persuader in
- * motion. It stands still for people who prefer reduced motion.
+ * motion. It moves slower and less for people who prefer reduced motion,
+ * but never stops: a still symbol would look as if the program hangs.
  *
  * It is a picture with colors of its own, the same in both themes. The shapes
  * are those of `desktop/app-icon.svg`.
