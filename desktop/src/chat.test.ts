@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { AgentEvent, SessionUpdate } from "./api";
-import { applyEvents, type Item } from "./chat";
+import { applyEvents, visible, type Item } from "./chat";
 
 const update = (update: SessionUpdate): AgentEvent => ({ type: "update", update });
 const chunk = (kind: "message" | "thought", text: string) =>
@@ -42,4 +42,9 @@ test("the end of a turn is only mentioned when something is unusual", () => {
   expect(end("end_turn", null)).toEqual([]);
   expect(end("cancelled", null)).toEqual([{ kind: "note", text: "Stopped." }]);
   expect(end(null, "no model")).toEqual([{ kind: "note", text: "no model", error: true }]);
+});
+
+test("disguising characters become visible, normal text stays", () => {
+  expect(visible("rm \u202etxt.exe\u200b")).toBe("rm \\u202etxt.exe\\u200b");
+  expect(visible("größe 日本 👍\n  ok")).toBe("größe 日本 👍\n  ok");
 });

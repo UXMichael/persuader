@@ -69,8 +69,15 @@ pub struct AgentInfo {
 pub enum AgentEvent {
     /// An ACP `session/update`.
     Update { update: Value },
-    /// A permission request, which the app cannot show yet and rejects.
-    Refused { title: String },
+    /// The agent waits for the user's decision, see [`Client::answer`].
+    Permission {
+        id: u64,
+        title: String,
+        /// The arguments of the tool call, if it has any.
+        input: Value,
+        /// ACP `PermissionOption`s: `optionId`, `name` and `kind`.
+        options: Value,
+    },
     /// The answer to a prompt is complete or failed.
     TurnEnded {
         stop_reason: Option<String>,
@@ -82,6 +89,17 @@ pub enum AgentEvent {
 
 type OnEvent = Arc<dyn Fn(AgentEvent) + Send + Sync>;
 
+/// A permission request the user has not decided yet.
+struct OpenPermission {
+    /// The agent's id of the request.
+    request: Value,
+    options: Vec<String>,
+}
+
+/// Ids of permission requests, unique across agents: a late click can never
+/// approve a request of the next agent, whose own ids start again at 0.
+static NEXT_PERMISSION: AtomicU64 = AtomicU64::new(0);
+
 type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
 
 /// The JSON-RPC connection to the agent.
@@ -91,6 +109,7 @@ struct Client {
     /// `None` once the agent closed its side, so no request waits forever.
     pending: Mutex<Option<Pending>>,
     next_id: AtomicU64,
+    permissions: Mutex<HashMap<u64, OpenPermission>>,
 }
 
 impl Client {
@@ -104,6 +123,7 @@ impl Client {
             out: Mutex::new(Some(out)),
             pending: Mutex::new(Some(HashMap::new())),
             next_id: AtomicU64::new(0),
+            permissions: Mutex::new(HashMap::new()),
         });
         // Ends after `close`, which drops the writer: the agent sees the end
         // of its stdin.
@@ -147,15 +167,32 @@ impl Client {
     fn route(&self, message: &Value, on_event: &OnEvent) {
         let id = message.get("id").filter(|id| !id.is_null());
         match (message.get("method").and_then(Value::as_str), id) {
-            // The app offers the agent nothing yet. For a permission request
-            // the error means "rejected".
+            (Some("session/request_permission"), Some(request)) => {
+                let params = &message["params"];
+                let options = &params["options"];
+                let id = NEXT_PERMISSION.fetch_add(1, Ordering::Relaxed);
+                let open = OpenPermission {
+                    request: request.clone(),
+                    options: options
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|option| Some(option["optionId"].as_str()?.to_string()))
+                        .collect(),
+                };
+                lock(&self.permissions).insert(id, open);
+                on_event(AgentEvent::Permission {
+                    id,
+                    title: params["toolCall"]["title"]
+                        .as_str()
+                        .unwrap_or("Unnamed tool call")
+                        .to_string(),
+                    input: params["toolCall"]["rawInput"].clone(),
+                    options: options.clone(),
+                });
+            }
+            // The app offers the agent nothing else.
             (Some(method), Some(id)) => {
-                if method == "session/request_permission" {
-                    let title = message["params"]["toolCall"]["title"].as_str();
-                    on_event(AgentEvent::Refused {
-                        title: title.unwrap_or("a tool call").to_string(),
-                    });
-                }
                 self.send(json!({
                     "jsonrpc": "2.0",
                     "id": id,
@@ -182,6 +219,34 @@ impl Client {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Answers a permission request once. Without an option it is rejected.
+    fn answer(&self, id: u64, option: Option<&str>) -> Result<(), String> {
+        let mut permissions = lock(&self.permissions);
+        let open = permissions
+            .get(&id)
+            .ok_or("the agent no longer waits for this decision")?;
+        if let Some(option) = option
+            && !open.options.iter().any(|offered| offered == option)
+        {
+            return Err(format!("the agent did not offer `{option}`"));
+        }
+        let outcome = match option {
+            Some(option) => json!({"outcome": "selected", "optionId": option}),
+            None => json!({"outcome": "cancelled"}),
+        };
+        self.send(json!({"jsonrpc": "2.0", "id": open.request, "result": {"outcome": outcome}}));
+        permissions.remove(&id);
+        Ok(())
+    }
+
+    /// Rejects what the user has not decided.
+    fn reject_open_permissions(&self) {
+        let open: Vec<u64> = lock(&self.permissions).keys().copied().collect();
+        for id in open {
+            let _ = self.answer(id, None);
         }
     }
 
@@ -342,6 +407,7 @@ impl Agent {
         }
         // Sent before returning, so a cancel cannot overtake it.
         let answer = self.client.request("session/prompt", params);
+        let client = Arc::clone(&self.client);
         let busy = Arc::clone(&self.busy);
         let on_event = Arc::clone(&self.on_event);
         tokio::spawn(async move {
@@ -349,6 +415,7 @@ impl Agent {
                 Ok(result) => (result["stopReason"].as_str().map(str::to_string), None),
                 Err(error) => (None, Some(error)),
             };
+            client.reject_open_permissions();
             busy.store(false, Ordering::SeqCst);
             on_event(AgentEvent::TurnEnded { stop_reason, error });
         });
@@ -357,6 +424,8 @@ impl Agent {
 
     /// Ends the running turn; its `TurnEnded` follows.
     fn cancel(&self) {
+        // ACP requires an answer to open permission requests.
+        self.client.reject_open_permissions();
         if let Some(session) = self.session.get() {
             self.client
                 .notify("session/cancel", json!({"sessionId": session}));
@@ -552,6 +621,18 @@ pub async fn cancel_prompt(state: tauri::State<'_, AgentState>) -> Result<(), St
     Ok(())
 }
 
+/// Passes on the user's decision; `option` is one of the offered option ids or
+/// `None` to reject.
+#[tauri::command]
+pub async fn answer_permission(
+    state: tauri::State<'_, AgentState>,
+    id: u64,
+    option: Option<String>,
+) -> Result<(), String> {
+    let agent = state.running().await?;
+    agent.client.answer(id, option.as_deref())
+}
+
 #[tauri::command]
 pub async fn set_mode(state: tauri::State<'_, AgentState>, mode: String) -> Result<(), String> {
     state.running().await?.set_mode(&mode).await
@@ -589,11 +670,14 @@ mod tests {
                 );
             };
             let result = match request["method"].as_str().unwrap_or("answer") {
-                // Prompt 2 asks for permission, any later one waits for the cancel.
+                // Asks for permission or waits for the cancel.
                 "session/prompt" => {
                     say("Hello");
-                    if request["id"] == 2 {
-                        let params = json!({"toolCall": {"title": "Tool call: fs/read"}});
+                    if request["params"]["prompt"][0]["text"] == "ask" {
+                        let params = json!({
+                            "toolCall": {"title": "Tool call: fs/read", "rawInput": {"path": "x"}},
+                            "options": [{"optionId": "allow_once"}, {"optionId": "reject_once"}],
+                        });
                         println!(
                             "{}",
                             json!({"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": params})
@@ -603,19 +687,23 @@ mod tests {
                     continue;
                 }
                 method @ ("answer" | "session/cancel") => {
-                    say(if request["error"].is_object() {
-                        " refused"
-                    } else {
-                        " done"
-                    });
+                    let outcome = &request["result"]["outcome"];
+                    if method == "answer" {
+                        let option = outcome["optionId"].as_str();
+                        say(option.unwrap_or("cancelled"));
+                        if option.is_none() {
+                            continue;
+                        }
+                    }
                     let reason = if method == "answer" {
                         "end_turn"
                     } else {
                         "cancelled"
                     };
+                    let result = json!({"stopReason": reason});
                     println!(
                         "{}",
-                        json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": reason}})
+                        json!({"jsonrpc": "2.0", "id": prompt, "result": result})
                     );
                     continue;
                 }
@@ -677,19 +765,17 @@ mod tests {
         (result, events)
     }
 
-    /// The events of a turn as JSON, the way the frontend gets them.
-    async fn turn(events: &mut Events) -> Vec<Value> {
-        let mut turn = Vec::new();
-        while let Some(event) = timeout(Duration::from_secs(10), events.recv())
-            .await
-            .expect("the turn did not end")
-        {
-            turn.push(serde_json::to_value(event).unwrap());
-            if turn.last().unwrap()["type"] == "turnEnded" {
-                break;
+    /// The next events up to one of type `last`, as the frontend gets them.
+    async fn until(events: &mut Events, last: &str) -> Vec<Value> {
+        let mut seen = Vec::new();
+        loop {
+            let event = timeout(Duration::from_secs(10), events.recv()).await;
+            let event = event.expect("no further event").expect("the agent is gone");
+            seen.push(serde_json::to_value(event).unwrap());
+            if seen.last().unwrap()["type"] == last {
+                return seen;
             }
         }
-        turn
     }
 
     #[tokio::test]
@@ -721,22 +807,44 @@ mod tests {
         let (info, mut events) = start(&state, fake("ok")).await;
         info.unwrap();
         let agent = state.running().await.unwrap();
-        agent.prompt("hi").unwrap();
-        assert!(agent.prompt("too early").is_err());
-        let events_of_turn = turn(&mut events).await;
-        let types: Vec<_> = events_of_turn.iter().map(|event| &event["type"]).collect();
-        assert_eq!(types, ["update", "refused", "update", "turnEnded"]);
-        assert_eq!(events_of_turn[1]["title"], "Tool call: fs/read");
-        assert_eq!(events_of_turn[2]["update"]["content"]["text"], " refused");
-        assert_eq!(events_of_turn[3]["stopReason"], "end_turn");
-
         agent.prompt("wait").unwrap();
+        assert!(agent.prompt("too early").is_err());
         agent.cancel();
-        let events_of_turn = turn(&mut events).await;
-        assert_eq!(events_of_turn.last().unwrap()["stopReason"], "cancelled");
+        let turn = until(&mut events, "turnEnded").await;
+        assert_eq!(turn[0]["update"]["content"]["text"], "Hello");
+        assert_eq!(turn.last().unwrap()["stopReason"], "cancelled");
 
         agent.set_mode("ask").await.unwrap();
         assert_eq!(agent.set_mode("x").await.unwrap_err(), "unknown mode");
+    }
+
+    #[tokio::test]
+    async fn permissions_wait_for_the_user_and_are_answered_once() {
+        let state = AgentState::default();
+        let (info, mut events) = start(&state, fake("ok")).await;
+        info.unwrap();
+        let agent = state.running().await.unwrap();
+        agent.prompt("ask").unwrap();
+        let request = until(&mut events, "permission").await.pop().unwrap();
+        assert_eq!(request["title"], "Tool call: fs/read");
+        assert_eq!(request["input"], json!({"path": "x"}));
+        let id = request["id"].as_u64().unwrap();
+        assert!(agent.client.answer(id, Some("allow_everything")).is_err());
+        agent.client.answer(id, Some("allow_once")).unwrap();
+        assert!(agent.client.answer(id, Some("allow_once")).is_err());
+        let turn = until(&mut events, "turnEnded").await;
+        assert_eq!(turn[0]["update"]["content"]["text"], "allow_once");
+
+        // Stopping the turn rejects the open request.
+        agent.prompt("ask").unwrap();
+        let request = until(&mut events, "permission").await.pop().unwrap();
+        let next = request["id"].as_u64().unwrap();
+        assert_ne!(next, id);
+        agent.cancel();
+        assert!(agent.client.answer(next, Some("allow_once")).is_err());
+        let turn = until(&mut events, "turnEnded").await;
+        assert_eq!(turn[0]["update"]["content"]["text"], "cancelled");
+        assert_eq!(turn.last().unwrap()["stopReason"], "cancelled");
     }
 
     #[tokio::test]
@@ -786,15 +894,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn requests_of_the_agent_are_refused() {
+    async fn unknown_requests_of_the_agent_are_refused() {
         let (ours, theirs) = tokio::io::duplex(4096);
         let (reader, writer) = tokio::io::split(ours);
         let _client = Client::start(reader, writer, Arc::new(|_| {}));
         let (reader, mut writer) = tokio::io::split(theirs);
         writer
-            .write_all(
-                b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/request_permission\"}\n",
-            )
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"fs/read_text_file\"}\n")
             .await
             .unwrap();
         let answer = BufReader::new(reader).lines().next_line().await.unwrap();

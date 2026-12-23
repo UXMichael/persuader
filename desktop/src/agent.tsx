@@ -2,6 +2,7 @@
 // and the controls for it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  answerPermission,
   cancelPrompt,
   sendPrompt,
   setMode,
@@ -10,8 +11,9 @@ import {
   type AgentError,
   type AgentEvent,
   type AgentInfo,
+  type Permission,
 } from "./api";
-import { applyEvents, type Item } from "./chat";
+import { applyEvents, visible, type Item } from "./chat";
 
 export type AgentStatus =
   | { state: "stopped" }
@@ -27,6 +29,7 @@ export function useAgent() {
   const [outdated, setOutdated] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
+  const [permissions, setPermissions] = useState<Permission[]>([]);
   // What a stopped or replaced agent still reports is ignored.
   const attempt = useRef(0);
   const queue = useRef<AgentEvent[]>([]);
@@ -60,19 +63,27 @@ export function useAgent() {
       let crash: AgentError | undefined;
       flush();
       setBusy(false);
+      setPermissions([]);
       setStatus({ state: "starting" });
       setOutdated(false);
       const onEvent = (event: AgentEvent) => {
         if (attempt.current !== mine) return;
         if (event.type === "exited") {
           crash = event;
+          setPermissions([]);
           setStatus({ state: "failed", error: event });
+          return;
+        }
+        if (event.type === "permission") {
+          flush();
+          setPermissions((current) => [...current, event]);
           return;
         }
         queue.current.push(event);
         if (event.type === "turnEnded") {
           flush();
           setBusy(false);
+          setPermissions([]);
         } else {
           timer.current ??= window.setTimeout(flush, FLUSH_INTERVAL);
         }
@@ -104,6 +115,7 @@ export function useAgent() {
     attempt.current++;
     flush();
     setBusy(false);
+    setPermissions([]);
     setStatus({ state: "stopped" });
     await stopAgent();
   }, [flush]);
@@ -123,7 +135,24 @@ export function useAgent() {
     [flush, note],
   );
 
-  const cancel = useCallback(() => void cancelPrompt().catch(() => {}), []);
+  const cancel = useCallback(() => {
+    // The backend rejects open requests together with the turn.
+    setPermissions([]);
+    void cancelPrompt().catch(() => {});
+  }, []);
+
+  const decide = useCallback(
+    async ({ id, title }: Permission, option: Permission["options"][number] | null) => {
+      setPermissions((current) => current.filter((other) => other.id !== id));
+      try {
+        await answerPermission(id, option?.optionId ?? null);
+        note(`${option?.name ?? "Reject"}: ${visible(title)}`);
+      } catch (reason) {
+        note(String(reason), true);
+      }
+    },
+    [note],
+  );
 
   const changeMode = useCallback(
     async (mode: string) => {
@@ -147,13 +176,28 @@ export function useAgent() {
   /** The config changed; a running agent still uses the old one. */
   const configChanged = useCallback(() => setOutdated(true), []);
 
-  return { status, outdated, items, busy, start, stop, send, cancel, changeMode, clear, configChanged };
+  return {
+    status,
+    outdated,
+    items,
+    busy,
+    permissions,
+    start,
+    stop,
+    send,
+    cancel,
+    decide,
+    changeMode,
+    clear,
+    configChanged,
+  };
 }
 
 export type Agent = ReturnType<typeof useAgent>;
 
-export function AgentBar({ agent, project }: { agent: Agent; project: string }) {
-  const { status, outdated, start, stop } = agent;
+export function AgentBar(props: { agent: Agent; project: string; onReview?: () => void }) {
+  const { agent, project, onReview } = props;
+  const { status, outdated, permissions, start, stop } = agent;
   const running = status.state === "starting" || status.state === "ready";
   const restart = status.state === "ready" && outdated;
   return (
@@ -167,6 +211,11 @@ export function AgentBar({ agent, project }: { agent: Agent; project: string }) 
             <span className="error">Agent failed: {status.error.message}</span>
           )}
         </span>
+        {onReview && permissions.length > 0 && (
+          <button type="button" className="primary" onClick={onReview}>
+            Review tool call
+          </button>
+        )}
         {restart && <span className="overridden">Restart it to use the changed settings.</span>}
         {restart && (
           <button type="button" onClick={() => start(project)}>

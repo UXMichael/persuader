@@ -55,9 +55,17 @@ export type SessionUpdate =
   | { sessionUpdate: "tool_call"; toolCallId: string; title: string; status?: string }
   | { sessionUpdate: "tool_call_update"; toolCallId: string; title?: string; status?: string };
 
+/** A tool call the agent runs only if the user allows it. */
+export interface Permission {
+  id: number;
+  title: string;
+  input: Json;
+  options: { optionId: string; name: string; kind: string }[];
+}
+
 export type AgentEvent =
   | { type: "update"; update: SessionUpdate }
-  | { type: "refused"; title: string }
+  | ({ type: "permission" } & Permission)
   | { type: "turnEnded"; stopReason: string | null; error: string | null }
   | ({ type: "exited" } & AgentError);
 
@@ -73,6 +81,10 @@ export const sendPrompt = (text: string) => invoke<void>("send_prompt", { text }
 export const cancelPrompt = () => invoke<void>("cancel_prompt");
 
 export const setMode = (mode: string) => invoke<void>("set_mode", { mode });
+
+/** Answers a permission request; without an option it is rejected. */
+export const answerPermission = (id: number, option: string | null) =>
+  invoke<void>("answer_permission", { id, option });
 
 /** Opens a link in the browser. */
 export const openLink = (url: string) => openUrl(url);

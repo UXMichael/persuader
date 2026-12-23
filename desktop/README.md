@@ -1,8 +1,8 @@
 # persuader desktop
 
 Desktop app for persuader (Tauri 2, React, TypeScript, Vite). It chats with the agent, which
-runs as a separate `persuader --acp` process, and manages the config files. Tool calls that need
-approval are rejected for now, see [the plan](../docs/gui-implementation-plan.md).
+runs as a separate `persuader --acp` process, and manages the config files. What is
+missing is in [the plan](../docs/gui-implementation-plan.md).
 
 - Edits the user config and, with a project open, the configs of the project folder and its Git
   root. Each setting shows where its value comes from and what overrides it.
@@ -14,6 +14,9 @@ approval are rejected for now, see [the plan](../docs/gui-implementation-plan.md
 
 - Starts the agent for the open project on request: the `persuader` next to the app, else the one on
   the `PATH`. If it fails, the app shows what it wrote to stderr.
+
+- Asks before the agent calls an external tool. "Always allow" lasts until the agent stops; without a
+  decision the tool does not run. `yes-always` and `brave` in the config switch the questions off.
 
 ## Development
 

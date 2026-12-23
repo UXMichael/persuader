@@ -13,12 +13,6 @@ export function applyEvents(items: Item[], events: AgentEvent[]): Item[] {
       case "update":
         applyUpdate(next, event.update);
         break;
-      case "refused":
-        next.push({
-          kind: "note",
-          text: `Rejected “${event.title}”. The app cannot ask for approval yet.`,
-        });
-        break;
       case "turnEnded":
         if (event.error) next.push({ kind: "note", text: event.error, error: true });
         else if (event.stopReason === "cancelled") next.push({ kind: "note", text: "Stopped." });
@@ -64,3 +58,13 @@ function applyUpdate(items: Item[], update: SessionUpdate) {
     }
   }
 }
+
+/**
+ * Text for a decision: characters that are invisible or change the reading
+ * direction are written as escapes, so they cannot disguise a tool call.
+ */
+export const visible = (text: string) =>
+  text.replace(
+    /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );

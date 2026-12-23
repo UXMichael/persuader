@@ -12,6 +12,7 @@ vi.mock("./api", () => ({
   stopAgent: vi.fn(() => Promise.resolve()),
   sendPrompt: vi.fn(() => Promise.resolve()),
   cancelPrompt: vi.fn(() => Promise.resolve()),
+  answerPermission: vi.fn(() => Promise.resolve()),
   setMode: vi.fn(() => Promise.resolve()),
   openLink: vi.fn(),
   chooseFolder: vi.fn(),
@@ -269,4 +270,58 @@ test("an agent stopped while starting stays stopped", async () => {
   await go("Stop agent");
   await act(async () => fail({ message: "closed", log: [] }));
   expect(screen.getByText("Agent not running")).toBeTruthy();
+});
+
+const permission = (id: number, title = "Tool call: fs/write"): api.AgentEvent => ({
+  type: "permission",
+  id,
+  title,
+  input: { path: "a.txt" },
+  options: [
+    { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+    { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+    { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+  ],
+});
+
+async function decide(name: string) {
+  const button = screen.getByRole<HTMLButtonElement>("button", { name });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  await user.dblClick(button);
+}
+
+test("tool calls are decided one after the other", async () => {
+  const report = await chat();
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "go{Enter}");
+  report(permission(7), permission(8, "Tool call: fs/delete"));
+  // Typing on does not decide anything.
+  await user.keyboard("more{Enter}");
+  expect(api.answerPermission).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Arguments").textContent).toContain('"path": "a.txt"');
+  await decide("Allow");
+  // The double click did not decide the next question, too.
+  expect(api.answerPermission).toHaveBeenCalledTimes(1);
+  expect(api.answerPermission).toHaveBeenLastCalledWith(7, "allow_once");
+  expect(screen.getByRole("heading", { name: "Tool call: fs/delete" })).toBeTruthy();
+  await decide("Reject");
+  expect(api.answerPermission).toHaveBeenLastCalledWith(8, "reject_once");
+  expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
+  expect(screen.getByText("Allow: Tool call: fs/write")).toBeTruthy();
+});
+
+test("a stopped turn takes its open question with it", async () => {
+  const report = await chat();
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "go{Enter}");
+  report(permission(1));
+  await go("Stop");
+  expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
+});
+
+test("the settings view points to a waiting question", async () => {
+  const report = await chat();
+  await go("Settings");
+  report(permission(1));
+  await go("Review tool call");
+  expect(screen.getByRole("region", { name: "Approval needed" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Review tool call" })).toBeNull();
 });

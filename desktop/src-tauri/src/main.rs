@@ -32,6 +32,7 @@ fn main() {
         .plugin(stay_in_app())
         .manage(agent::AgentState::default())
         .invoke_handler(tauri::generate_handler![
+            agent::answer_permission,
             agent::cancel_prompt,
             agent::send_prompt,
             agent::set_mode,

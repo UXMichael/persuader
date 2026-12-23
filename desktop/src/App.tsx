@@ -179,7 +179,13 @@ export function App() {
           </div>
         )}
       </header>
-      {project && <AgentBar agent={agent} project={project} />}
+      {project && (
+        <AgentBar
+          agent={agent}
+          project={project}
+          onReview={chatting ? undefined : () => setView("chat")}
+        />
+      )}
       {error && (
         <p className="banner error" role="alert">
           {error}

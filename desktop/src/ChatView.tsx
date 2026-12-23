@@ -1,9 +1,9 @@
-import { memo, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Agent } from "./agent";
-import { openLink } from "./api";
-import type { Item } from "./chat";
+import { openLink, type Permission } from "./api";
+import { visible, type Item } from "./chat";
 
 const plugins = [remarkGfm];
 
@@ -69,8 +69,55 @@ const Message = memo(function Message({ item }: { item: Item }) {
   }
 });
 
+/** The next question replaces the last one; a double click must not hit both. */
+const DECISION_DELAY = 500;
+
+/**
+ * Asks for a decision. It takes no focus: a key pressed while typing must not
+ * approve anything.
+ */
+function Approval({ permission, onDecide }: { permission: Permission; onDecide: Agent["decide"] }) {
+  const { title, input, options } = permission;
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setArmed(true), DECISION_DELAY);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const reject = options.find((option) => option.kind.startsWith("reject")) ?? null;
+  const allow = options.filter((option) => option.kind.startsWith("allow"));
+  const always = allow.find((option) => option.kind === "allow_always");
+  return (
+    <section className="approval" aria-label="Approval needed">
+      <div role="alert">
+        <h3>{visible(title)}</h3>
+      </div>
+      {input !== null && (
+        <pre tabIndex={0} aria-label="Arguments">
+          {visible(typeof input === "string" ? input : JSON.stringify(input, null, 2))}
+        </pre>
+      )}
+      {always && (
+        <p className="description">
+          “{always.name}” covers every later call of this tool, with any arguments, until the agent
+          stops.
+        </p>
+      )}
+      <div className="row">
+        {allow.map((option) => (
+          <button type="button" key={option.optionId} disabled={!armed} onClick={() => void onDecide(permission, option)}>
+            {option.name}
+          </button>
+        ))}
+        <button type="button" disabled={!armed} onClick={() => void onDecide(permission, reject)}>
+          {reject?.name ?? "Reject"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function ChatView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
-  const { status, items, busy, send, cancel, changeMode } = agent;
+  const { status, items, busy, permissions, decide, send, cancel, changeMode } = agent;
   const [text, setText] = useState("");
   const log = useRef<HTMLDivElement>(null);
   // Follows the answer until the user scrolls up to read.
@@ -113,8 +160,13 @@ export function ChatView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
           // Items are only added at the end, so the position identifies them.
           <Message key={index} item={item} />
         ))}
-        {busy && <p className="origin">Working…</p>}
+        {busy && (
+          <p className="origin">{permissions.length > 0 ? "Waiting for your decision" : "Working…"}</p>
+        )}
       </div>
+      {permissions[0] && (
+        <Approval key={permissions[0].id} permission={permissions[0]} onDecide={decide} />
+      )}
       <form
         className="composer"
         onSubmit={(event) => {
