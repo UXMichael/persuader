@@ -103,7 +103,7 @@ fn chat_files(coder: &Coder) -> Vec<Value> {
 
 /// The files below `root`, relative to it: with Git what is tracked or new and
 /// not ignored, else everything outside of hidden and build folders.
-pub(super) fn project_files(root: &Path, repo: Option<&GitRepo>) -> Vec<String> {
+pub(crate) fn project_files(root: &Path, repo: Option<&GitRepo>) -> Vec<String> {
     let Some(repo) = repo else {
         return walk(root);
     };

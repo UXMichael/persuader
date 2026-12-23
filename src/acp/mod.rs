@@ -34,7 +34,7 @@
 //!   [`undo`], [`knowledge`].
 
 mod commands;
-mod files;
+pub(crate) mod files;
 mod knowledge;
 mod rpc;
 mod sessions;
