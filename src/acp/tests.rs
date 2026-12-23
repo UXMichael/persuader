@@ -69,6 +69,7 @@ struct TestSessions {
     team_member: Option<Arc<MockBackend>>,
     /// With memory notes and documents in folders of the project.
     knowledge: bool,
+    agent_tools: bool,
     /// Where sessions are stored.
     sessions: Option<PathBuf>,
     /// State directory with the choices about `.mcp.json`, which is read when set.
@@ -84,6 +85,7 @@ impl TestSessions {
             editor_servers: Mutex::new(Vec::new()),
             team_member: None,
             knowledge: false,
+            agent_tools: false,
             sessions: None,
             project_choices: None,
         }
@@ -117,6 +119,7 @@ impl SessionFactory for TestSessions {
         );
         coder.auto_commits = false;
         coder.stream = true;
+        coder.agent_tools = self.agent_tools;
         if self.knowledge {
             let dir = |name: &str| Some(cwd.join(name));
             coder.memory = Some(MemoryStore::new(dir("notes"), dir("user-notes")));
@@ -468,6 +471,64 @@ fn text_reply(text: &str) -> LlmResponse {
         text: text.into(),
         ..Default::default()
     }
+}
+
+fn call_reply(id: &str, name: &str, arguments: Value) -> LlmResponse {
+    LlmResponse {
+        tool_calls: vec![ToolCallRequest {
+            id: id.into(),
+            name: name.into(),
+            arguments: arguments.to_string(),
+        }],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn commands_ask_every_time_and_reading_does_not() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("main.rs"), "fn main() {}\n").unwrap();
+    let command = json!({"command": "echo made > made.txt"});
+    let backend = Arc::new(MockBackend::with_responses([
+        call_reply("call_1", "read_file", json!({"path": "main.rs"})),
+        call_reply("call_2", "run_command", command.clone()),
+        call_reply("call_3", "run_command", command),
+        text_reply("ok"),
+    ]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
+    factory.agent_tools = true;
+    // `--yes-always` and `--brave` do not cover commands.
+    factory.auto_approve = true;
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "run it"}]}),
+            )
+            .await;
+        let exchange = client.exchange(2, Some("reject_once")).await;
+        assert_eq!(exchange.permission_requests.len(), 2);
+        let request = &exchange.permission_requests[0];
+        assert_eq!(
+            request["toolCall"]["title"],
+            "Run command: echo made > made.txt"
+        );
+        let options = request["options"].as_array().unwrap();
+        assert!(options.iter().all(|option| option["kind"] != "allow_always"));
+        let calls = exchange.updates_of("tool_call");
+        assert_eq!(calls[0]["title"], "read_file main.rs");
+        assert_eq!(calls[0]["kind"], "read");
+        assert_eq!(calls[1]["kind"], "execute");
+        let results = exchange.updates_of("tool_call_update");
+        assert_eq!(results[0]["status"], "completed");
+        assert_eq!(results[1]["status"], "failed");
+        assert!(!temp.path().join("made.txt").exists());
+    })
+    .await;
+    let requests = backend.requests.lock().unwrap();
+    assert!(requests[1].last().unwrap().content.ends_with("fn main() {}\n"));
 }
 
 #[tokio::test]

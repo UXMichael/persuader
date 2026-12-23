@@ -13,6 +13,10 @@ impl ToolApprover for AllowTools {
     async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
         true
     }
+
+    async fn approve_command(&self, _command: &str) -> bool {
+        true
+    }
 }
 
 #[derive(Default)]
@@ -997,6 +1001,10 @@ struct CountingApprover(Arc<Mutex<usize>>);
 impl ToolApprover for CountingApprover {
     async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
         *self.0.lock().unwrap() += 1;
+        true
+    }
+
+    async fn approve_command(&self, _command: &str) -> bool {
         true
     }
 }

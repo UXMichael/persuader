@@ -133,6 +133,7 @@ mod tests {
             root: temp.path(),
             memory: None,
             rag: Some(&index),
+            agent_tools: false,
             skills: None,
         };
         assert!(SemanticSearch.available(&context));

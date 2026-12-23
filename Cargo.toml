@@ -28,11 +28,16 @@ eframe = { version = "0.38", optional = true }
 egui = { version = "0.38", optional = true }
 # Markdown rendering for the GUI; keep in sync with eframe's egui version.
 egui_commonmark = { version = "0.27", optional = true }
+encoding_rs = "0.8"
 futures = "0.3"
 # Local text embeddings (ONNX) for the semantic memory and code/document search; optional, see [features].
 fastembed = { version = "8", default-features = false, features = ["onnx", "ort-download-binaries-rustls-tls", "hf-hub-rustls-tls", "fancy-regex"], optional = true }
 gix = { version = "0.91.0", default-features = false, features = ["status", "excludes", "blob-diff", "index", "sha1"] }
+# Web pages as Markdown for the `fetch_url` tool.
+htmd = "0.8"
 http = "1"
+# Walks the project like ripgrep (`find_files`, `search_text`).
+ignore = "0.4"
 liter-llm = "3"
 # Text of PDF documents for the semantic search; optional, see [features].
 pdf-extract = { version = "0.12", optional = true }

@@ -165,7 +165,7 @@ function Approval({ permission, onDecide }: { permission: Permission; onDecide: 
       )}
       {always && (
         <p className="description">
-          “{always.name}” covers every later call of this tool, with any arguments, until the agent
+          “{always.name}” covers every later “{visible(title)}”, with any arguments, until the agent
           stops.
         </p>
       )}

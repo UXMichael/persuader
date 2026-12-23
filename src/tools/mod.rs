@@ -1,6 +1,6 @@
 //! Tools the model can call.
 //!
-//! Two kinds of tools are combined in a [`Toolbox`]:
+//! Several kinds of tools are combined in a [`Toolbox`]:
 //!
 //! - **Built-in tools** ([`builtin`]) work on the agent's own state, for
 //!   example the content offloaded from the context window, read notes and
@@ -8,6 +8,9 @@
 //!   language servers about the code (definition, references, ...). They are local,
 //!   read-only and trusted, so they run without asking for approval, and they
 //!   are available whether or not MCP servers are connected.
+//! - **Agent tools** (`agent-tools`) are built in, too: they read and search
+//!   the project without approval, while running a command, fetching a web page
+//!   and reading a private file ask ([`builtin::Approval`]).
 //! - **Memory writes** (`memory_write`) are local but change what every later
 //!   session sees, so they need the approval of the [`ToolApprover`] too.
 //! - **External tools** come from a [`ToolExecutor`], normally the
@@ -42,6 +45,9 @@ pub struct ToolContext<'a> {
     pub memory: Option<&'a MemoryStore>,
     /// The semantic search over code and documents, when enabled.
     pub rag: Option<&'a std::sync::Arc<crate::context::rag::RagIndex>>,
+    /// Whether the tools that read and search the project, run commands and
+    /// fetch web pages are offered.
+    pub agent_tools: bool,
     /// Claude's skills, in a persuader project.
     pub skills: Option<&'a SkillStore>,
 }
@@ -61,19 +67,26 @@ pub trait ToolExecutor: Send + Sync {
     async fn shutdown(&mut self) {}
 }
 
-/// Decides whether an external tool call may run. Asynchronous because the
+/// Decides whether a tool call that needs approval may run. Asynchronous because the
 /// ACP approver asks the editor and waits for the user's answer.
 #[async_trait]
 pub trait ToolApprover: Send + Sync {
     async fn approve(&self, server_tool: &str, args: &str) -> bool;
+    /// Asks before a shell command runs. It must ask for every command, also
+    /// when other tool calls are approved automatically.
+    async fn approve_command(&self, command: &str) -> bool;
 }
 
-/// Declines every external tool call.
+/// Declines every tool call that needs approval.
 pub struct DenyTools;
 
 #[async_trait]
 impl ToolApprover for DenyTools {
     async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+        false
+    }
+
+    async fn approve_command(&self, _command: &str) -> bool {
         false
     }
 }

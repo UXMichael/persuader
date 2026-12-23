@@ -132,7 +132,7 @@ const named: Page[] = [
     parts: [
       {
         title: "Approvals",
-        keys: ["yes-always", "brave", "suggest-shell-commands", "max-tool-calls", "dry-run"],
+        keys: ["yes-always", "brave", "suggest-shell-commands", "agent-tools", "max-tool-calls", "dry-run"],
       },
       { title: "Tests", keys: ["auto-test", "test-cmd"] },
     ],

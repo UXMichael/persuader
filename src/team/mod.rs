@@ -508,6 +508,10 @@ impl ToolApprover for SharedApprover {
     async fn approve(&self, server_tool: &str, args: &str) -> bool {
         self.0.approve(server_tool, args).await
     }
+
+    async fn approve_command(&self, command: &str) -> bool {
+        self.0.approve_command(command).await
+    }
 }
 
 /// Where the model settings and provider of an agent come from.

@@ -844,6 +844,12 @@ impl SessionUpdates {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// ACP id of the tool call that needs approval.
+    fn asking_id(&self) -> String {
+        let running = self.running().last().cloned();
+        running.unwrap_or_else(|| self.new_id("tool"))
+    }
+
     /// Asks the user whether the editor model should implement the plan.
     async fn confirm_implementation(&self) -> bool {
         let id = self.new_id("architect");
@@ -962,6 +968,17 @@ impl SessionUpdates {
     }
 }
 
+/// The kind of a built-in tool, by which editors choose an icon.
+fn tool_kind(name: &str) -> &'static str {
+    match name {
+        "read_file" => "read",
+        "find_files" | "search_text" | "semantic_search" => "search",
+        "run_command" => "execute",
+        "fetch_url" => "fetch",
+        _ => "other",
+    }
+}
+
 fn raw_input(arguments: &str) -> Value {
     serde_json::from_str(arguments).unwrap_or_else(|_| Value::String(arguments.to_string()))
 }
@@ -1000,7 +1017,7 @@ impl CoderObserver for SessionUpdates {
             "sessionUpdate": "tool_call",
             "toolCallId": id,
             "title": title,
-            "kind": "other",
+            "kind": tool_kind(&call.name),
             "status": "pending",
             "rawInput": raw_input(&call.arguments),
         }));
@@ -1035,7 +1052,7 @@ impl CoderObserver for SessionUpdates {
     }
 }
 
-/// Approves external tool calls through the editor.
+/// Approves tool calls through the editor.
 struct EditorApprover(Arc<SessionUpdates>);
 
 #[async_trait]
@@ -1051,14 +1068,9 @@ impl ToolApprover for EditorApprover {
         {
             return true;
         }
-        let id = updates
-            .running()
-            .last()
-            .cloned()
-            .unwrap_or_else(|| updates.new_id("tool"));
         match updates
             .ask(
-                &id,
+                &updates.asking_id(),
                 &format!("Tool call: {server_tool}"),
                 raw_input(args),
                 true,
@@ -1077,6 +1089,20 @@ impl ToolApprover for EditorApprover {
             Some(_) => true,
             None => false,
         }
+    }
+
+    /// Neither `auto_approve` nor "Always allow" covers commands.
+    async fn approve_command(&self, command: &str) -> bool {
+        self.0
+            .ask(
+                &self.0.asking_id(),
+                // Some editors show only the title.
+                &format!("Run command: {command}"),
+                json!({ "command": command }),
+                false,
+            )
+            .await
+            .is_some()
     }
 }
 

@@ -366,6 +366,7 @@ mod tests {
             root,
             memory: None,
             rag: None,
+            agent_tools: false,
             skills: None,
         };
         assert!(Definition.available(&context));
@@ -429,6 +430,7 @@ mod tests {
             root,
             memory: None,
             rag: None,
+            agent_tools: false,
             skills: None,
         };
         assert!(!Definition.available(&disabled));

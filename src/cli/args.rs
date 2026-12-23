@@ -184,7 +184,12 @@ pub struct Args {
     /// Seconds to wait for a language server to start or finish checking an edit.
     #[arg(long, env = "PERSUADER_LSP_TIMEOUT", default_value_t = crate::lsp::DEFAULT_TIMEOUT_SECS)]
     pub lsp_timeout: u64,
-    #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 10)]
+    /// Offer the built-in tools that read and search the project, run shell
+    /// commands and fetch web pages. Every command asks for approval, also
+    /// with `--yes-always`.
+    #[arg(long, env = "PERSUADER_AGENT_TOOLS", default_value_t = true, action = ArgAction::Set)]
+    pub agent_tools: bool,
+    #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 25)]
     pub max_tool_calls: usize,
     /// Fraction of the context window at which old tool context is offloaded
     /// and the chat history is summarized.

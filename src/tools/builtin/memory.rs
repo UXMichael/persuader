@@ -197,6 +197,7 @@ mod tests {
             root: temp.path(),
             memory: Some(&store),
             rag: None,
+            agent_tools: false,
             skills: None,
         };
         assert!(ReadMemory.available(&context));
