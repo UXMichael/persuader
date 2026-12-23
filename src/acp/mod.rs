@@ -25,7 +25,9 @@
 //!   observer and approver are set ([`SessionFactory::finish`]). Member
 //!   replies arrive as `agent_thought_chunk`; their tool calls nest inside the
 //!   lead's `team_ask` call, so running tool calls are kept as a stack.
+//! - What ACP lacks are extension methods named `_persuader/...`: [`files`].
 
+mod files;
 mod rpc;
 
 use anyhow::{Context, Result};
@@ -216,6 +218,10 @@ where
                 }
                 Err(error) => Err(error),
             },
+            method if method.starts_with(files::PREFIX) => session_for(&mut sessions, params)
+                .and_then(|session| {
+                    files::handle(&mut session.coder, &method[files::PREFIX.len()..], params)
+                }),
             method => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("method `{method}` is not supported"),
@@ -239,6 +245,7 @@ fn initialize_result() -> Value {
             "loadSession": false,
             "promptCapabilities": {"image": false, "audio": false, "embeddedContext": true},
             "mcpCapabilities": {"http": true, "sse": true},
+            "_meta": {"persuader": {"files": true}},
         },
         "authMethods": [],
         "agentInfo": {

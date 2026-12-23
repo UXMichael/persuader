@@ -643,3 +643,102 @@ async fn team_members_work_as_thoughts_and_ask_the_editor_for_their_tools() {
     .await;
     assert_eq!(calls.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn chat_files_can_be_listed_added_protected_and_dropped() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::create_dir_all(temp.path().join("node_modules")).unwrap();
+    fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    fs::write(temp.path().join("src/a b.rs"), "12345678").unwrap();
+    fs::write(temp.path().join("image.png"), [0xff, 0xfe, 0x00]).unwrap();
+    fs::write(temp.path().join("node_modules/x.js"), "").unwrap();
+    let backend = Arc::new(MockBackend::new([EDIT, "ok"]));
+    let factory = TestSessions::new(Some(Arc::clone(&backend)));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client.request(id, method, params).await;
+            client.exchange(id, None).await.response
+        };
+        let project = call("_persuader/files/project", json!({})).await;
+        assert_eq!(
+            project["result"]["paths"],
+            json!(["image.png", "main.rs", "src/a b.rs"])
+        );
+
+        let absolute = temp.path().join("src").join("a b.rs");
+        let added = call("_persuader/files/add", json!({"paths": [absolute]})).await;
+        let file = json!({"path": "src/a b.rs", "readOnly": false, "tokens": 2});
+        assert_eq!(added["result"]["files"], json!([file]));
+
+        // One unusable file: nothing is added.
+        for bad in ["image.png", "missing.rs", "src"] {
+            let paths = json!({"paths": ["main.rs", bad]});
+            let error = call("_persuader/files/add", paths).await;
+            assert_eq!(error["error"]["code"], rpc::INVALID_PARAMS, "{error}");
+        }
+        let listed = call("_persuader/files/list", json!({})).await;
+        assert_eq!(listed["result"]["files"], json!([file]));
+
+        // The model cannot edit a read-only file.
+        let read_only = json!({"paths": ["main.rs"], "readOnly": true});
+        let added = call("_persuader/files/add", read_only).await;
+        assert_eq!(added["result"]["files"][1]["readOnly"], true);
+        let prompt = json!({"prompt": [{"type": "text", "text": "Rename"}]});
+        call("session/prompt", prompt).await;
+        let content = fs::read_to_string(temp.path().join("main.rs")).unwrap();
+        assert_eq!(content, "fn old() {}\n");
+
+        let both = json!({"paths": ["main.rs", "src/a b.rs"]});
+        let dropped = call("_persuader/files/drop", both).await;
+        assert_eq!(dropped["result"]["files"], json!([]));
+
+        let unknown = call("_persuader/files/rename", json!({})).await;
+        assert_eq!(unknown["error"]["code"], METHOD_NOT_FOUND);
+        let invalid = call("_persuader/files/add", json!({"paths": [1]})).await;
+        assert_eq!(invalid["error"]["code"], rpc::INVALID_PARAMS);
+    })
+    .await;
+    let requests = backend.requests.lock().unwrap();
+    assert!(
+        requests[0]
+            .iter()
+            .any(|message| message.content.contains("main.rs (read-only)"))
+    );
+}
+
+#[test]
+fn project_files_follow_git() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = std::path::absolute(temp.path()).unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    fs::create_dir(root.join("sub")).unwrap();
+    for file in ["gone.rs", "sub/tracked.rs", "sub/new.rs", "sub/secret.log"] {
+        fs::write(root.join(file), "x").unwrap();
+    }
+    fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    git(&["add", "gone.rs", "sub/tracked.rs"]);
+    fs::remove_file(root.join("gone.rs")).unwrap();
+    let repo = GitRepo::discover(&root).unwrap();
+    assert_eq!(
+        files::project_files(&root, Some(&repo)),
+        [".gitignore", "sub/new.rs", "sub/tracked.rs"]
+    );
+    // A session in a subfolder sees that folder only.
+    assert_eq!(
+        files::project_files(&root.join("sub"), Some(&repo)),
+        ["new.rs", "tracked.rs"]
+    );
+}

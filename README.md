@@ -844,6 +844,9 @@ How it behaves:
   editor asks whether the editor model should implement the plan.
 - In [team mode](#team-mode) every session gets its own team. The members' work shows up as the
   agent's thoughts, and their tool calls ask for approval in the editor like the lead's.
+- Clients can list, add, protect and drop the files in the chat with the extension methods
+  `_persuader/files/list`, `add`, `drop` and `project` (see `src/acp/files.rs`); the
+  [desktop app](desktop/README.md) uses them.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
   logs. Slash commands, suggested shell commands and `--auto-test` are not available in ACP mode.
 
