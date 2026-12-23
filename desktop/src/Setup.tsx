@@ -131,7 +131,7 @@ export function Setup(props: {
         <h2 className="title-2" ref={heading} tabIndex={-1}>
           {step.heading}
         </h2>
-        <p className="path">{step.intro}</p>
+        <p className="page-description">{step.intro}</p>
         {step === PROJECT && (
           <>
             <Table>
@@ -265,7 +265,7 @@ export function NoProject({ onContinue }: { onContinue: () => void }) {
     <div className="setup">
       <main>
         <h2 className="title-2">This folder is not a project yet</h2>
-        <p className="path">
+        <p className="page-description">
           It has no .persuader.conf.json and is not in a Git repository. Run <code>git init</code>{" "}
           in the folder and come back to this window to set it up. You can also work without a
           project; the model's changes are then not committed.
