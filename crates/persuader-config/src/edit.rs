@@ -30,16 +30,13 @@ pub enum Change {
 /// Applies `changes` to the config file at `path` and returns whether the file
 /// changed. A missing file is created. Either all changes are written or none.
 ///
-/// Old TOML configs are refused: they have to be converted to JSON first.
+/// The values of an old TOML config are written together with the changes to a
+/// new [`crate::CONFIG_FILE`] next to it, which is read instead from then on.
+/// The TOML file itself stays as it is.
 pub fn update_file(path: &Path, changes: &[Change]) -> Result<bool> {
-    ensure!(
-        !path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("toml")),
-        "{} is an old TOML config and cannot be edited; convert it to {}",
-        path.display(),
-        crate::CONFIG_FILE
-    );
+    if crate::is_toml(path) {
+        return convert_toml(path, changes);
+    }
     let old = match fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -55,6 +52,28 @@ pub fn update_file(path: &Path, changes: &[Change]) -> Result<bool> {
     write_atomically(path, &new)
         .with_context(|| format!("could not write config {}", path.display()))?;
     Ok(true)
+}
+
+fn convert_toml(path: &Path, changes: &[Change]) -> Result<bool> {
+    let target = path.with_file_name(crate::CONFIG_FILE);
+    ensure!(
+        !target.exists(),
+        "{} is not used, {} replaces it",
+        path.display(),
+        target.display()
+    );
+    let Value::Object(values) = crate::merge_config_files(&[(path.to_path_buf(), true)])? else {
+        bail!("config {} is not an object", path.display());
+    };
+    let mut all: Vec<Change> = values
+        .into_iter()
+        .map(|(key, value)| Change::Set {
+            path: vec![key],
+            value,
+        })
+        .collect();
+    all.extend_from_slice(changes);
+    update_file(&target, &all)
 }
 
 /// Writes through a temporary file, so a crash never leaves half a config.
@@ -657,10 +676,47 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
         // No temporary file is left behind.
         assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+    }
 
-        let legacy = temp.path().join(".persuader.conf.toml");
-        fs::write(&legacy, "model = \"opus\"\n").unwrap();
+    #[test]
+    fn changing_a_toml_config_continues_in_a_json_file_with_all_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = temp.path().join(".persuader.toml");
+        let toml = "# mine\nmodel = \"opus\"\nlsp = true\n\
+                    [mcp_servers.\"a.b\"]\nargs = [\"C:\\\\x\"]\n[llm]\ntimeout_secs = 5\n";
+        fs::write(&legacy, toml).unwrap();
+        let changes = [
+            set("llm.timeout_secs", json!(9)),
+            Change::Remove {
+                path: vec!["lsp".to_string()],
+            },
+        ];
+        assert!(update_file(&legacy, &changes).unwrap());
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), toml);
+
+        let current = crate::config_file_in(temp.path());
+        assert_eq!(current, temp.path().join(crate::CONFIG_FILE));
+        assert_eq!(
+            crate::merge_config_files(&[(current.clone(), true)]).unwrap(),
+            json!({
+                "model": "opus",
+                "mcp_servers": { "a.b": { "args": ["C:\\x"] } },
+                "llm": { "timeout_secs": 9 },
+            })
+        );
+
+        // The TOML file is out of use now and must not overwrite the new one.
+        let text = fs::read_to_string(&current).unwrap();
+        assert!(update_file(&legacy, &changes).is_err());
+        assert_eq!(fs::read_to_string(&current).unwrap(), text);
+    }
+
+    #[test]
+    fn a_broken_toml_config_is_not_converted() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = temp.path().join(".persuader.toml");
+        fs::write(&legacy, "model = [broken\n").unwrap();
         assert!(update_file(&legacy, &[set("model", json!("x"))]).is_err());
-        assert_eq!(fs::read_to_string(&legacy).unwrap(), "model = \"opus\"\n");
+        assert!(!temp.path().join(crate::CONFIG_FILE).exists());
     }
 }

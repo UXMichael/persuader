@@ -23,8 +23,6 @@ pub struct Layer {
     id: LayerId,
     path: PathBuf,
     exists: bool,
-    /// An old TOML config: persuader reads it, but it cannot be edited.
-    legacy: bool,
     values: Value,
     /// Why the file could not be read.
     error: Option<String>,
@@ -129,9 +127,6 @@ fn read_layer(id: LayerId, path: PathBuf) -> Layer {
     Layer {
         id,
         exists: path.exists(),
-        legacy: path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("toml")),
         path,
         values,
         error,
@@ -202,7 +197,7 @@ mod tests {
             LayerId::Project,
             project.join(persuader_config::CONFIG_FILE),
         );
-        assert!(layer.exists && !layer.legacy && layer.error.is_none());
+        assert!(layer.exists && layer.error.is_none());
         assert_eq!(layer.values, json!({ "llm": { "model": "openai/x" } }));
         // Without a project there is no project file to write to.
         assert!(save(&user, None, LayerId::Project, changes()).is_err());

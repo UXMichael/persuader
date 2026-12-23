@@ -149,15 +149,17 @@ pub fn merge_config_files(paths: &[(PathBuf, bool)]) -> Result<Value> {
 /// Parses a config file: TOML for `*.toml` files (the format up to 0.5.3,
 /// still accepted), JSON with comments for everything else.
 fn parse_config(path: &Path, contents: &str) -> Result<Value> {
-    let is_toml = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"));
-    if is_toml {
+    if is_toml(path) {
         toml::from_str(contents)
             .with_context(|| format!("invalid TOML in config {}", path.display()))
     } else {
         jsonc::parse(contents).with_context(|| format!("invalid JSON in config {}", path.display()))
     }
+}
+
+fn is_toml(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"))
 }
 
 fn merge_tables(base: &mut Value, overlay: Value) {
