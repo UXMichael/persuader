@@ -529,6 +529,8 @@ async fn commands_ask_every_time_and_reading_does_not() {
             request["toolCall"]["title"],
             "Run command: echo made > made.txt"
         );
+        // It writes to a file, so no rule can allow it.
+        assert!(request["toolCall"]["_meta"].is_null());
         let options = request["options"].as_array().unwrap();
         assert!(options.iter().all(|option| option["kind"] != "allow_always"));
         let calls = exchange.updates_of("tool_call");
@@ -543,6 +545,50 @@ async fn commands_ask_every_time_and_reading_does_not() {
     .await;
     let requests = backend.requests.lock().unwrap();
     assert!(requests[1].last().unwrap().content.ends_with("fn main() {}\n"));
+}
+
+#[tokio::test]
+async fn edits_by_tools_show_their_diff_in_the_question_and_the_result() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    let write = |path: &str| json!({"path": path, "content": "new\n"});
+    let backend = Arc::new(MockBackend::with_responses([
+        call_reply("call_1", "write_file", write("main.rs")),
+        call_reply("call_2", "write_file", write("other.rs")),
+        call_reply("call_3", "write_file", write(".env")),
+        text_reply("ok"),
+    ]));
+    let mut factory = TestSessions::new(Some(backend));
+    factory.agent_tools = true;
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "write"}]}),
+            )
+            .await;
+        let exchange = client.exchange(2, Some("allow_always")).await;
+        // "Allow all edits" covers the second one, but not the private file.
+        assert_eq!(exchange.permission_requests.len(), 2);
+        let request = &exchange.permission_requests[0];
+        let call = &request["toolCall"];
+        assert_eq!(call["title"], "Edit main.rs");
+        assert_eq!(call["kind"], "edit");
+        assert_eq!(call["content"][0]["oldText"], "fn old() {}\n");
+        assert_eq!(call["content"][0]["newText"], "new\n");
+        assert_eq!(request["options"][1]["name"], "Allow all edits");
+        let private = &exchange.permission_requests[1]["options"];
+        assert!(private.as_array().unwrap().iter().all(|it| it["kind"] != "allow_always"));
+        // One entry per call, not another one for the change.
+        assert_eq!(exchange.updates_of("tool_call").len(), 3);
+        let result = &exchange.updates_of("tool_call_update")[0];
+        assert_eq!(result["status"], "completed");
+        assert_eq!(result["content"][0]["type"], "diff");
+        assert_eq!(result["content"][1]["content"]["text"], "Changed main.rs.");
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -572,6 +618,10 @@ async fn rejected_tool_calls_do_not_run() {
         assert_eq!(request["toolCall"]["toolCallId"], tool_call["toolCallId"]);
         assert_eq!(tool_call["title"], "fs/read");
         assert_eq!(request["toolCall"]["rawInput"]["path"], "main.rs");
+        assert_eq!(
+            request["toolCall"]["_meta"]["persuader"]["approvals"],
+            json!({"tools": {"fs/read": "always"}})
+        );
         let result = &exchange.updates_of("tool_call_update")[0];
         assert_eq!(result["status"], "failed");
     })

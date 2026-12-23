@@ -134,6 +134,7 @@ mod tests {
             memory: None,
             rag: Some(&index),
             agent_tools: false,
+            can_edit: false,
             skills: None,
         };
         assert!(SemanticSearch.available(&context));

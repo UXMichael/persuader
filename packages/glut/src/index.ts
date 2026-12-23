@@ -1,5 +1,6 @@
 // The React components of the design system Glut. They need its styles
 // (styles.css) and an element with the class `g-root` around them.
+export { Approval, type ApprovalAction, type ApprovalProps } from "./components/Approval.tsx";
 export { Badge, type BadgeProps } from "./components/Badge.tsx";
 export { Button, type ButtonProps } from "./components/Button.tsx";
 export { CodeBlock, type CodeBlockProps } from "./components/CodeBlock.tsx";
@@ -58,6 +59,7 @@ export {
 } from "./components/Navigation.tsx";
 export { Notice, type NoticeProps } from "./components/Notice.tsx";
 export { Panel, type PanelProps } from "./components/Panel.tsx";
+export { Rule, RuleList, type RuleProps } from "./components/RuleList.tsx";
 export { Segment, type Choice, type SegmentProps } from "./components/Segment.tsx";
 export { SidePanel, type SidePanelLabels, type SidePanelProps } from "./components/SidePanel.tsx";
 export { Stat, StatGroup, type StatProps } from "./components/Stat.tsx";

@@ -252,11 +252,23 @@ export interface FileDiff {
   newText: string;
 }
 
+/** A part of the config section `approvals`. */
+export interface ApprovalRules {
+  tools?: Record<string, string>;
+  allow_commands?: string[];
+}
+
 /** A tool call the agent runs only if the user allows it. */
 export interface Permission {
   id: number;
   title: string;
   input: Json;
+  /** The kind of the call: `edit`, `execute`, `fetch`, ... */
+  kind?: string | null;
+  /** The change an edit would make. */
+  content?: ToolContent[] | null;
+  /** The `approvals` section that would answer this question. */
+  rule?: ApprovalRules | null;
   options: { optionId: string; name: string; kind: string }[];
 }
 

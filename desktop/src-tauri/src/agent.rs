@@ -90,6 +90,12 @@ pub enum AgentEvent {
         title: String,
         /// The arguments of the tool call, if it has any.
         input: Value,
+        /// The ACP kind of the call: `edit`, `execute`, `fetch`, ...
+        kind: Value,
+        /// ACP `ToolCallContent`: the change an edit would make.
+        content: Value,
+        /// The `approvals` section that would answer this question.
+        rule: Value,
         /// ACP `PermissionOption`s: `optionId`, `name` and `kind`.
         options: Value,
     },
@@ -203,6 +209,9 @@ impl Client {
                         .unwrap_or("Unnamed tool call")
                         .to_string(),
                     input: params["toolCall"]["rawInput"].clone(),
+                    kind: params["toolCall"]["kind"].clone(),
+                    content: params["toolCall"]["content"].clone(),
+                    rule: params["toolCall"]["_meta"]["persuader"]["approvals"].clone(),
                     options: options.clone(),
                 });
             }

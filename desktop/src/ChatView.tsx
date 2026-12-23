@@ -1,4 +1,5 @@
 import {
+  Approval,
   Badge,
   Button,
   CodeBlock,
@@ -13,7 +14,6 @@ import {
 } from "@uxmichael/glut";
 import {
   memo,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,9 +23,9 @@ import {
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Agent } from "./agent";
-import { openLink, type Command, type Permission } from "./api";
-import { visible, type Item, type ToolItem } from "./chat";
-import type { Json } from "./config";
+import { openLink, type ApprovalRules, type Command, type Permission } from "./api";
+import { visible, visibleFile, type Item, type ToolItem } from "./chat";
+import { isObject, type Json } from "./config";
 import { ModelPicker, type LibraryState } from "./library";
 import { AnswerUsage, SessionUsage } from "./usage";
 import { SidePanel } from "./SidePanel";
@@ -69,7 +69,8 @@ const showInput = (input: Json) =>
 
 function ToolCall({ item }: { item: ToolItem }) {
   const { title, status, input, output, diffs } = item;
-  if (diffs.length > 0) {
+  // A failed edit did not change the file.
+  if (diffs.length > 0 && status !== "failed") {
     return diffs.map(({ path, oldText, newText }) => (
       <Diff key={path} title={visible(title)} path={path} oldText={oldText} newText={newText} />
     ));
@@ -140,50 +141,91 @@ const Message = memo(function Message({ item }: { item: Item }) {
   }
 });
 
-/** The next question replaces the last one; a double click must not hit both. */
-const DECISION_DELAY = 500;
+const KINDS: Record<string, { label: string; tone: BadgeProps["tone"] }> = {
+  edit: { label: "Edit", tone: "info" },
+  execute: { label: "Command", tone: "warn" },
+  fetch: { label: "Web", tone: "info" },
+  read: { label: "Private file", tone: "warn" },
+};
 
-/**
- * Asks for a decision. It takes no focus: a key pressed while typing must not
- * approve anything.
- */
-function Approval({ permission, onDecide }: { permission: Permission; onDecide: Agent["decide"] }) {
-  const { title, input, options } = permission;
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setArmed(true), DECISION_DELAY);
-    return () => window.clearTimeout(timer);
-  }, []);
-  const reject = options.find((option) => option.kind.startsWith("reject")) ?? null;
+/** The command, if that is all the agent wants to run. */
+function commandOf({ kind, input }: Permission): string | null {
+  if (kind !== "execute" || !isObject(input) || typeof input.command !== "string") return null;
+  // The definition of an MCP server has a command, too, but also arguments.
+  return Object.keys(input).every((key) => key === "command" || key === "timeout") ? input.command : null;
+}
+
+/** Shows what the agent wants to do in the way that suits it, and asks. */
+function Question(props: {
+  permission: Permission;
+  onDecide: Agent["decide"];
+  onAddRule: (rule: ApprovalRules) => void;
+}) {
+  const { permission, onDecide, onAddRule } = props;
+  const { title, input, options, content, rule } = permission;
+  const kind = KINDS[permission.kind ?? ""];
+  const reject = options.filter((option) => option.kind.startsWith("reject"));
   const allow = options.filter((option) => option.kind.startsWith("allow"));
   const always = allow.find((option) => option.kind === "allow_always");
+  const diffs = (content ?? []).filter((part) => part.type === "diff");
+  const command = commandOf(permission);
   return (
-    <section className="approval" aria-label="Approval needed">
-      <div role="alert">
-        <h3 className="title-3">{visible(title)}</h3>
-      </div>
-      {input !== null && (
-        <CodeBlock wrap tabIndex={0} aria-label="Arguments">
-          {showInput(input)}
-        </CodeBlock>
-      )}
-      {always && (
-        <p className="description">
-          “{always.name}” covers every later “{visible(title)}”, with any arguments, until the agent
-          stops.
-        </p>
-      )}
-      <div className="row">
-        {allow.map((option) => (
-          <Button key={option.optionId} disabled={!armed} onClick={() => void onDecide(permission, option)}>
-            {option.name}
+    <Approval
+      className="approval"
+      label="Approval needed"
+      title={command === null ? visible(title) : "Run this command?"}
+      kind={kind?.label ?? "Tool"}
+      tone={kind?.tone}
+      note={
+        always &&
+        (diffs.length > 0
+          ? `“${always.name}” covers every later edit by a tool until the agent stops, except of private files and of files that steer the agent.`
+          : `“${always.name}” covers every later “${visible(title)}”, with any arguments, until the agent stops.`)
+      }
+      actions={[
+        ...allow.map(({ optionId, name }) => ({ id: optionId, label: name })),
+        ...(reject.length > 0
+          ? reject.map(({ optionId, name }) => ({ id: optionId, label: name }))
+          : [{ id: "", label: "Reject" }]),
+      ]}
+      onDecide={(id) =>
+        void onDecide(permission, options.find(({ optionId }) => optionId === id) ?? null)
+      }
+      more={
+        rule && (
+          <Button
+            variant="ghost"
+            title="Opens the settings with a rule that allows this from the next start of the agent on"
+            onClick={() => onAddRule(rule)}
+          >
+            Add a rule…
           </Button>
-        ))}
-        <Button disabled={!armed} onClick={() => void onDecide(permission, reject)}>
-          {reject?.name ?? "Reject"}
-        </Button>
-      </div>
-    </section>
+        )
+      }
+    >
+      {diffs.length > 0 ? (
+        diffs.map(({ path, oldText, newText }) => (
+          <Diff
+            key={path}
+            title={visible(title)}
+            path={path}
+            oldText={oldText == null ? oldText : visibleFile(oldText)}
+            newText={visibleFile(newText)}
+          />
+        ))
+      ) : command !== null ? (
+        <CodeBlock wrap tabIndex={0} aria-label="Command">
+          {visible(command)}
+        </CodeBlock>
+      ) : (
+        input !== null &&
+        input !== undefined && (
+          <CodeBlock wrap tabIndex={0} aria-label="Arguments">
+            {showInput(input)}
+          </CodeBlock>
+        )
+      )}
+    </Approval>
   );
 }
 
@@ -196,8 +238,10 @@ export function ChatView(props: {
   library: LibraryState;
   project: string;
   hidden: boolean;
+  /** Offers a rule for a question to the user, in the settings. */
+  onAddRule: (rule: ApprovalRules) => void;
 }) {
-  const { agent, library, project, hidden } = props;
+  const { agent, library, project, hidden, onAddRule } = props;
   const { status, items, busy, permissions, decide, send, cancel, changeMode, changeModel, commands } =
     agent;
   const [text, setText] = useState("");
@@ -286,7 +330,12 @@ export function ChatView(props: {
           ))}
       </div>
       {permissions[0] && (
-        <Approval key={permissions[0].id} permission={permissions[0]} onDecide={decide} />
+        <Question
+          key={permissions[0].id}
+          permission={permissions[0]}
+          onDecide={decide}
+          onAddRule={onAddRule}
+        />
       )}
       <form
         className="composer"

@@ -238,9 +238,57 @@
       "default": true
     },
     "agent-tools": {
-      "description": "Offer the built-in tools of the agent: read_file, find_files and search_text look at the project without asking (files ignored by Git and .env files ask), run_command runs a shell command and asks every time, also with yes-always and brave, fetch_url reads a web page after approval. --agent-tools / PERSUADER_AGENT_TOOLS.",
+      "description": "Offer the built-in tools of the agent: read_file, find_files and search_text look at the project without asking (files ignored by Git and .env files ask), edit_file and write_file change files after approval, run_command runs a shell command and asks every time, also with yes-always and brave, fetch_url reads a web page after approval. The rules in approvals change what asks. --agent-tools / PERSUADER_AGENT_TOOLS.",
       "type": "boolean",
       "default": true
+    },
+    "approvals": {
+      "description": "Which tool calls run without a question, ask or are refused. Rules in a project config can only be stricter than those of the user config: always and allow_commands have no effect there.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "description": "What happens when the model calls a tool: \"always\" runs it without a question, \"ask\" asks you, also with yes-always and brave, and with \"never\" the model does not get the tool. MCP tools are named <server>/<tool>, and * stands for any characters: idea/*. After the name of edit_file, write_file and fetch_url a file or server can follow: \"edit_file docs/*\", \"fetch_url docs.rs\". The most specific rule decides. Private files, such as .env, and files that steer the agent, such as .mcp.json, ask in spite of always.",
+          "type": "object",
+          "properties": {
+            "read_file": { "description": "Reads a file of the project.", "$ref": "#/$defs/approval_rule", "default": "always" },
+            "find_files": { "description": "Lists files of the project by name.", "$ref": "#/$defs/approval_rule", "default": "always" },
+            "search_text": { "description": "Searches the text of the project.", "$ref": "#/$defs/approval_rule", "default": "always" },
+            "edit_file": { "description": "Replaces text in a file of the project.", "$ref": "#/$defs/approval_rule", "default": "ask" },
+            "write_file": { "description": "Creates a file of the project or replaces its content.", "$ref": "#/$defs/approval_rule", "default": "ask" },
+            "run_command": {
+              "description": "Runs a shell command. It cannot be set to always; allow_commands lists the commands that run without a question.",
+              "type": "string",
+              "enum": ["ask", "never"],
+              "default": "ask"
+            },
+            "fetch_url": { "description": "Reads a web page.", "$ref": "#/$defs/approval_rule", "default": "ask" },
+            "memory_write": { "description": "Saves a note for later chats.", "$ref": "#/$defs/approval_rule", "default": "ask" }
+          },
+          "propertyNames": { "$ref": "#/$defs/tool_pattern" },
+          "additionalProperties": { "$ref": "#/$defs/approval_rule" }
+        },
+        "allow_commands": {
+          "description": "Commands that run_command runs without a question, one pattern each: cargo test * also covers cargo test alone. Every part of a line such as a && b needs a pattern. Lines with variables, redirects or nested commands always ask. Only in the user config. Be careful with programs that start others or delete files.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\s*[^\\s*]",
+            "patternErrorMessage": "Must start with the name of a program."
+          },
+          "examples": [["cargo test *", "git status"]]
+        },
+        "deny_commands": {
+          "description": "Commands that run_command refuses without a question, one pattern each. They win over allow_commands. This prevents mistakes; it is no protection against a command that hides what it does.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S",
+            "patternErrorMessage": "Must not be empty."
+          },
+          "examples": [["git push *", "rm -rf *"]]
+        }
+      }
     },
     "max-tool-calls": {
       "description": "Maximum number of tool calls per message; after that the model must answer without tools. --max-tool-calls / PERSUADER_MAX_TOOL_CALLS.",
@@ -331,6 +379,16 @@
   },
 
   "$defs": {
+    "approval_rule": {
+      "type": "string",
+      "enum": ["ask", "always", "never"]
+    },
+    "tool_pattern": {
+      "description": "Name of a tool, * stands for any characters.",
+      "type": "string",
+      "pattern": "^\\S(.*\\S)?$",
+      "patternErrorMessage": "Must not start or end with a space."
+    },
     "string_list": {
       "type": "array",
       "items": { "type": "string" }

@@ -439,22 +439,61 @@ terminal, in the desktop app and in editors:
 | `read_file`   | reads a file of the project, or a range of its lines                | only for private files |
 | `find_files`  | lists files by glob, e.g. `src/**/*.ts`                             | no                   |
 | `search_text` | searches the project's files with a regular expression              | no                   |
+| `edit_file`   | replaces text in a file of the project                              | yes                  |
+| `write_file`  | creates a file of the project or replaces its content               | yes                  |
 | `run_command` | runs a shell command in the project folder, e.g. a build or test    | **always**           |
 | `fetch_url`   | reads a web page (as Markdown) or a text file from the web          | yes                  |
 
 - The file tools never leave the project folder, not through symlinks either. Files that Git
   ignores, `.env` files and `.git` count as private: finding and searching skip them, and reading
   one asks.
-- `run_command` asks for every single command, also with `--yes-always true` and in brave mode. It
+- `run_command` asks for every single command, also with `--yes-always true` and in brave mode,
+  unless one of your [own patterns](#approvals) allows it. It
   uses `bash` (or `sh`) on Linux and macOS and PowerShell on Windows. Commands get no input and
   are stopped with everything they started after 120 seconds, unless the model asks for more time
   (at most 30 minutes). What a command changes is not committed and cannot be undone with `/undo`.
 - `fetch_url` asks like an MCP tool, so `--yes-always` and brave mode cover it. *Always allow* in an
   editor applies to one server; a redirect to another server asks again.
-- Edits are still made with the [edit format](#edit-formats) of the model. A file the model has read
-  does not have to be added to the chat first.
+- `edit_file` and `write_file` show the change before they write it, and are only offered in code
+  mode. The edits of one answer are one commit and one step for `/undo`. They never change `.git`,
+  and a file that Git ignores is not committed. The model can still make edits in its reply with its
+  [edit format](#edit-formats), which do not ask. A file the model has read does not have to be added
+  to the chat first.
 - `"agent-tools": false` (or `--agent-tools false`) turns these tools off, for example for a small
   local model that gets confused by them.
+
+### Approvals
+
+The config section `approvals` sets for each tool whether it asks. In the desktop app it is the page
+*Tools and approvals*.
+
+```jsonc
+"approvals": {
+    "tools": {
+        "edit_file": "always",          // runs without a question
+        "edit_file migrations/*": "ask", // but not for these files
+        "fetch_url docs.rs": "always",  // one server
+        "idea/*": "never"               // the tools of an MCP server
+    },
+    "allow_commands": ["cargo test *", "git status"],
+    "deny_commands": ["git push *"]
+}
+```
+
+- `always` runs the tool, `ask` asks, also with `--yes-always` and in brave mode, and `never` does not
+  offer the tool to the model. Tools without a rule behave as in the table above.
+- `*` stands for any characters. MCP tools are named `<server>/<tool>`. The most specific rule wins.
+- Private files, and files that steer the agent (`.persuader/`, `.claude/`, `.mcp.json`, project
+  configs, `AGENTS.md`, `CLAUDE.md`, `CONVENTIONS.md`), ask in spite of `always`.
+- `run_command` cannot be set to `always`. List the commands in `allow_commands`: `cargo test *`
+  covers `cargo test` with any arguments. Each part of a line such as `cargo build && cargo test`
+  needs a pattern, and lines with variables, redirects (other than `2>&1`) or nested commands always
+  ask. A pattern trusts the program with everything it can do: `git *` or `find *` can also run other
+  programs or delete files.
+- `deny_commands` wins over everything else. It prevents mistakes and is no protection against a
+  command that hides what it does.
+- The config of a project can come from someone else, so it can only make the rules stricter:
+  `always` and `allow_commands` count only in the user config or a file named with `--config`.
 
 ## Custom prompts
 

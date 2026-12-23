@@ -42,7 +42,7 @@ use crate::coders::{Coder, CoderObserver};
 use crate::llm::models::ModelSettings;
 use crate::llm::{LlmBackend, ProviderBackend, ToolCallRequest, ToolSpec};
 use crate::prompts::{TEAM_LEAD, TEAM_MEMBER, TEAM_REQUEST};
-use crate::tools::{DenyTools, ToolApprover, ToolExecutor};
+use crate::tools::{DenyTools, Question, ToolApprover, ToolExecutor};
 
 /// The tool an agent uses to ask another agent of the team.
 pub const TOOL: &str = "team_ask";
@@ -505,12 +505,8 @@ struct SharedApprover(Arc<dyn ToolApprover>);
 
 #[async_trait]
 impl ToolApprover for SharedApprover {
-    async fn approve(&self, server_tool: &str, args: &str) -> bool {
-        self.0.approve(server_tool, args).await
-    }
-
-    async fn approve_command(&self, command: &str) -> bool {
-        self.0.approve_command(command).await
+    async fn approve(&self, question: Question<'_>) -> bool {
+        self.0.approve(question).await
     }
 }
 

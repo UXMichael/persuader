@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  Approval,
   Button,
   ErrorSummary,
   Field,
@@ -220,4 +221,18 @@ test("an icon toggle tells its state", async () => {
   expect(byName("Favorite").getAttribute("aria-pressed")).toBe("true");
   await user.click(byName("Favorite"));
   expect(change).toHaveBeenCalledWith(false);
+});
+
+test("a question is not answered before its buttons are armed, and takes no focus", async () => {
+  const onDecide = vi.fn();
+  const actions = [{ id: "yes", label: "Allow" }];
+  render(<Approval label="Question" title="Go?" actions={actions} onDecide={onDecide} delay={50} />);
+  const allow = screen.getByRole<HTMLButtonElement>("button", { name: "Allow" });
+  expect(allow.disabled).toBe(true);
+  expect(document.activeElement).toBe(document.body);
+  await user.click(allow);
+  expect(onDecide).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(allow.disabled).toBe(false));
+  await user.click(allow);
+  expect(onDecide).toHaveBeenCalledWith("yes");
 });

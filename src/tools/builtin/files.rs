@@ -38,14 +38,23 @@ pub struct FindFiles;
 pub struct SearchText;
 
 /// A path inside the project with symlinks resolved.
-struct ProjectPath {
+pub(super) struct ProjectPath {
     /// The project folder, resolved.
     root: PathBuf,
-    full: PathBuf,
+    pub(super) full: PathBuf,
 }
 
 impl ProjectPath {
-    fn resolve(root: &Path, name: &str) -> Result<Self> {
+    pub(super) fn resolve(root: &Path, name: &str) -> Result<Self> {
+        Self::find(root, name, false)
+    }
+
+    /// Also a file that does not exist yet.
+    pub(super) fn resolve_new(root: &Path, name: &str) -> Result<Self> {
+        Self::find(root, name, true)
+    }
+
+    fn find(root: &Path, name: &str, new: bool) -> Result<Self> {
         let outside = || anyhow!("`{name}` is outside the project folder");
         let resolved_root = root
             .canonicalize()
@@ -58,9 +67,13 @@ impl ProjectPath {
         {
             return Err(outside());
         }
-        let full = path
-            .canonicalize()
-            .with_context(|| format!("cannot open `{name}`"))?;
+        let full = match path.canonicalize() {
+            Ok(full) => full,
+            Err(_) if new => {
+                resolve_new(&path).with_context(|| format!("cannot write `{name}`"))?
+            }
+            Err(error) => return Err(error).with_context(|| format!("cannot open `{name}`")),
+        };
         if !full.starts_with(&resolved_root) {
             return Err(outside());
         }
@@ -70,12 +83,12 @@ impl ProjectPath {
         })
     }
 
-    fn relative(&self) -> &Path {
+    pub(super) fn relative(&self) -> &Path {
         self.full.strip_prefix(&self.root).unwrap_or(&self.full)
     }
 
     /// Whether finding and searching skip this path.
-    fn is_protected(&self) -> bool {
+    pub(super) fn is_protected(&self) -> bool {
         if self.relative().as_os_str().is_empty() {
             return false;
         }
@@ -90,6 +103,31 @@ impl ProjectPath {
             .flatten()
             .any(|entry| entry.path() == self.full)
     }
+}
+
+/// The path of a file to create: the folder that exists, resolved, and the rest.
+fn resolve_new(path: &Path) -> Result<PathBuf> {
+    // A link to nowhere is not followed; writing to it could leave the project.
+    if path.symlink_metadata().is_ok() {
+        bail!("it is a link to a file that does not exist");
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        bail!("not a file name");
+    };
+    if cfg!(windows) {
+        // Windows drops the ending or reads another stream of the file, so the
+        // checks would see another name than the one that is written.
+        let name = name.to_string_lossy();
+        if name.ends_with(['.', ' ']) || name.contains(':') {
+            bail!("`{name}` is not a file name on Windows");
+        }
+    }
+    let parent = match parent.canonicalize() {
+        Ok(parent) if parent.is_dir() => parent,
+        Ok(_) => bail!("{} is not a folder", parent.display()),
+        Err(_) => resolve_new(parent)?,
+    };
+    Ok(parent.join(name))
 }
 
 /// Removes `.` and `..` without looking at the disk.
@@ -110,7 +148,7 @@ fn normalize(path: &Path) -> Option<PathBuf> {
 }
 
 /// `.git` and `.env` files, but not templates such as `.env.example`.
-fn is_private(path: &Path) -> bool {
+pub(super) fn is_private(path: &Path) -> bool {
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -174,7 +212,7 @@ fn glob(root: &Path, pattern: &str) -> Result<Override> {
 }
 
 /// Paths are shown with `/` on every system, as the edit formats expect them.
-fn shown(path: &Path) -> String {
+pub(super) fn shown(path: &Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
         text.replace('\\', "/")
@@ -183,7 +221,7 @@ fn shown(path: &Path) -> String {
     }
 }
 
-fn read_text(path: &Path) -> Result<String> {
+pub(super) fn read_text(path: &Path) -> Result<String> {
     let metadata = path.metadata()?;
     if !metadata.is_file() {
         bail!("not a file; list a folder with `find_files`");
@@ -247,7 +285,7 @@ impl BuiltinTool for ReadFile {
         // A path that cannot be resolved is not read either.
         match string(args, "path").map(|name| ProjectPath::resolve(context.root, name)) {
             Some(Ok(path)) if path.is_protected() => {
-                Approval::Ask(format!("read_file {}", shown(path.relative())))
+                Approval::AskAnyway(format!("read_file {}", shown(path.relative())))
             }
             _ => Approval::NotNeeded,
         }
@@ -597,6 +635,7 @@ mod tests {
             memory: None,
             rag: None,
             agent_tools: true,
+            can_edit: false,
             skills: None,
         }
     }

@@ -175,6 +175,7 @@ fn configure_coder(coder: &mut Coder, args: &Args) {
     coder.test_cmd = args.test_cmd.clone();
     coder.chat_mode = args.chat_mode.clone();
     coder.agent_tools = args.agent_tools;
+    coder.tools.approvals = Arc::clone(&args.approvals);
     coder.max_tool_calls = args.max_tool_calls;
     coder.compaction_threshold = args.context_compaction_threshold;
     coder.tool_offload_tokens = args.tool_offload_tokens;
