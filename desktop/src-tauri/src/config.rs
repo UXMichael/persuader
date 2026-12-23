@@ -31,6 +31,8 @@ pub struct Layer {
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
     layers: Vec<Layer>,
+    /// The Git root the open project belongs to, if any.
+    repository: Option<PathBuf>,
     /// Names (never values) of the `PERSUADER_*` variables that are set.
     environment: Vec<String>,
 }
@@ -88,6 +90,7 @@ fn snapshot(project: Option<&Path>) -> Result<Snapshot> {
             .into_iter()
             .map(|(id, path)| read_layer(id, path))
             .collect(),
+        repository: project.and_then(git_root).map(Path::to_path_buf),
         environment,
     })
 }
@@ -101,13 +104,17 @@ pub fn ensure_project(project: &Path) -> Result<()> {
     Ok(())
 }
 
+fn git_root(project: &Path) -> Option<&Path> {
+    // A file in worktrees and submodules, else a folder.
+    project.ancestors().find(|path| path.join(".git").exists())
+}
+
 /// The config files persuader would read when started in `project`.
 fn locations(user: &Path, project: Option<&Path>) -> Result<Vec<(LayerId, PathBuf)>> {
     let mut locations = vec![(LayerId::User, user.to_path_buf())];
     if let Some(project) = project {
         ensure_project(project)?;
-        let root = project.ancestors().find(|path| path.join(".git").exists());
-        if let Some(root) = root.filter(|root| *root != project) {
+        if let Some(root) = git_root(project).filter(|root| *root != project) {
             locations.push((LayerId::Repository, persuader_config::config_file_in(root)));
         }
         locations.push((LayerId::Project, persuader_config::config_file_in(project)));
@@ -167,8 +174,11 @@ mod tests {
             locations.into_iter().map(|(id, _)| id).collect()
         };
         assert_eq!(ids(None), [LayerId::User]);
+        assert_eq!(git_root(&nested), None);
         fs::create_dir(root.join(".git")).unwrap();
         assert_eq!(ids(Some(&root)), [LayerId::User, LayerId::Project]);
+        assert_eq!(git_root(&root), Some(root.as_path()));
+        assert_eq!(git_root(&nested), Some(root.as_path()));
         assert_eq!(
             ids(Some(&nested)),
             [LayerId::User, LayerId::Repository, LayerId::Project]
