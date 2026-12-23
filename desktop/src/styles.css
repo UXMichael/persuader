@@ -93,6 +93,11 @@ body {
   color: var(--ink-muted);
 }
 
+.project > .g-badge {
+  flex: none;
+  white-space: nowrap;
+}
+
 .agent {
   flex: none;
   padding: var(--space-2) var(--space-5);
@@ -342,6 +347,55 @@ body {
 
 .documents-head {
   flex-wrap: wrap;
+}
+
+/* Setup of a new project */
+
+.setup {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.setup > main {
+  background: var(--surface);
+}
+
+.setup > main > * {
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.setup h2 {
+  margin-top: var(--space-6);
+}
+
+.setup h2:focus {
+  outline: none;
+}
+
+.setup .g-table {
+  table-layout: fixed;
+}
+
+.setup .g-table th {
+  width: 200px;
+}
+
+.setup td {
+  overflow-wrap: anywhere;
+}
+
+.targets {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+.targets legend {
+  margin-bottom: var(--space-2);
+  font: 600 14px/20px var(--font-text);
 }
 
 /* Settings */

@@ -73,6 +73,7 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       Typeahead.tsx, sections.ts (grouping), App.tsx; agent.tsx (agent state), chat.ts
                       (events -> conversation), ChatView.tsx (model output is untrusted: no raw
                       HTML, no images, links only in the browser), DiffView.tsx,
+                      Setup.tsx (is the folder a project? stepper that creates its config);
                       SidePanel.tsx (files in the chat, undo, chats), KnowledgeView.tsx (notes, documents); ui.tsx + glut/ (design system "Glut", copied: use its tokens
                       and `g-` classes, see desktop/README.md);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists

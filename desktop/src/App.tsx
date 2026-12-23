@@ -16,18 +16,18 @@ import {
   isObject,
   merge,
   normalize,
+  problemsOf,
   resolve,
   schema,
-  validate,
   type Json,
   type JsonObject,
-  type Problem,
 } from "./config";
 import { ChatView } from "./ChatView";
 import { Field, Form } from "./fields";
 import { KnowledgeView } from "./KnowledgeView";
 import { addressesOf } from "./providers";
 import { sections } from "./sections";
+import { NoProject, projectState, Setup } from "./Setup";
 import { Button, Notice } from "./ui";
 
 const LABELS: Record<LayerId, string> = {
@@ -36,6 +36,17 @@ const LABELS: Record<LayerId, string> = {
   project: "Project config",
 };
 const PROJECT_KEY = "persuader.project";
+/** Folders the user does not want to set up. */
+const SKIPPED_KEY = "persuader.setup-skipped";
+
+function skippedFolders(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(SKIPPED_KEY) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 type Drafts = Partial<Record<LayerId, JsonObject>>;
 
@@ -52,15 +63,22 @@ export function App() {
   // Remounts the fields when their text has to follow the file again.
   const [revision, setRevision] = useState(0);
 
+  const [skipped, setSkipped] = useState(skippedFolders);
+  const [setupDraft, setSetupDraft] = useState<JsonObject>({});
+
   const agent = useAgent();
   const [view, setView] = useState<"chat" | "knowledge" | "settings">("chat");
-  const chatting = project !== null && view === "chat";
-  const configuring = project === null || view === "settings";
+  const state = project !== null && snapshot ? projectState(snapshot) : null;
+  const settingUp =
+    project !== null && state !== null && state !== "configured" && !skipped.includes(project);
+  const chatting = project !== null && !settingUp && view === "chat";
+  const configuring = project === null || (!settingUp && view === "settings");
 
   const layers = snapshot?.layers ?? [];
   const dirty = layers.some((layer) => changesOf(layer, drafts).length > 0);
   const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty || Object.keys(invalid).length > 0;
+  dirtyRef.current =
+    dirty || Object.keys(invalid).length > 0 || Object.keys(setupDraft).length > 0;
 
   const reportInvalid = useCallback((path: string, message: string | null) => {
     setInvalid((current) => {
@@ -117,6 +135,7 @@ export function App() {
       agent.clear();
     }
     setProject(folder);
+    setSetupDraft({});
     setLayerId(folder === null ? "user" : "project");
     if (folder === null) localStorage.removeItem(PROJECT_KEY);
     else localStorage.setItem(PROJECT_KEY, folder);
@@ -147,6 +166,41 @@ export function App() {
     }
   };
 
+  const skipSetup = (skip: boolean) => {
+    if (project === null) return;
+    const next = skipped.filter((folder) => folder !== project);
+    if (skip) next.push(project);
+    setSkipped(next);
+    localStorage.setItem(SKIPPED_KEY, JSON.stringify(next));
+    setSetupDraft({});
+  };
+
+  const startSetup = async () => {
+    // The setup writes a file that unsaved settings may be based on.
+    if (dirtyRef.current && !(await confirmDiscard())) return;
+    setDrafts({});
+    setRevision((current) => current + 1);
+    skipSetup(false);
+  };
+
+  const createProject = async (target: LayerId) => {
+    setSaving(true);
+    try {
+      // The link to the schema also creates the file when nothing else is set.
+      const changes = diff({}, { $schema: schema.$id!, ...setupDraft });
+      setSnapshot(await saveConfig(project, target, changes));
+      skipSetup(false);
+      setLayerId(target);
+      setView("chat");
+      agent.configChanged();
+      setError(null);
+    } catch (reason) {
+      setError({ title: "Could not set up the project", text: String(reason) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const discard = () => {
     if (!layer) return;
     setDrafts(({ [layer.id]: _, ...rest }) => rest);
@@ -157,7 +211,7 @@ export function App() {
     <div className="app g-root">
       <header className="g-nav">
         <span className="g-nav__brand">persuader</span>
-        {project && (
+        {project && !settingUp && (
           <nav className="g-nav__links" aria-label="Main">
             <button
               type="button"
@@ -189,6 +243,14 @@ export function App() {
           <span className="project-path" title={project ?? undefined}>
             {project ? <bdi>{project}</bdi> : "No project open"}
           </span>
+          {state === "configured" && <span className="g-badge g-badge--ok">Project</span>}
+          {state === "repository" && <span className="g-badge g-badge--warn">Not set up</span>}
+          {state === "folder" && <span className="g-badge">No Git repository</span>}
+          {state === "repository" && !settingUp && (
+            <Button small onClick={startSetup}>
+              Set up project
+            </Button>
+          )}
           <Button small onClick={async () => {
             const folder = await chooseFolder();
             if (folder) await openProject(folder);
@@ -202,11 +264,18 @@ export function App() {
           )}
         </div>
       </header>
-      {project && (
+      {project && !(settingUp && agent.status.state === "stopped") && (
         <AgentBar
           agent={agent}
           project={project}
-          onReview={chatting ? undefined : () => setView("chat")}
+          onReview={
+            chatting
+              ? undefined
+              : () => {
+                  if (settingUp) skipSetup(true);
+                  setView("chat");
+                }
+          }
         />
       )}
       {error && (
@@ -218,7 +287,20 @@ export function App() {
       )}
       {project && <ChatView key={project} agent={agent} project={project} hidden={!chatting} />}
       {project && (
-        <KnowledgeView key={`knowledge ${project}`} agent={agent} hidden={view !== "knowledge"} />
+        <KnowledgeView key={`knowledge ${project}`} agent={agent} hidden={settingUp || view !== "knowledge"} />
+      )}
+      {settingUp && state === "folder" && <NoProject onContinue={() => skipSetup(true)} />}
+      {settingUp && state === "repository" && snapshot && (
+        <Setup
+          key={`setup ${project}`}
+          project={project}
+          snapshot={snapshot}
+          draft={setupDraft}
+          saving={saving}
+          onChange={setSetupDraft}
+          onCreate={createProject}
+          onSkip={() => skipSetup(true)}
+        />
       )}
       {configuring && (
         <div className="layers">
@@ -263,11 +345,6 @@ export function App() {
 const draftOf = (layer: Layer, drafts: Drafts) => drafts[layer.id] ?? normalize(layer.values);
 const changesOf = (layer: Layer, drafts: Drafts) => diff(layer.values, draftOf(layer, drafts));
 
-/** Problems of `config` on top of the files below it, as the CLI merges them. */
-function problemsOf(below: JsonObject, config: JsonObject): Problem[] {
-  return validate(schema, merge(below, config) ?? {});
-}
-
 function Editor(props: {
   snapshot: Snapshot;
   index: number;
@@ -288,7 +365,7 @@ function Editor(props: {
   const layer = snapshot.layers[index]!;
   const draft = draftOf(layer, drafts);
   const original = normalize(layer.values);
-  const readOnly = layer.legacy || layer.error !== null;
+  const readOnly = layer.error !== null;
 
   const below = snapshot.layers
     .slice(0, index)
@@ -368,12 +445,6 @@ function Editor(props: {
           {layer.error && (
             <Notice kind="danger" title="This file cannot be read">
               {layer.error}
-            </Notice>
-          )}
-          {layer.legacy && (
-            <Notice kind="warn" title="This is an old TOML config">
-              persuader still reads it, but it can only be edited after converting it to
-              .persuader.conf.json.
             </Notice>
           )}
           <Form.Provider value={context}>

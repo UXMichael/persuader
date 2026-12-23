@@ -122,8 +122,9 @@ automatically discovered project files; the user default is still loaded underne
 merged key by key. The precedence is command-line options, environment variables, project config, then
 user default config. Unsupported keys are ignored and are listed when verbose output is enabled.
 TOML configs from earlier versions (`.persuader.conf.toml` in 0.5.3, `.persuader.toml` before) are
-still read wherever no `.persuader.conf.json` exists, and `--config` accepts a `*.toml` file; convert
-them at your convenience.
+still read wherever no `.persuader.conf.json` exists, and `--config` accepts a `*.toml` file.
+Saving settings in the desktop app writes all values of such a file to a new `.persuader.conf.json`
+next to it; the TOML file stays but is no longer read.
 
 Top-level keys are named like the command-line options (`map-tokens` sets `--map-tokens`). The `llm`
 object is liter-llm's own client configuration

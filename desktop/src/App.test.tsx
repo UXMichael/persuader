@@ -46,7 +46,6 @@ const layer = (id: api.LayerId, values: JsonObject): api.Layer => ({
   id,
   path: `/${id}.json`,
   exists: true,
-  legacy: false,
   values,
   error: null,
 });
@@ -65,8 +64,8 @@ afterEach(cleanup);
 /** Renders the app with these files; saving returns them unchanged. */
 async function open(layers: api.Layer[], environment: string[] = []) {
   if (layers.length > 1) localStorage.setItem("persuader.project", "/project");
-  vi.mocked(api.loadConfig).mockResolvedValue({ layers, environment });
-  vi.mocked(api.saveConfig).mockResolvedValue({ layers, environment });
+  vi.mocked(api.loadConfig).mockResolvedValue({ layers, repository: null, environment });
+  vi.mocked(api.saveConfig).mockResolvedValue({ layers, repository: null, environment });
   render(<App />);
   if (layers.length > 1) await go(/^Settings/);
   await screen.findByRole("button", { name: "User config" });
@@ -230,7 +229,7 @@ test("a failed save keeps the changes and shows the reason", async () => {
 test("a remembered project that is gone falls back to the user config", async () => {
   localStorage.setItem("persuader.project", "/gone");
   vi.mocked(api.loadConfig).mockImplementation((project) =>
-    project ? Promise.reject("no folder") : Promise.resolve({ layers: [layer("user", {})], environment: [] }),
+    project ? Promise.reject("no folder") : Promise.resolve({ layers: [layer("user", {})], repository: null, environment: [] }),
   );
   render(<App />);
   await screen.findByRole("button", { name: "User config" });

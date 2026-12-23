@@ -11,13 +11,14 @@ export interface Layer {
   id: LayerId;
   path: string;
   exists: boolean;
-  legacy: boolean;
   values: JsonObject;
   error: string | null;
 }
 
 export interface Snapshot {
   layers: Layer[];
+  /** The Git root the open project belongs to. */
+  repository: string | null;
   environment: string[];
 }
 
