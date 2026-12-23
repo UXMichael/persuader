@@ -94,7 +94,8 @@ administrator rights; it loads the WebView2 runtime if Windows lacks it. It is n
 SmartScreen warns when it was downloaded. macOS and Linux packages are untested. `pnpm tauri build`
 packs the app without the CLI.
 
-In development the agent is `target/debug/persuader`; build it with `cargo build` in the root.
+In development the agent is `target/debug/persuader`. `pnpm tauri dev` builds it when it starts; after
+changes to the CLI while the app runs, call `cargo build` in the root and start the agent again.
 
 `PERSUADER_RUST_CONFIG_DIR=<dir>` makes the app use another user config directory, for trying things
 out without touching your own.

@@ -3,7 +3,7 @@
   "productName": "persuader desktop",
   "identifier": "io.github.uxmichael.persuader",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "node scripts/dev.mjs",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"
