@@ -1,3 +1,4 @@
+import logo from "../app-icon.svg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentBar, useAgent } from "./agent";
 import {
@@ -155,7 +156,10 @@ export function App() {
   return (
     <div className="app g-root">
       <header className="g-nav">
-        <span className="g-nav__brand">persuader</span>
+        <span className="g-nav__brand">
+          <img className="brand-mark" src={logo} alt="" width={28} height={28} />
+          persuader
+        </span>
         {project && (
           <nav className="g-nav__links" aria-label="Main">
             <button

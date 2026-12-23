@@ -3,6 +3,7 @@
 
 pub mod approver;
 pub mod args;
+pub mod banner;
 pub mod commands;
 pub mod config;
 pub mod errors;
