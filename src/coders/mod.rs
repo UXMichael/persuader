@@ -20,6 +20,7 @@ use crate::context::{
     READ_TOOL, evict_stale_tool_context, offload_reference,
 };
 use crate::llm::models::ModelSettings;
+use crate::llm::usage::{Metered, UsageMeter};
 use crate::llm::{
     ChatMessage, ContextWindowExceeded, LlmBackend, LlmResponse, ToolCallRequest, ToolSpec,
     extract_text_tool_calls, flatten_tool_history, is_tool_format_error, resolve_tool_calls,
@@ -164,6 +165,9 @@ pub trait CoderObserver: Send + Sync {
     fn tool_result(&self, _call: &ToolCallRequest, _output: &str) {}
     /// An edit is about to be written to `path` (`old` is `None` for a new file).
     fn file_edit(&self, _path: &Path, _old: Option<&str>, _new: &str) {}
+    /// A request was answered: `used` tokens of the context window `size` (0:
+    /// not known) are taken.
+    fn context(&self, _used: usize, _size: usize) {}
 }
 
 pub struct Coder {
@@ -194,6 +198,11 @@ pub struct Coder {
     pub test_cmd: Option<String>,
     pub last_prompt_tokens: u64,
     pub last_completion_tokens: u64,
+    /// Tokens and costs of all requests, also those of the team members.
+    pub usage: std::sync::Arc<UsageMeter>,
+    /// Tokens in the context: those of the last request and its reply, after
+    /// [`Self::update_context_used`] those of the next one. 0: not known yet.
+    pub context_used: usize,
     /// Built-in tools and the external (MCP) tools with their approver.
     pub tools: Toolbox,
     /// Offer the tools that read and search the project, run commands and
@@ -300,6 +309,8 @@ impl Coder {
             test_cmd: None,
             last_prompt_tokens: 0,
             last_completion_tokens: 0,
+            usage: std::sync::Arc::default(),
+            context_used: 0,
             tools: Toolbox::default(),
             agent_tools: false,
             max_tool_calls: 25,
@@ -785,8 +796,8 @@ impl Coder {
             }
             let next = next?;
             join_continuation(&mut response.text, &next.text);
-            response.completion_tokens += next.completion_tokens;
-            response.prompt_tokens = next.prompt_tokens;
+            response.tokens.output += next.tokens.output;
+            response.tokens.input = next.tokens.input;
             response.tool_calls = next.tool_calls;
             response.truncated = next.truncated;
         }
@@ -835,6 +846,21 @@ impl Coder {
         self.real_tokens(
             messages_tokens(&self.format_messages()) + tool_specs_tokens(&self.tool_specs()),
         )
+    }
+
+    /// Counts what the chat takes of the context window now. Between two
+    /// answers that is less than during one: tool results are not kept, and
+    /// files can come and go.
+    pub fn update_context_used(&mut self) {
+        self.context_used = self.request_tokens();
+    }
+
+    /// The backend for all requests, so that each is counted.
+    fn metered(&self) -> Metered<'_> {
+        Metered {
+            backend: self.backend.as_ref(),
+            meter: &self.usage,
+        }
     }
 
     /// Most tokens a request may have; the rest of the context window is
@@ -977,7 +1003,7 @@ impl Coder {
             &self.messages[..turn_start],
             chunk_tokens,
             &self.model.name,
-            self.backend.as_ref(),
+            &self.metered(),
         )
         .await?
         .messages;
@@ -1178,7 +1204,7 @@ impl Coder {
                     }) as Box<dyn FnMut(String) + Send>,
                 });
             let result = self
-                .backend
+                .metered()
                 .send(&self.model.name, &messages, tools, self.stream, callback)
                 .await;
             if let Some(display) = display
@@ -1231,12 +1257,21 @@ impl Coder {
                     return Err(error);
                 }
             };
-            self.last_prompt_tokens = response.prompt_tokens;
-            self.last_completion_tokens = response.completion_tokens;
+            self.last_prompt_tokens = response.tokens.input;
+            self.last_completion_tokens = response.tokens.output;
             self.calibrate(
-                response.prompt_tokens as usize,
+                response.tokens.input as usize,
                 messages_tokens(&messages) + tool_specs_tokens(tools),
             );
+            self.context_used = if response.tokens.input > 0 {
+                (response.tokens.input + response.tokens.output) as usize
+            } else {
+                let sent = messages_tokens(&messages) + tool_specs_tokens(tools);
+                self.real_tokens(sent + estimate_tokens(&response.text))
+            };
+            if let Some(observer) = &self.observer {
+                observer.context(self.context_used, self.model.context_window);
+            }
             if response.tool_calls.is_empty() {
                 let (text, calls) = extract_text_tool_calls(&response.text, tools);
                 if !calls.is_empty() {
@@ -1629,7 +1664,7 @@ impl Coder {
             ),
         ];
         let message = self
-            .backend
+            .metered()
             .send(&self.model.name, &commit_prompt, &[], false, None)
             .await
             .map(|response| response.text.trim().to_string())
@@ -1669,6 +1704,7 @@ impl Coder {
         if let Some(lsp) = &self.lsp {
             self.notices.extend(lsp.take_notices());
         }
+        self.notices.extend(self.usage.take_problem());
         std::mem::take(&mut self.notices)
     }
 
@@ -1704,14 +1740,10 @@ impl Coder {
             return Ok(());
         }
         let note = self.preserve_transcript(&context::transcript(&self.messages));
-        let mut messages = ChatSummary::fit(
-            &self.messages,
-            budget,
-            &self.model.name,
-            self.backend.as_ref(),
-        )
-        .await?
-        .messages;
+        let mut messages =
+            ChatSummary::fit(&self.messages, budget, &self.model.name, &self.metered())
+                .await?
+                .messages;
         if let (Some(note), Some(first)) = (note, messages.first_mut()) {
             if first.role == "assistant" && first.content.starts_with(SUMMARY_PREFIX.text()) {
                 first.content.push_str(&note);

@@ -9,19 +9,23 @@
 //!
 //! The updates are kept apart from the messages because the model's history is
 //! trimmed and summarized, while the user expects to see what was said.
+//! The state also holds the usage of the session and the size of its context.
 //! Tool permissions and undo steps are not stored: they end with the session.
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use crate::cli::commands::parse_command;
 use crate::coders::Coder;
 use crate::llm::ChatMessage;
+use crate::llm::usage::Usage;
+use crate::utils::now_iso_8601;
 
 /// The oldest sessions beyond this number are deleted.
 const MAX_SESSIONS: usize = 100;
@@ -176,6 +180,10 @@ impl Stored {
                 ))
             })
             .collect();
+        let usage = Usage::deserialize(&self.state["usage"]);
+        coder.usage.restore(usage.unwrap_or_default());
+        let used = self.state["contextUsed"].as_u64().unwrap_or(0);
+        coder.context_used = usize::try_from(used).unwrap_or(0);
     }
 
     /// The model that was chosen for this session.
@@ -266,6 +274,10 @@ impl Recorder {
                 updates.push(update.clone());
             }
             "user_message_chunk" | "tool_call_update" => updates.push(update.clone()),
+            // The usage of an answer belongs below it.
+            "session_info_update" if !update["_meta"]["persuader"]["usage"].is_null() => {
+                updates.push(update.clone());
+            }
             "tool_call" => {
                 let diff = &update["content"][0];
                 let size = |key: &str| diff[key].as_str().map_or(0, str::len);
@@ -328,7 +340,7 @@ impl Recorder {
                 "sessionId": id,
                 "cwd": cwd.to_string_lossy(),
                 "title": recorded.title,
-                "updatedAt": now(),
+                "updatedAt": now_iso_8601(),
             },
         });
         let files: Vec<Value> = coder
@@ -352,6 +364,8 @@ impl Recorder {
             "files": files,
             "messages": messages,
             "nextToolCall": next_tool_call,
+            "usage": coder.usage.session(),
+            "contextUsed": coder.context_used,
         });
         let text = format!("{head}\n{state}\n{}\n", lines.join("\n"));
         store
@@ -364,39 +378,9 @@ fn chunk(kind: &str, text: &str) -> Value {
     json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}})
 }
 
-fn now() -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    iso_8601(now.map_or(0, |now| now.as_secs()))
-}
-
-/// Seconds since 1970 as ISO 8601 in UTC.
-fn iso_8601(seconds: u64) -> String {
-    // Years that start in March have the leap day at their end; an era is the
-    // 400 years after which the calendar repeats.
-    let days = seconds / 86_400 + 719_468;
-    let (era, day) = (days / 146_097, days % 146_097);
-    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let date = day - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = era * 400 + year + u64::from(month <= 2);
-    let (hour, minute) = (seconds / 3_600 % 24, seconds / 60 % 60);
-    let second = seconds % 60;
-    format!("{year:04}-{month:02}-{date:02}T{hour:02}:{minute:02}:{second:02}Z")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn times_are_iso_8601() {
-        assert_eq!(iso_8601(0), "1970-01-01T00:00:00Z");
-        assert_eq!(iso_8601(951_782_399), "2000-02-28T23:59:59Z");
-        assert_eq!(iso_8601(951_782_400), "2000-02-29T00:00:00Z");
-        assert_eq!(iso_8601(1_798_761_599), "2026-12-31T23:59:59Z");
-    }
 
     #[test]
     fn ids_cannot_leave_the_directory() {

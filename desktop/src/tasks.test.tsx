@@ -121,6 +121,41 @@ test("agents of two projects work at the same time and keep their chats apart", 
   expect(tasks().getByRole("button", { name: "Fix the site Ready" })).toBeTruthy();
 });
 
+test("tokens, costs and context belong to the task they were used in", async () => {
+  const report = (folder: string, promptTokens: number, cost: number, used: number) => {
+    const usage = { requests: 1, promptTokens, completionTokens: 5, cachedTokens: 0, cost, unpriced: 0, estimated: 0 };
+    agents[folder]!.report(
+      { type: "update", update: { sessionUpdate: "usage_update", used, size: 1000 } },
+      {
+        type: "update",
+        update: { sessionUpdate: "session_info_update", _meta: { persuader: { usage: { answer: usage, session: usage } } } },
+      },
+      ended,
+    );
+  };
+  await open("/shop", "/site");
+  await go("Start agent");
+  await send("Fix the shop");
+  await go("New chat Stopped");
+  await go("Start agent");
+  await send("Fix the site");
+  // Both answers end while only the second task is shown.
+  report("/shop", 100, 1, 100);
+  report("/site", 200, 2, 500);
+  const meters = document.querySelectorAll(".g-meter__label");
+  expect(new Set([...meters].map((label) => label.id)).size).toBe(2);
+  // Hidden tasks stay in the page, so look at the visible one only.
+  const visible = () => {
+    const meter = screen.getByRole("meter", { name: "Context" });
+    return [meter.getAttribute("aria-valuetext"), meter.closest(".session-usage")!.textContent];
+  };
+  expect(visible()[0]).toBe("50% of 1K");
+  expect(visible()[1]).toContain("Session: 200 tokens in, 5 out · $2.00");
+  await go("Fix the shop Done");
+  expect(visible()[0]).toBe("10% of 1K");
+  expect(visible()[1]).toContain("Session: 100 tokens in, 5 out · $1.00");
+});
+
 test("a question of another task can be reached from the settings", async () => {
   await open("/shop", "/site");
   await go("Start agent");
@@ -152,7 +187,7 @@ test("a new task gets a worktree and its agent starts there", async () => {
     null,
     expect.anything(),
   );
-  expect(tasks().getByRole("button", { name: "Fix export Ready persuader/fix-export" })).toBeTruthy();
+  expect(await tasks().findByRole("button", { name: "Fix export Ready persuader/fix-export" })).toBeTruthy();
 });
 
 test("without Git a task works in the project folder and can be closed", async () => {

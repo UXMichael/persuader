@@ -74,14 +74,16 @@ crates/persuader-config/
 crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
-                      download/cache/lookup), alias.rs (model aliases)
+                      download/cache/lookup), alias.rs (model aliases),
+                      price.rs (what a request costs)
 desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
                       src/: config.ts (schema, diff), validation.ts (Zod schema built from the
                       JSON Schema, rules across keys), fields.tsx (form generated from
                       the schema), model.tsx + providers.ts (provider and model of an `llm` object),
                       sections.ts (pages by topic), App.tsx; agent.tsx (agent state), chat.ts
-                      (events -> conversation), ChatView.tsx (model output is untrusted: no raw
-                      HTML, no images, links only in the browser),
+                      (events -> conversation), usage.tsx (tokens, costs, context),
+                      ChatView.tsx (model output is untrusted: no raw HTML, no images, links only in the
+                      browser),
                       ModelsView.tsx + library.tsx (page "Models", model of a chat), settings.tsx (the
                       app's own settings), testing.ts (stand-in for the tests);
                       Setup.tsx (is the folder a project? stepper that creates its config);
@@ -118,6 +120,8 @@ src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats e
 src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
                       metadata download/cache + server context probing (model_info.rs);
+                      usage.rs: tokens and costs per answer and session, log of all requests
+                      (`usage/` in the state dir); send requests only through `Coder::metered`
                       connection.rs: startup check that the LLM is reachable
                       claude_cli.rs: `claude-cli/<model>` provider outside liter-llm (runs
                       `claude -p`, uses the user's Claude subscription); ProviderBackend routes

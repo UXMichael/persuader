@@ -1,11 +1,13 @@
 // The conversation as a list of items, built from the agent's events.
-import type { AgentEvent, FileDiff, SessionUpdate, ToolContent } from "./api";
+import type { AgentEvent, FileDiff, SessionUpdate, ToolContent, Usage } from "./api";
 import type { Json } from "./config";
 
 export type Item =
   | { kind: "user" | "agent" | "thought"; text: string }
   | ToolItem
-  | { kind: "note"; text: string; error?: boolean };
+  | { kind: "note"; text: string; error?: boolean }
+  /** What the answer above used. */
+  | { kind: "usage"; usage: Usage };
 
 export interface ToolItem {
   kind: "tool";
@@ -56,6 +58,11 @@ function applyUpdate(items: Item[], update: SessionUpdate) {
       const last = items.at(-1);
       if (last?.kind === kind) items[items.length - 1] = { kind, text: last.text + text };
       else items.push({ kind, text });
+      break;
+    }
+    case "session_info_update": {
+      const usage = update._meta?.persuader?.usage;
+      if (usage) items.push({ kind: "usage", usage: usage.answer });
       break;
     }
     case "tool_call":

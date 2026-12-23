@@ -28,6 +28,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use super::{ChatMessage, LlmBackend, LlmResponse, ToolSpec, llm_error};
 use crate::prompts;
+use persuader_models::price::Tokens;
 
 /// Provider name of the Claude Code CLI: `claude-cli` or `claude-cli/<model>`.
 pub const PROVIDER: &str = "claude-cli";
@@ -314,10 +315,15 @@ impl StreamState {
             || result.get("stop_reason").and_then(Value::as_str) == Some("max_tokens");
         Ok(LlmResponse {
             text,
-            prompt_tokens: count("input_tokens")
-                + count("cache_creation_input_tokens")
-                + count("cache_read_input_tokens"),
-            completion_tokens: count("output_tokens"),
+            tokens: Tokens {
+                input: count("input_tokens")
+                    + count("cache_creation_input_tokens")
+                    + count("cache_read_input_tokens"),
+                output: count("output_tokens"),
+                cache_read: count("cache_read_input_tokens"),
+                cache_write: count("cache_creation_input_tokens"),
+            },
+            price: None,
             tool_calls: Vec::new(),
             truncated,
         })
@@ -505,8 +511,8 @@ mod tests {
         assert_eq!(chunks, ["Hel", "lo"]);
         let response = state.finish().unwrap();
         assert_eq!(response.text, "Hello");
-        assert_eq!(response.prompt_tokens, 16);
-        assert_eq!(response.completion_tokens, 2);
+        assert_eq!(response.tokens.input, 16);
+        assert_eq!(response.tokens.output, 2);
         assert!(!response.truncated);
     }
 

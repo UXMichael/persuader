@@ -74,6 +74,8 @@ struct TestSessions {
     agent_tools: bool,
     /// Where sessions are stored.
     sessions: Option<PathBuf>,
+    /// Where the usage is written down.
+    usage: Option<PathBuf>,
     /// State directory with the choices about `.mcp.json`, which is read when set.
     project_choices: Option<PathBuf>,
 }
@@ -90,6 +92,7 @@ impl TestSessions {
             knowledge: false,
             agent_tools: false,
             sessions: None,
+            usage: None,
             project_choices: None,
         }
     }
@@ -99,6 +102,10 @@ impl TestSessions {
 impl SessionFactory for TestSessions {
     fn sessions_dir(&self) -> Option<PathBuf> {
         self.sessions.clone()
+    }
+
+    fn usage_dir(&self) -> Option<PathBuf> {
+        self.usage.clone()
     }
 
     fn project_mcp(&self, cwd: &Path, editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
@@ -1120,14 +1127,21 @@ async fn sessions_are_listed_continued_and_deleted() {
                 "user_message_chunk",
                 "agent_message_chunk",
                 "tool_call",
+                "session_info_update",
                 "user_message_chunk",
-                "agent_message_chunk"
+                "agent_message_chunk",
+                "session_info_update",
+                "usage_update"
             ]
         );
         assert_eq!(loaded.updates[2]["content"][0]["type"], "diff");
         let files = call("_persuader/files/list", json!({"sessionId": session})).await;
         assert_eq!(files.response["result"]["files"][0]["path"], "main.rs");
-        call("session/prompt", prompt(&session, "Really?")).await;
+        let third = call("session/prompt", prompt(&session, "Really?")).await;
+        // The session goes on counting, the answer starts again.
+        let usage = &third.updates_of("session_info_update")[0]["_meta"]["persuader"]["usage"];
+        assert_eq!(usage["answer"]["requests"], 1);
+        assert_eq!(usage["session"]["requests"], 3);
 
         for _ in 0..2 {
             let deleted = call("session/delete", json!({"sessionId": session})).await;
@@ -1277,4 +1291,73 @@ async fn a_chosen_model_survives_the_late_team_setup() {
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn usage_of_answers_session_and_context_is_reported() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("main.rs"), "x".repeat(4000)).unwrap();
+    let info = json!({"m": {"input_cost_per_token": 1e-6, "output_cost_per_token": 1e-5}});
+    let info = persuader_models::info::ModelInfo::from_value(info).unwrap();
+    let used = |mut reply: LlmResponse, input, output| {
+        reply.tokens.input = input;
+        reply.tokens.output = output;
+        reply.price = Library::default().price(&info, "m", false);
+        reply
+    };
+    let backend = Arc::new(MockBackend::with_responses([
+        used(tool_reply("call_1"), 5000, 100),
+        used(text_reply("Done."), 6000, 200),
+    ]));
+    let mut factory = TestSessions::new(Some(backend));
+    factory.tool_calls = Some(Arc::default());
+    factory.auto_approve = true;
+    factory.usage = Some(temp.path().join("usage"));
+    let id = with_session(&factory, temp.path()).await;
+
+    let files: Vec<_> = fs::read_dir(temp.path().join("usage")).unwrap().collect();
+    let log = fs::read_to_string(files[0].as_ref().unwrap().path()).unwrap();
+    assert_eq!(log.lines().count(), 2);
+    assert!(log.contains(&id));
+}
+
+/// Asks once and adds a file; checks what is reported.
+async fn with_session(factory: &TestSessions, root: &Path) -> String {
+    let session = Mutex::new(String::new());
+    with_agent(factory, |mut client| {
+        let session = &session;
+        async move {
+            let id = client.new_session(1, root).await;
+            let ask = |text: &str| json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]});
+            let add = json!({"sessionId": id, "paths": ["main.rs"]});
+            client.request(2, "_persuader/files/add", add.clone()).await;
+            // Nothing is known before the first answer.
+            assert!(client.exchange(2, None).await.updates_of("usage_update").is_empty());
+
+            client.request(3, "session/prompt", ask("Read it")).await;
+            let turn = client.exchange(3, None).await;
+            let context = turn.updates_of("usage_update");
+            assert_eq!(context.len(), 3);
+            assert_eq!((&context[0]["used"], &context[1]["used"]), (&json!(5100), &json!(6200)));
+            assert!(context[0]["size"].as_u64().unwrap() > 100_000);
+            assert_eq!(context[1]["cost"]["currency"], "USD");
+            let usage = &turn.updates_of("session_info_update").last().unwrap()["_meta"]["persuader"]["usage"];
+            assert_eq!(usage["answer"]["promptTokens"], 11_000);
+            assert_eq!(usage["answer"]["completionTokens"], 300);
+            assert!((usage["session"]["cost"].as_f64().unwrap() - 0.014).abs() < 1e-9);
+
+            // A command uses no model, but it can empty the context.
+            client.request(4, "session/prompt", ask("/clear")).await;
+            let cleared = client.exchange(4, None).await;
+            assert!(cleared.updates_of("session_info_update").iter().all(|update| update["_meta"].is_null()));
+            let before = cleared.updates_of("usage_update")[0]["used"].as_u64().unwrap();
+            let drop = json!({"sessionId": id, "paths": ["main.rs"]});
+            client.request(5, "_persuader/files/drop", drop).await;
+            let dropped = client.exchange(5, None).await;
+            assert!(dropped.updates_of("usage_update")[0]["used"].as_u64().unwrap() < before);
+            *session.lock().unwrap() = id;
+        }
+    })
+    .await;
+    session.into_inner().unwrap()
 }

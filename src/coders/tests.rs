@@ -3,6 +3,7 @@ use crate::llm::MockBackend;
 use crate::llm::models::ModelSettings;
 use crate::tools::{DenyTools, Question, TOOL_DECLINED, ToolApprover, ToolExecutor};
 use async_trait::async_trait;
+use persuader_models::price::Tokens;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
@@ -375,7 +376,10 @@ async fn reasoning_and_old_edits_are_trimmed_before_the_history_is_summarized() 
 async fn token_estimates_are_calibrated_from_reported_usage() {
     let backend = Arc::new(MockBackend::with_responses([LlmResponse {
         text: "ok".into(),
-        prompt_tokens: 1,
+        tokens: Tokens {
+            input: 1,
+            ..Default::default()
+        },
         ..Default::default()
     }]));
     let mut coder = Coder::new(

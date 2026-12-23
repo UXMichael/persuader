@@ -196,6 +196,21 @@ export interface Change {
   commit: { id: string; message: string } | null;
 }
 
+/** What requests to models used, including commit messages and team members. */
+export interface Usage {
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  /** The part of `promptTokens` the provider had in its cache. */
+  cachedTokens: number;
+  /** USD; null if no price is known. */
+  cost: number | null;
+  /** Requests that are missing in `cost`. */
+  unpriced: number;
+  /** Requests whose tokens the server did not report. */
+  estimated: number;
+}
+
 /** The ACP `session/update` kinds the app shows; others are ignored. */
 export type SessionUpdate =
   | {
@@ -204,6 +219,12 @@ export type SessionUpdate =
       content: { type: string; text?: string };
     }
   | { sessionUpdate: "available_commands_update"; availableCommands: Command[] }
+  /** Tokens in the context window. */
+  | { sessionUpdate: "usage_update"; used: number; size: number }
+  | {
+      sessionUpdate: "session_info_update";
+      _meta?: { persuader?: { usage?: { answer: Usage; session: Usage } } };
+    }
   | { sessionUpdate: "current_mode_update"; currentModeId: string }
   | { sessionUpdate: "config_option_update"; configOptions: { id: string; currentValue: Json }[] }
   | ({ sessionUpdate: "tool_call"; title: string } & ToolCall)

@@ -9,6 +9,7 @@ import {
   Field,
   Input,
   matchingOptions,
+  Meter,
   NavBar,
   Segment,
   SideNav,
@@ -30,6 +31,20 @@ const byName = (name: string) => screen.getByRole("button", { name });
 test("a button submits a form only on request", () => {
   render(<Button>Go</Button>);
   expect(byName("Go").getAttribute("type")).toBe("button");
+});
+
+test("a meter says how full it is and warns near the end", () => {
+  const meter = (value: number) => <Meter label="Context" value={value} max={200} text={`${value} of 200`} />;
+  const { container, rerender } = render(meter(20));
+  const bar = screen.getByRole("meter", { name: "Context" });
+  expect(bar.getAttribute("aria-valuetext")).toBe("20 of 200");
+  const tone = () => container.querySelector(".g-meter")!.className;
+  expect(tone()).toBe("g-meter");
+  rerender(meter(150));
+  expect(tone()).toContain("g-meter--warning");
+  rerender(meter(230));
+  expect(tone()).toContain("g-meter--danger");
+  expect(bar.getAttribute("aria-valuenow")).toBe("200");
 });
 
 test("an error replaces the hint and belongs to the control", () => {

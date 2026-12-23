@@ -181,6 +181,24 @@ fn configure_coder(coder: &mut Coder, args: &Args) {
     coder.tool_offload_tokens = args.tool_offload_tokens;
 }
 
+/// Where the usage of all requests is written down (see [`llm::usage`]).
+fn usage_dir() -> Option<PathBuf> {
+    Some(context::embeddings::state_dir()?.join("usage"))
+}
+
+/// Shows what the answer and the session used, like aider.
+fn show_usage(coder: &Coder, io: &InputOutput) {
+    let (answer, session) = (coder.usage.answer(), coder.usage.session());
+    if answer.requests == 0 {
+        return;
+    }
+    let mut text = format!("Tokens: {}.", answer.tokens_text());
+    if let (Some(answer), Some(session)) = (answer.cost_text(), session.cost_text()) {
+        text.push_str(&format!(" Cost: {answer} message, {session} session."));
+    }
+    io.tool_output(&text);
+}
+
 /// Sets up the memory and the semantic search (sharing one embedding model)
 /// and adds the project instruction files, as configured.
 fn setup_memory(args: &Args, coder: &mut Coder) {
@@ -458,6 +476,9 @@ async fn run() -> Result<()> {
     configure_coder(&mut coder, &args);
     // Terminal mode only (ACP configures its own coders); the spinner draws on stderr.
     coder.spinner = std::io::stderr().is_terminal();
+    if let Some(dir) = usage_dir() {
+        coder.usage.set_log(llm::usage::UsageLog::new(dir, &root, None));
+    }
     let brave = Arc::new(AtomicBool::new(args.brave));
     coder.tools.approver = Box::new(ConsoleToolApprover {
         yes_always: args.yes_always,
@@ -584,6 +605,7 @@ async fn run() -> Result<()> {
             continue;
         }
         io.log_chat("user", line)?;
+        coder.usage.start_answer();
         if let Err(error) = coder.summarize_history().await {
             io.tool_warning(&format!(
                 "Could not summarize the chat history: {}",
@@ -605,6 +627,7 @@ async fn run() -> Result<()> {
             }
             Err(error) => io.tool_error(&describe_send_error(error, &coder, api_key_configured)),
         }
+        show_usage(&coder, &io);
     }
     shutdown_mcp(&mut coder).await;
     io.save_history();
@@ -627,7 +650,9 @@ async fn run_message(
         Ok(response) => {
             io.log_chat("assistant", &response)?;
             display_response(&response, coder.stream, io);
-            follow_up_after_response(&response, &response_mode, coder, io).await
+            follow_up_after_response(&response, &response_mode, coder, io).await?;
+            show_usage(coder, io);
+            Ok(())
         }
         Err(error) => Err(anyhow!(
             "{}",

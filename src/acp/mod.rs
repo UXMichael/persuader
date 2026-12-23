@@ -36,6 +36,10 @@
 //!   lead's `team_ask` call, so running tool calls are kept as a stack.
 //! - Sessions are stored and can be listed, reopened and deleted
 //!   ([`sessions`]).
+//! - After every request `usage_update` tells how full the context window is and
+//!   what the session has cost. What an answer used, and the tokens of the
+//!   session, follow the answer in the `_meta` of a `session_info_update`
+//!   (`persuader.usage`, see [`Usage`](crate::llm::usage::Usage)); stored sessions replay it.
 //! - What ACP lacks are extension methods named `_persuader/...`: [`files`],
 //!   [`undo`], [`knowledge`].
 
@@ -62,6 +66,7 @@ use crate::cli::commands::skill_message;
 use crate::cli::errors::describe_send_error;
 use crate::coders::{Coder, CoderObserver};
 use crate::llm::models::ModelSettings;
+use crate::llm::usage::{UsageLog, UsageMeter};
 use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::mcp::project::{Choice, FILE, ProjectMcp, ProjectServer};
 use crate::repo::GitRepo;
@@ -136,6 +141,10 @@ pub trait SessionFactory {
     }
     /// Where sessions are stored; `None` does not store them.
     fn sessions_dir(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Where the usage of all requests is written down; `None` does not.
+    fn usage_dir(&self) -> Option<PathBuf> {
         None
     }
 }
@@ -253,6 +262,10 @@ impl SessionFactory for AgentSetup {
     fn sessions_dir(&self) -> Option<PathBuf> {
         Some(crate::context::embeddings::state_dir()?.join("sessions"))
     }
+
+    fn usage_dir(&self) -> Option<PathBuf> {
+        crate::usage_dir()
+    }
 }
 
 impl AgentSetup {
@@ -300,6 +313,22 @@ impl Session {
     /// The commands to announce once the client knows the session.
     fn announcement(&self) -> (Arc<SessionUpdates>, Value) {
         (Arc::clone(&self.updates), commands::available(&self.coder))
+    }
+
+    /// Sends what the chat takes of the context window after a change between
+    /// two answers. Before the first answer it is not known.
+    fn update_context(&mut self) {
+        if self.coder.context_used > 0 {
+            self.coder.update_context_used();
+            self.send_context();
+        }
+    }
+
+    fn send_context(&self) {
+        if self.coder.context_used > 0 {
+            let size = self.coder.model.context_window;
+            self.updates.context(self.coder.context_used, size);
+        }
     }
 
     /// Stores the session; a failure must not end the conversation.
@@ -364,6 +393,7 @@ where
                         .await
                         .map(|session| {
                             session.updates.replay();
+                            session.send_context();
                             opened = Some(session.announcement());
                             let result = json!({
                                 "modes": modes_state(&session.coder.chat_mode),
@@ -454,6 +484,7 @@ where
         .contains(&request.method.as_str())
             && let Ok(session) = session_for(&mut sessions, params)
         {
+            session.update_context();
             session.save();
         }
         connection.respond(request.id, result);
@@ -584,6 +615,7 @@ async fn open_session(
         running_tool_calls: Mutex::new(Vec::new()),
         auto_approve: factory.auto_approve(),
         always_allowed: Mutex::new(HashSet::new()),
+        usage: Arc::clone(&coder.usage),
     });
     coder.observer = Some(updates.clone());
     coder.tools.approver = Box::new(EditorApprover(Arc::clone(&updates)));
@@ -597,6 +629,9 @@ async fn open_session(
         updates,
         default_model,
     };
+    if let Some(dir) = factory.usage_dir() {
+        session.coder.usage.set_log(UsageLog::new(dir, &session.updates.root, Some(id)));
+    }
     if session.incomplete.is_none() {
         session.finish(factory).await?;
     }
@@ -777,6 +812,7 @@ async fn prompt(
         }
     };
     if !input.text.trim().is_empty() {
+        session.updates.usage.start_answer();
         session.updates.user_message(&input.text);
         // Stored before the turn, too: a crash must not lose the message.
         session.save();
@@ -820,6 +856,8 @@ async fn prompt(
             Ok(json!({"stopReason": "cancelled"}))
         }
     };
+    session.updates.answer_usage();
+    session.update_context();
     session.save();
     result
 }
@@ -899,6 +937,7 @@ struct SessionUpdates {
     auto_approve: bool,
     /// Tools the user allowed for the rest of the session.
     always_allowed: Mutex<HashSet<String>>,
+    usage: Arc<UsageMeter>,
 }
 
 impl SessionUpdates {
@@ -918,6 +957,20 @@ impl SessionUpdates {
     fn user_message(&self, text: &str) {
         if let Some(title) = self.recorder.user_message(text) {
             self.send(json!({"sessionUpdate": "session_info_update", "title": title}));
+        }
+    }
+
+    /// Tells what the answer used, unless it was one without the model.
+    fn answer_usage(&self) {
+        let answer = self.usage.answer();
+        if answer.requests > 0 {
+            self.update(json!({
+                "sessionUpdate": "session_info_update",
+                "_meta": {"persuader": {"usage": {
+                    "answer": answer,
+                    "session": self.usage.session(),
+                }}},
+            }));
         }
     }
 
@@ -1154,6 +1207,20 @@ impl CoderObserver for SessionUpdates {
             "content": [change],
             "locations": [{"path": path.to_string_lossy()}],
         }));
+    }
+
+    fn context(&self, used: usize, size: usize) {
+        // The protocol has no way to say that the size is not known.
+        if size == 0 {
+            return;
+        }
+        let mut update = json!({"sessionUpdate": "usage_update", "used": used, "size": size});
+        let session = self.usage.session();
+        // A sum with gaps would look like the whole.
+        if let Some(cost) = session.cost.filter(|_| session.unpriced == 0) {
+            update["cost"] = json!({"amount": cost, "currency": "USD"});
+        }
+        self.update(update);
     }
 }
 
