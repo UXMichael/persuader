@@ -1336,3 +1336,21 @@ async fn undo_works_without_commits() {
     let content = fs::read_to_string(temp.path().join("main.rs")).unwrap();
     assert_eq!(content, "one\ntwo\n");
 }
+
+#[test]
+fn with_agent_tools_the_model_runs_commands_instead_of_suggesting_them() {
+    let backend = Arc::new(MockBackend::with_responses([]));
+    let (_temp, mut coder, _) = tool_coder(backend, Box::new(DenyTools));
+    let system = |coder: &Coder| coder.format_messages()[0].content.clone();
+    assert!(system(&coder).contains("suggest any shell commands"));
+
+    coder.agent_tools = true;
+    let with_tools = system(&coder);
+    assert!(!with_tools.contains("suggest any shell commands"));
+    assert!(!with_tools.contains("use shell commands at the end"));
+    assert!(with_tools.contains("call `run_command`"));
+
+    // Without tool calls the model can only suggest.
+    coder.max_tool_calls = 0;
+    assert!(system(&coder).contains("suggest any shell commands"));
+}

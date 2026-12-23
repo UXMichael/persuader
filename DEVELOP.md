@@ -82,15 +82,15 @@ Prerequisites besides Rust: Node.js, [pnpm](https://pnpm.io) and the
 WebView2 is part of Windows 11).
 
 ```sh
-cargo build                 # the CLI: target/debug/persuader
 cd desktop
 pnpm install                # once, and after changes to package.json
-pnpm tauri dev              # builds and starts the app; changes to desktop/src show at once
+pnpm tauri dev              # builds the CLI and the app and starts it; changes to desktop/src show at once
 ```
 
 To try the app like a user, without the development server:
 
 ```sh
+cargo build                 # the CLI: target/debug/persuader
 cd desktop
 pnpm tauri build --debug --no-bundle
 ../target/debug/persuader-desktop

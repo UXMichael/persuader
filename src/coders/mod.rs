@@ -462,7 +462,9 @@ impl Coder {
     pub fn format_messages(&self) -> Vec<ChatMessage> {
         let context_prompts = prompts::context_prompts(&self.chat_mode);
         let options = prompts::PromptOptions {
-            suggest_shell_commands: self.suggest_shell_commands,
+            // The model runs commands itself then; asked for suggestions, too,
+            // it writes them down for the user instead of calling the tool.
+            suggest_shell_commands: self.suggest_shell_commands && !self.offers_agent_tools(),
             lazy: self.model.lazy,
             overeager: self.model.overeager,
             language: &self.chat_language,
@@ -495,7 +497,7 @@ impl Coder {
                     .as_str(),
             );
         }
-        if self.agent_tools && self.max_tool_calls > 0 {
+        if self.offers_agent_tools() {
             system.push_str("\n\n");
             system.push_str(prompts::AGENT_TOOLS.text().trim_end());
         }
@@ -1013,6 +1015,11 @@ impl Coder {
         }
         self.tool_offload_tokens
             .min((self.model.context_window / 8).max(PREVIEW_TOKENS * 2))
+    }
+
+    /// Whether the model can read files and run commands with tools.
+    fn offers_agent_tools(&self) -> bool {
+        self.agent_tools && self.max_tool_calls > 0
     }
 
     /// External tools plus the built-in tools available right now.

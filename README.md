@@ -405,7 +405,8 @@ editor then applies changes in the normal way.
 
 ## Suggested shell commands
 
-Code-mode prompts can suggest one-line commands in shell fences (enabled by default). The tool asks
+Without the [agent tools](#agent-tools) (`--agent-tools false`), code-mode prompts ask the model to
+suggest one-line commands in shell fences (enabled by default); with them it calls `run_command`. The tool asks
 before running suggested commands, even when `--yes-always true` is set. Afterward, it asks whether
 to add their output to the conversation. Use `--suggest-shell-commands false` to disable suggestions.
 The `/run` and `/test` commands also offer to add their output to the chat. `--auto-test true` runs
