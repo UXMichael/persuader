@@ -123,8 +123,8 @@ export function ExtensionsView(props: {
     <main className="extensions">
       <h2 className="title-2">Extensions</h2>
       <p className="page-description">
-        Packages of tools (MCP servers), skills, commands, agent profiles and prompts. The terminal uses the same
-        ones. Nothing in them works before you allow it, and their tools still ask before they do something.
+        Packages of tools (MCP servers), skills, commands, agent profiles, prompts and hooks that check tool calls.
+        The terminal uses the same ones. Nothing in them works before you allow it, and their tools still ask before they do something.
       </p>
       {error && (
         <Notice kind="danger" title="The extensions could not be read">
@@ -275,7 +275,7 @@ function Installed(props: {
 
 /** Everything the user agrees to, with hidden characters made visible. */
 function Contents({ extension }: { extension: Extension }) {
-  const { mcp_servers: servers, profiles, homepage } = extension;
+  const { mcp_servers: servers, profiles, hooks, homepage } = extension;
   const definitions = (values: object) => (
     <CodeBlock wrap tabIndex={0}>
       {visibleFile(JSON.stringify(values, null, 2))}
@@ -287,6 +287,16 @@ function Contents({ extension }: { extension: Extension }) {
       {extension.requires && <Part name="Needs">{visible(extension.requires)}</Part>}
       {Object.keys(servers).length > 0 && (
         <Part name="Starts programs or sends data to these addresses">{definitions(servers)}</Part>
+      )}
+      {hooks.before_tool.length > 0 && (
+        <Part name="Runs programs before tool calls, which can change or stop them">
+          {definitions(hooks.before_tool)}
+        </Part>
+      )}
+      {hooks.after_tool.length > 0 && (
+        <Part name="Runs programs after tool calls, which read the results and can change or withhold them">
+          {definitions(hooks.after_tool)}
+        </Part>
       )}
       {extension.commands.length > 0 && (
         <Part name="Commands">{list(extension.commands.map((command) => `/${command}`))}</Part>

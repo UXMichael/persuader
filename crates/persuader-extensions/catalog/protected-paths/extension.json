@@ -1,0 +1,16 @@
+{
+  "name": "protected-paths",
+  "version": "1.0.0",
+  "description": "Keeps the agent from changing certain files, such as .env files and keys. Add your own in protected-paths.txt, one pattern per line, in .persuader/ of a project or in the data folder of this extension. Commands you approve can still change them.",
+  "author": "persuader",
+  "requires": "Node.js 18 or later",
+  "hooks": {
+    "before_tool": [
+      {
+        "tools": ["edit_file", "write_file"],
+        "command": "node",
+        "args": ["${PERSUADER_EXTENSION_DIR}/guard.js"]
+      }
+    ]
+  }
+}

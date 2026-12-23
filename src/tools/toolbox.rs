@@ -4,6 +4,7 @@ use super::builtin::{self, Approval};
 use super::approvals::{Approvals, CommandRule, Rule};
 use super::builtin::command::COMMAND_TOOL;
 use super::builtin::edit::Edit;
+use super::hooks::{Checked, Hooks};
 use super::{
     About, DenyTools, Question, TOOL_DECLINED, ToolApprover, ToolContext, ToolExecutor,
 };
@@ -28,6 +29,8 @@ pub struct Toolbox {
     pub approver: Box<dyn ToolApprover>,
     /// The user's rules, which come before the approver.
     pub approvals: Arc<Approvals>,
+    /// The programs of extensions that check calls, see [`Self::check`].
+    pub hooks: Arc<Hooks>,
     /// The other agents of the team (`team_ask`), in team mode.
     pub team: Option<crate::team::TeamLink>,
 }
@@ -38,6 +41,7 @@ impl Default for Toolbox {
             mcp: None,
             approver: Box::new(DenyTools),
             approvals: Arc::default(),
+            hooks: Arc::default(),
             team: None,
         }
     }
@@ -95,7 +99,24 @@ impl Toolbox {
         builtin::find(name).is_none_or(|tool| tool.unbounded_output())
     }
 
-    /// Runs `call` and returns the result text for the model. Errors,
+    /// Lets the hooks see `call` before anything else happens with it, so that the
+    /// user is asked about what really runs. A call that the rules forbid anyway
+    /// is none of their business.
+    pub async fn check(&self, call: &ToolCallRequest) -> Checked {
+        let name = self.display_name(&call.name);
+        if self.approvals.hides(&name) {
+            return Checked::unchanged(call);
+        }
+        self.hooks.before(&name, call).await
+    }
+
+    /// The result of `call` as the hooks let the model and the user see it.
+    pub async fn filter_result(&self, call: &ToolCallRequest, result: String) -> String {
+        let name = self.display_name(&call.name);
+        self.hooks.after(&name, call, result).await
+    }
+
+    /// Runs `call`, which [`Self::check`] has let through, and returns the result text for the model. Errors,
     /// unknown tools and declined calls are reported as text as well.
     pub async fn call(&self, context: &ToolContext<'_>, call: &ToolCallRequest) -> String {
         let name = self.display_name(&call.name);

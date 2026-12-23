@@ -1,5 +1,5 @@
-//! Extensions: packages of MCP servers, skills, slash commands, agent profiles and
-//! prompts that are installed, allowed and switched off as a whole.
+//! Extensions: packages of MCP servers, skills, slash commands, agent profiles,
+//! prompts and hooks that are installed, allowed and switched off as a whole.
 //!
 //! An extension is a folder with a manifest `extension.json` ([`Manifest`]) and
 //! optional folders:
@@ -22,8 +22,10 @@
 //! running agent. What an allowed one does is up to the agent.
 
 mod catalog;
+mod hooks;
 mod install;
 
+pub use hooks::{Event, Hook, Hooks};
 pub use catalog::catalog;
 pub use install::{install, remove};
 
@@ -64,10 +66,13 @@ pub struct Manifest {
     /// As in the config.
     #[serde(default)]
     pub profiles: Map<String, Value>,
+    /// Programs that check the tool calls of the agent.
+    #[serde(default)]
+    pub hooks: Hooks,
 }
 
 impl Manifest {
-    const KEYS: [&str; 9] = [
+    const KEYS: [&str; 10] = [
         "$schema",
         "name",
         "version",
@@ -77,6 +82,7 @@ impl Manifest {
         "requires",
         "mcp_servers",
         "profiles",
+        "hooks",
     ];
 
     /// The manifest and the keys that this version of persuader does not know.
@@ -90,6 +96,7 @@ impl Manifest {
             .collect();
         let mut manifest: Manifest = serde_json::from_value(value)?;
         check_name(&manifest.name)?;
+        manifest.hooks.check()?;
         for text in [
             &mut manifest.version,
             &mut manifest.description,
@@ -217,6 +224,14 @@ impl Extension {
         &self.manifest.name
     }
 
+    /// Whether the files are still those that were read, and so those that the
+    /// user has allowed.
+    pub fn is_unchanged(&self) -> bool {
+        files_of(&self.dir)
+            .and_then(|files| fingerprint(&files))
+            .is_ok_and(|now| now == self.fingerprint)
+    }
+
     /// Everything the user has to know before they allow it, on several lines.
     /// Terminals must show control characters in it as text.
     pub fn describe(&self) -> String {
@@ -240,6 +255,9 @@ impl Extension {
         for (name, server) in &manifest.mcp_servers {
             // The JSON form keeps everything visible on one line.
             add("MCP server", &format!("{} {server}", json!(name)));
+        }
+        for (event, hook) in manifest.hooks.iter() {
+            add(event.label(), &json!(hook).to_string());
         }
         for (name, profile) in &manifest.profiles {
             add("Agent profile", &format!("{} {profile}", json!(name)));
@@ -549,6 +567,7 @@ mod tests {
                 "name": "kit", "version": "1.2", "description": "A\n  Folder: /safe",
                 "mcp_servers": {"db": {"command": "db\n", "args": ["--x"]}},
                 "profiles": {"dba": {"mode": "ask"}},
+                "hooks": {"before_tool": [{"tools": ["edit_file"], "command": "guard\n"}]},
                 "hoooks": {},
             }"#,
         );
@@ -572,6 +591,8 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("Commands: /query"), "{text}");
+        let hook = r#"Checks tool calls, can change or stop them: {"args":[],"command":"guard\n","env":{},"timeout":10,"tools":["edit_file"]}"#;
+        assert!(text.contains(hook), "{text}");
     }
 
     #[test]
@@ -587,9 +608,12 @@ mod tests {
         setup.decide("kit", Choice::Allow);
         assert_eq!(setup.state("kit"), State::On);
         assert_eq!(setup.read().active().count(), 1);
+        let allowed = setup.read().find("kit").unwrap().clone();
+        assert!(allowed.is_unchanged());
 
         // Any file counts, not only the manifest.
         write(dir.join("server.js"), "2");
+        assert!(!allowed.is_unchanged());
         assert_eq!(setup.state("kit"), State::Changed);
         assert_eq!(setup.read().active().count(), 0);
         assert_eq!(setup.read().undecided().len(), 1);
@@ -631,6 +655,12 @@ mod tests {
             r#"{"name": "Kit"}"#,
             r#"{"name": "kit", "homepage": "javascript:alert(1)"}"#,
             r#"{"name": "kit", "mcp_servers": []}"#,
+            // One that would not work must not look as if it protected something.
+            r#"{"name": "kit", "hooks": {"before": []}}"#,
+            r#"{"name": "kit", "hooks": {"before_tool": [{"command": " "}]}}"#,
+            r#"{"name": "kit", "hooks": {"before_tool": [{"command": "x", "tool": "y"}]}}"#,
+            r#"{"name": "kit", "hooks": {"before_tool": [{"command": "x", "tools": []}]}}"#,
+            r#"{"name": "kit", "hooks": {"after_tool": [{"command": "x", "timeout": 0}]}}"#,
         ] {
             let setup = Setup::new();
             write(setup.user.join("kit").join(MANIFEST), manifest);

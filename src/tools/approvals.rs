@@ -188,7 +188,7 @@ fn stricter(a: Option<Rule>, b: Option<Rule>) -> Option<Rule> {
 }
 
 /// Whether `pattern` matches the whole `text`; `*` stands for any characters.
-fn glob(pattern: &str, text: &str) -> bool {
+pub(super) fn glob(pattern: &str, text: &str) -> bool {
     let mut pieces = pattern.split('*');
     let first = pieces.next().unwrap_or_default();
     let Some(mut rest) = text.strip_prefix(first) else {

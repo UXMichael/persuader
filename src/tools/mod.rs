@@ -21,10 +21,12 @@
 //!   the [`ToolApprover`].
 //!
 //! The user's rules ([`approvals`]) come before the approver: they can let a
-//! call run without a question or refuse it.
+//! call run without a question or refuse it. Before all of this come the
+//! [`hooks`] of extensions, which can change or stop a call but not approve it.
 
 pub mod approvals;
 pub mod builtin;
+pub mod hooks;
 mod toolbox;
 
 pub use toolbox::{Decision, Toolbox};

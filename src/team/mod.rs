@@ -49,6 +49,7 @@ use crate::llm::{LlmBackend, ProviderBackend, ToolCallRequest, ToolSpec};
 use crate::profiles::{Mode, Profile};
 use crate::prompts::{SUBAGENT, TEAM_LEAD, TEAM_MEMBER, TEAM_REQUEST};
 use crate::tools::approvals::Approvals;
+use crate::tools::hooks::Hooks;
 use crate::tools::{DenyTools, Question, ToolApprover, ToolExecutor};
 
 /// The tool an agent uses to ask another agent of the team.
@@ -678,10 +679,12 @@ fn shorten(text: &str) -> String {
     }
 }
 
-/// The external tools and the approver of the lead, shared with the members.
+/// The external tools, the approver and the hooks of the lead, shared with the members.
 struct Shared {
     tools: Option<Arc<dyn ToolExecutor>>,
     approver: Arc<dyn ToolApprover>,
+    /// A guard must not end where another agent does the work.
+    hooks: Arc<Hooks>,
 }
 
 impl Shared {
@@ -691,6 +694,7 @@ impl Shared {
         let shared = Self {
             tools: lead.tools.mcp.take().map(Arc::from),
             approver: Arc::from(approver),
+            hooks: Arc::clone(&lead.tools.hooks),
         };
         shared.give(lead);
         shared
@@ -702,6 +706,7 @@ impl Shared {
             .clone()
             .map(|tools| Box::new(SharedTools(tools)) as Box<dyn ToolExecutor>);
         coder.tools.approver = Box::new(SharedApprover(Arc::clone(&self.approver)));
+        coder.tools.hooks = Arc::clone(&self.hooks);
     }
 
     /// An agent that works next to `lead`, with a chat history of its own.

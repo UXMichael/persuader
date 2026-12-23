@@ -145,7 +145,7 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       documents (.persuader/docs/, user docs/; `/docs`); per-turn excerpts and
                       repo map boost, `semantic_search` tool; vectors in the state dir
 src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
-                      the lead's MCP tools/approver/observer, the `team_ask` tool (no approval);
+                      the lead's MCP tools/approver/hooks/observer, the `team_ask` tool (no approval);
                       agent profiles with `subagent` as members when there is no team;
                       tests in tests.rs
 src/tools/            Toolbox (toolbox.rs) = built-in tools (approval only where
@@ -153,6 +153,8 @@ src/tools/            Toolbox (toolbox.rs) = built-in tools (approval only where
                       + team_ask (team mode, no approval) + external ToolExecutor (MCP, approval)
                       approvals.rs: the user's rules (config `approvals`), which come before the
                       approver; per file, because a project config may only make them stricter
+                      hooks.rs: programs of extensions that check calls (`Toolbox::check`, before the
+                      rules) and results (`filter_result`), and edits in replies (`checked_changes`)
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(): offload.rs
                       (read_offloaded_context), memory.rs (memory_read/memory_search), rag.rs
                       (semantic_search), skill.rs (skill), lsp.rs (lsp_* tools), files.rs (read_file,
@@ -176,8 +178,8 @@ src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags +
                       ABAP via a statement scanner (map/abap.rs)
 src/profiles.rs       agent profiles (config `profiles`, `agent-profile`): model, mode, prompt and rules on
                       top of `approvals`; the chat's profile is `Coder::profiles`, changed by `choose`
-src/extensions.rs     what an allowed extension adds to a session (servers, skills, commands, profiles),
-                      `/extensions`; its prompts are read in main.rs
+src/extensions.rs     what an allowed extension adds to a session (servers, skills, commands, profiles,
+                      hooks), `/extensions`; its prompts are read in main.rs
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/utils.rs          small helpers (token estimate, fences, paths)
@@ -274,6 +276,9 @@ DEVELOP.md            longer build/run/debug guide for humans
 - An extension has no effect before the user has allowed exactly its files (fingerprint in
   `crates/persuader-extensions`); neither `--yes-always`, brave mode nor anything inside the project may
   answer that question. Allowing one approves no tool calls, and its profiles are never trusted.
+- Hooks of extensions (`src/tools/hooks.rs`) can only stop or change a call: they run before the rules and the
+  question. A hook that fails blocks, and its files are compared before every run. Every way to call a tool or
+  to write an edit of the model must pass them, also in subagents.
 - Removing a worktree (`desktop/src-tauri/src/worktrees.rs`) must never lose uncommitted work without the
   user's confirmation: it needs the token of the state the user has seen.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;

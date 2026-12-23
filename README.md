@@ -934,8 +934,8 @@ name clash the personal skill wins, then the nearest one.
 
 ## Extensions
 
-An extension is a folder that bundles MCP servers, skills, slash commands, agent profiles and prompts, so
-that they are installed, allowed and switched off together. It is in `extensions/` next to the user config
+An extension is a folder that bundles MCP servers, skills, slash commands, agent profiles, prompts and hooks,
+so that they are installed, allowed and switched off together. It is in `extensions/` next to the user config
 (for all projects) or in `.persuader/extensions/` of a project, where you can commit it for everyone.
 
 ```
@@ -959,6 +959,11 @@ my-kit/
     },
     "profiles": {                           // as in the config
         "dba": { "prompt": "You review SQL.", "mode": "ask", "subagent": true }
+    },
+    "hooks": {                              // programs that check tool calls, see below
+        "before_tool": [
+            { "tools": ["edit_file", "write_file"], "command": "node", "args": ["${PERSUADER_EXTENSION_DIR}/guard.js"] }
+        ]
     }
 }
 ```
@@ -969,7 +974,8 @@ my-kit/
   answer holds for exactly these files: when one of them changes, persuader asks again. The choices are in
   `~/.persuader/extension-choices.json`, outside of the project.
 - **`/extensions`** lists them. `/extensions catalog` shows those that come with persuader (code review,
-  tests, release notes, a browser with Playwright, documentation with Context7), and
+  tests, release notes, a browser with Playwright, documentation with Context7, and two with hooks:
+  `protected-paths` keeps files from being changed, `redact-secrets` hides keys in results), and
   `/extensions install [--project] <source>` installs one from the catalog, a folder or a Git repository
   (`https://example.com/tools.git#folder/in/it`). Then `/extensions enable <name>` allows it, `disable`
   switches it off, `show` tells what it contains and `remove` deletes it. Changes apply to new sessions. The
@@ -988,6 +994,49 @@ my-kit/
 - Extensions of other programs, such as aider-desk, do not work here.
 
 `"extensions": false` turns all of them off.
+
+### Hooks
+
+A hook is a program that persuader starts before (`before_tool`) or after (`after_tool`) each tool call of the
+agent, also of subagents and team members. It can stop a call, change its arguments, or change and withhold
+its result.
+
+| Key       | Meaning                                                                                       |
+|-----------|-----------------------------------------------------------------------------------------------|
+| `tools`   | Names as in `approvals` (`edit_file`, `my-kit-db/*`); without it all tools                    |
+| `command` | The program. It is started without a shell and runs in the project                            |
+| `args`    | Its arguments; `${VAR}` works as for servers, and the same `PERSUADER_...` variables are set  |
+| `env`     | More environment variables                                                                    |
+| `timeout` | Seconds, 1 to 600 (default 10)                                                                |
+
+It gets one JSON object on its standard input:
+
+```json
+{ "event": "before_tool", "tool": "edit_file", "arguments": { "path": "a.txt" }, "project_dir": "/repo" }
+```
+
+`after_tool` also has `result`, the text for the model. The program ends with exit code 0 and writes nothing if
+all is well, or one JSON object to its standard output:
+
+| Answer                      | Effect                                                             |
+|-----------------------------|--------------------------------------------------------------------|
+| `{"block": "reason"}`       | The call does not run, or its result is withheld                   |
+| `{"arguments": { ... }}`    | `before_tool`: the call runs with these arguments instead          |
+| `{"result": "text"}`        | `after_tool`: the model and you see this result instead            |
+
+Exit code 2 blocks as well, with the error output as the reason.
+
+- **A hook never approves a call.** It runs before your rules and before the question, which then shows the
+  changed call.
+- **When a hook fails, the call is blocked:** if the program is missing, too slow, ends with another exit code
+  or gives an answer that persuader does not understand.
+- Edits that the model writes in its reply count as calls of `write_file` with the whole new content for
+  `before_tool`. A guard for files must therefore name `write_file`. There is no `after_tool` for them.
+- `after_tool` also runs when the call was declined or failed. Files in the chat, the repository map and
+  commands you run yourself do not pass through hooks.
+- The files of the extension are compared before every run. When they have changed since you allowed it, the
+  hook does not run and its calls are blocked until you have looked at them in a new session.
+- When a hook changes files itself, `/undo` does not know about it.
 
 ## Semantic search and documents
 

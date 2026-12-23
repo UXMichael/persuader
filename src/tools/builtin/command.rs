@@ -250,7 +250,7 @@ impl Output {
 
 /// Stops a process and all it started when dropped. Killing only the shell
 /// would leave e.g. the test run it started behind.
-struct ProcessTree(Option<u32>);
+pub(in crate::tools) struct ProcessTree(pub Option<u32>);
 
 impl Drop for ProcessTree {
     fn drop(&mut self) {

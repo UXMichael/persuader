@@ -22,6 +22,8 @@ const CATALOG: &[(&str, Files)] = entries! {
     "release-notes": ["extension.json", "commands/changelog.md", "commands/pr-description.md"],
     "playwright": ["extension.json"],
     "context7": ["extension.json"],
+    "protected-paths": ["extension.json", "guard.js"],
+    "redact-secrets": ["extension.json", "redact.js"],
 };
 
 /// The manifests of the catalog.

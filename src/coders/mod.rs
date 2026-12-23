@@ -34,6 +34,7 @@ use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
 use crate::tools::builtin::edit::{self, Edit};
 use crate::tools::builtin::todo::{self, TODO_TOOL, Todo, TodoList};
+use crate::tools::hooks::Checked;
 use crate::tools::{Decision, ToolContext, Toolbox};
 use crate::utils::{estimate_tokens, model_path, resolve_path};
 use similar::TextDiff;
@@ -745,7 +746,7 @@ impl Coder {
                 self.collect_shell_commands(&response.text);
                 return Ok(response.text);
             }
-            let changes = self.plan_changes(&response.text);
+            let changes = self.checked_changes(&response.text).await;
             // Diagnostics need written files: not in dry-run mode.
             let checked =
                 !self.dry_run && changes.as_ref().is_ok_and(|changes| !changes.is_empty());
@@ -1365,6 +1366,12 @@ impl Coder {
                             });
                         }
                     }
+                    let Checked {
+                        call,
+                        note,
+                        refused,
+                    } = self.tools.check(call).await;
+                    let call = &call;
                     let context = ToolContext {
                         offload: &self.offload,
                         lsp: self.lsp.as_deref(),
@@ -1384,12 +1391,24 @@ impl Coder {
                         Some(observer) => observer.tool_call(call, &title),
                         None => terminal::show_call(call, &title),
                     }
-                    let output =
-                        if edit::is_edit(&call.name) && context.agent_tools && context.can_edit {
+                    let output = if let Some(refused) = refused {
+                        refused
+                    } else {
+                        let output = if edit::is_edit(&call.name)
+                            && context.agent_tools
+                            && context.can_edit
+                        {
                             self.edit_with_tool(call).await
                         } else {
                             self.tools.call(&context, call).await
                         };
+                        // Before it is shown or offloaded to a file.
+                        let output = self.tools.filter_result(call, output).await;
+                        match note {
+                            Some(note) => format!("{note}\n\n{output}"),
+                            None => output,
+                        }
+                    };
                     match &self.observer {
                         _ if is_todos => self.show_todos(),
                         Some(observer) => observer.tool_result(call, &output),
@@ -1436,7 +1455,7 @@ impl Coder {
             return None;
         }
         let request = self.last_request();
-        let result = match self.plan_changes(text) {
+        let result = match self.checked_changes(text).await {
             Ok(changes) if changes.is_empty() => return None,
             Ok(changes) => {
                 self.commit_tool_edits().await;
@@ -1560,6 +1579,27 @@ impl Coder {
         (self.model.context_window * 3 / 4)
             .saturating_sub(used)
             .max(MIN_TOOL_RESULT_TOKENS)
+    }
+
+    /// The edits of a reply after the hooks have seen them: for these each is a
+    /// call of `write_file`, or a guard for files could be passed by.
+    async fn checked_changes(&mut self, response: &str) -> Result<HashMap<PathBuf, String>> {
+        let mut changes = self.plan_changes(response)?;
+        if self.tools.hooks.is_empty() {
+            return Ok(changes);
+        }
+        for (path, content) in &mut changes {
+            let shown = model_path(path.strip_prefix(&self.root).unwrap_or(path));
+            let checked = self.tools.hooks.before_edit(&shown, content).await;
+            match checked {
+                Ok(new) => *content = new,
+                Err(reason) => {
+                    self.notices.push(format!("{shown} was not changed: {reason}"));
+                    return Err(anyhow!("{shown}: {reason}"));
+                }
+            }
+        }
+        Ok(changes)
     }
 
     /// Parses the edits of a reply into the new content of each file.
