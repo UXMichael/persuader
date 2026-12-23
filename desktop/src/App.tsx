@@ -1,3 +1,4 @@
+import { Badge, Button, Input, NavBar, Notice, Segment, SideNav } from "@uxmichael/glut";
 import logo from "../app-icon.svg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentBar, useAgent } from "./agent";
@@ -29,7 +30,6 @@ import { KnowledgeView } from "./KnowledgeView";
 import { addressesOf } from "./providers";
 import { sections } from "./sections";
 import { NoProject, projectState, Setup } from "./Setup";
-import { Button, Notice } from "./ui";
 
 const LABELS: Record<LayerId, string> = {
   user: "User config",
@@ -210,43 +210,33 @@ export function App() {
 
   return (
     <div className="app g-root">
-      <header className="g-nav">
-        <span className="g-nav__brand">persuader</span>
-        {project && !settingUp && (
-          <nav className="g-nav__links" aria-label="Main">
-            <button
-              type="button"
-              className="g-nav__link"
-              aria-current={chatting ? "page" : undefined}
-              onClick={() => setView("chat")}
-            >
-              Chat
-            </button>
-            <button
-              type="button"
-              className="g-nav__link"
-              aria-current={view === "knowledge" ? "page" : undefined}
-              onClick={() => setView("knowledge")}
-            >
-              Knowledge
-            </button>
-            <button
-              type="button"
-              className="g-nav__link"
-              aria-current={configuring ? "page" : undefined}
-              onClick={() => setView("settings")}
-            >
-              Settings{dirty && " (unsaved)"}
-            </button>
-          </nav>
-        )}
+      <NavBar
+        brand={
+          <>
+            <img className="brand-mark" src={logo} alt="" width={28} height={28} />
+            persuader
+          </>
+        }
+        label="Main"
+        items={
+          project && !settingUp
+            ? [
+                { value: "chat", label: "Chat" },
+                { value: "knowledge", label: "Knowledge" },
+                { value: "settings", label: `Settings${dirty ? " (unsaved)" : ""}` },
+              ]
+            : []
+        }
+        value={view}
+        onChange={setView}
+      >
         <div className="project">
           <span className="project-path" title={project ?? undefined}>
             {project ? <bdi>{project}</bdi> : "No project open"}
           </span>
-          {state === "configured" && <span className="g-badge g-badge--ok">Project</span>}
-          {state === "repository" && <span className="g-badge g-badge--warn">Not set up</span>}
-          {state === "folder" && <span className="g-badge">No Git repository</span>}
+          {state === "configured" && <Badge tone="ok">Project</Badge>}
+          {state === "repository" && <Badge tone="warn">Not set up</Badge>}
+          {state === "folder" && <Badge>No Git repository</Badge>}
           {state === "repository" && !settingUp && (
             <Button small onClick={startSetup}>
               Set up project
@@ -264,7 +254,7 @@ export function App() {
             </Button>
           )}
         </div>
-      </header>
+      </NavBar>
       {project && !(settingUp && agent.status.state === "stopped") && (
         <AgentBar
           agent={agent}
@@ -305,19 +295,15 @@ export function App() {
       )}
       {configuring && (
         <div className="layers">
-          <div className="g-segment" role="group" aria-label="Config file">
-          {layers.map((other) => (
-            <button
-              type="button"
-              key={other.id}
-              aria-pressed={other === layer}
-              onClick={() => setLayerId(other.id)}
-            >
-              {LABELS[other.id]}
-              {changesOf(other, drafts).length > 0 && " (unsaved)"}
-            </button>
-          ))}
-          </div>
+          <Segment
+            label="Config file"
+            options={layers.map((other) => ({
+              value: other.id,
+              label: `${LABELS[other.id]}${changesOf(other, drafts).length > 0 ? " (unsaved)" : ""}`,
+            }))}
+            value={layer?.id ?? layerId}
+            onChange={setLayerId}
+          />
         </div>
       )}
       {configuring && layer && snapshot && (
@@ -412,30 +398,21 @@ function Editor(props: {
     <>
       <div className="settings">
         <nav aria-label="Settings">
-          <input
+          <Input
             type="search"
-            className="g-input"
             aria-label="Search settings"
             placeholder="Search settings"
             value={query}
             onChange={(event) => props.onQuery(event.target.value)}
           />
-          <ul className="g-sidenav">
-            {sections.map(({ title }, position) => (
-              <li key={title}>
-                <button
-                  type="button"
-                  aria-current={query === "" && position === section ? "page" : undefined}
-                  onClick={() => {
-                    props.onQuery("");
-                    props.onSection(position);
-                  }}
-                >
-                  {title}
-                </button>
-              </li>
-            ))}
-          </ul>
+          <SideNav
+            items={sections.map(({ title }, position) => ({ value: position, label: title }))}
+            value={query === "" ? section : null}
+            onChange={(position) => {
+              props.onQuery("");
+              props.onSection(position);
+            }}
+          />
         </nav>
         <main key={query === "" ? section : "search"}>
           <h2 className="title-2">{query === "" ? sections[section]?.title : "Search results"}</h2>

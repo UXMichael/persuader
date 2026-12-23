@@ -1,0 +1,7 @@
+# JavaScript packages of this repository; `pnpm install` works from any of them.
+packages:
+  - desktop
+  - packages/*
+# esbuild finds its binary without its install script.
+ignoredBuiltDependencies:
+  - esbuild

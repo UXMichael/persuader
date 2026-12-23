@@ -1,8 +1,6 @@
-// A text field that filters a list while typing (`g-typeahead` of the design
-// system). Only entries of the list can be chosen; other text is dropped.
 import { useEffect, useRef, useState } from "react";
 
-export interface Option {
+export interface TypeaheadOption {
   value: string;
   label: string;
   /** More text to find it by, shown next to the label. */
@@ -15,7 +13,7 @@ export interface Option {
 const MAX_SHOWN = 200;
 
 /** The options that contain all words, those starting with the text first. */
-export function matching(options: Option[], query: string): Option[] {
+export function matchingOptions(options: TypeaheadOption[], query: string): TypeaheadOption[] {
   const text = query.trim().toLowerCase();
   if (text === "") return options;
   const words = text.split(/\s+/);
@@ -23,25 +21,46 @@ export function matching(options: Option[], query: string): Option[] {
     const all = `${label} ${detail ?? ""}`.toLowerCase();
     return words.every((word) => all.includes(word));
   });
-  const first = ({ label, detail }: Option) =>
+  const first = ({ label, detail }: TypeaheadOption) =>
     label.toLowerCase().startsWith(text) || detail?.toLowerCase().startsWith(text);
   return [...found.filter(first), ...found.filter((option) => !first(option))];
 }
 
-export function Typeahead(props: {
+export interface TypeaheadLabels {
+  noMatch: string;
+  /** Below a list that is cut off, with the number of entries left out. */
+  more: (count: number) => string;
+}
+
+const LABELS: TypeaheadLabels = {
+  noMatch: "No match",
+  more: (count) => `${count} more, type to narrow the list`,
+};
+
+export interface TypeaheadProps {
+  /** For the label of the field. */
   id: string;
   /** Without options any text can be typed. */
-  options: Option[] | null;
+  options: TypeaheadOption[] | null;
   /** The chosen option's value, or the text without options. */
   value: string;
   /** Shown for a value that is no option. */
   text?: string;
   placeholder?: string;
+  /** The id of a hint. */
   describedBy?: string;
   onFocus?: () => void;
   onChange: (value: string) => void;
-}) {
+  labels?: Partial<TypeaheadLabels>;
+}
+
+/**
+ * A text field that filters a list while typing. Only entries of the list can
+ * be chosen; other text is dropped.
+ */
+export function Typeahead(props: TypeaheadProps) {
   const { id, options, value, placeholder, describedBy, onChange } = props;
+  const labels = { ...LABELS, ...props.labels };
   // The typed text, null while the chosen value is shown.
   const [query, setQuery] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -49,7 +68,7 @@ export function Typeahead(props: {
   const list = useRef<HTMLUListElement>(null);
 
   const shown = options?.find((option) => option.value === value)?.label ?? props.text ?? value;
-  const matches = options ? matching(options, query ?? "") : [];
+  const matches = options ? matchingOptions(options, query ?? "") : [];
   const visible = matches.slice(0, MAX_SHOWN);
   const expanded = open && options !== null;
 
@@ -66,7 +85,7 @@ export function Typeahead(props: {
     setOpen(false);
     setQuery(null);
   };
-  const choose = (option: Option | undefined) => {
+  const choose = (option: TypeaheadOption | undefined) => {
     if (!option || option.problem) return;
     close();
     if (option.value !== value) onChange(option.value);
@@ -149,11 +168,9 @@ export function Typeahead(props: {
               </li>
             ))}
           </ul>
-          {matches.length === 0 && <p className="g-typeahead__note">No match</p>}
+          {matches.length === 0 && <p className="g-typeahead__note">{labels.noMatch}</p>}
           {matches.length > MAX_SHOWN && (
-            <p className="g-typeahead__note">
-              {matches.length - MAX_SHOWN} more, type to narrow the list
-            </p>
+            <p className="g-typeahead__note">{labels.more(matches.length - MAX_SHOWN)}</p>
           )}
         </div>
       )}

@@ -109,6 +109,11 @@ const go = (name: string | RegExp) => user.click(screen.getByRole("button", { na
 const field = (path: string) =>
   within(document.querySelector<HTMLElement>(`[data-path="${path}"]`)!);
 
+test("the header shows the logo", async () => {
+  await open([layer("user", {})]);
+  expect(screen.getByText("persuader").querySelector("img")).toBeTruthy();
+});
+
 test("saves only the changed keys to the selected file", async () => {
   await open([layer("user", { llm: { model: "a", max_retries: 3 } }), layer("project", {})]);
   await go("Project config");

@@ -1,0 +1,108 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  Button,
+  Field,
+  Input,
+  matchingOptions,
+  NavBar,
+  Segment,
+  SidePanel,
+  Stepper,
+  Typeahead,
+} from "../index.ts";
+
+afterEach(cleanup);
+const user = userEvent.setup();
+const byName = (name: string) => screen.getByRole("button", { name });
+
+test("a button submits a form only on request", () => {
+  render(<Button>Go</Button>);
+  expect(byName("Go").getAttribute("type")).toBe("button");
+});
+
+test("an error replaces the hint and belongs to the control", () => {
+  const field = (error?: string) => (
+    <Field label="Port" hint="From 1" error={error}>
+      {(control) => <Input {...control} />}
+    </Field>
+  );
+  const { rerender } = render(field());
+  const input = screen.getByLabelText("Port");
+  const description = () => document.getElementById(input.getAttribute("aria-describedby")!);
+  expect(description()?.textContent).toBe("From 1");
+  expect(input.hasAttribute("aria-invalid")).toBe(false);
+  rerender(field("No number"));
+  expect(description()?.textContent).toBe("No number");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+});
+
+test("segment and navigation report the chosen value", async () => {
+  const choose = vi.fn();
+  const items = [
+    { value: 1, label: "One" },
+    { value: 2, label: "Two" },
+  ];
+  const { unmount } = render(<Segment label="View" options={items} value={1} onChange={choose} />);
+  expect(byName("One").getAttribute("aria-pressed")).toBe("true");
+  await user.click(byName("Two"));
+  expect(choose).toHaveBeenLastCalledWith(2);
+  unmount();
+
+  const more = [...items, { value: 3, label: "Three", href: "#three" }];
+  render(<NavBar brand="App" label="Main" items={more} value={3} onChange={choose} />);
+  expect(screen.getByRole("link", { name: "Three" }).getAttribute("aria-current")).toBe("page");
+  await user.click(byName("One"));
+  expect(choose).toHaveBeenLastCalledWith(1);
+});
+
+test("the stepper only goes back", async () => {
+  const select = vi.fn();
+  render(<Stepper steps={["A", "B", "C"]} current={1} onSelect={select} />);
+  const [first, second, third] = screen.getAllByRole<HTMLButtonElement>("button");
+  expect(second!.getAttribute("aria-current")).toBe("step");
+  expect(third!.disabled).toBe(true);
+  await user.click(first!);
+  expect(select).toHaveBeenCalledWith(0);
+});
+
+test("a collapsed side panel keeps its content and takes other labels", async () => {
+  const toggle = vi.fn();
+  render(
+    <SidePanel title="Projekt" collapsed onToggle={toggle} labels={{ toggle: "Seitenleiste" }}>
+      <input defaultValue="kept" />
+    </SidePanel>,
+  );
+  const button = byName("Seitenleiste");
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  const body = document.getElementById(button.getAttribute("aria-controls")!)!;
+  expect(body.hidden).toBe(true);
+  expect(body.querySelector("input")!.value).toBe("kept");
+  await user.click(button);
+  expect(toggle).toHaveBeenCalled();
+});
+
+test("options that start with the text come first", () => {
+  const options = ["my gpt", "gpt-4", "llama"].map((label) => ({ value: label, label }));
+  expect(matchingOptions(options, "gpt").map(({ label }) => label)).toEqual(["gpt-4", "my gpt"]);
+});
+
+test("the typeahead keeps the old value for unknown text", async () => {
+  const change = vi.fn();
+  render(
+    <Typeahead
+      id="t"
+      options={[{ value: "a", label: "Alpha" }]}
+      value="a"
+      onChange={change}
+      labels={{ noMatch: "Kein Treffer" }}
+    />,
+  );
+  const input = screen.getByRole<HTMLInputElement>("combobox");
+  await user.type(input, "zzz");
+  expect(screen.getByText("Kein Treffer")).toBeTruthy();
+  await user.tab();
+  expect(input.value).toBe("Alpha");
+  expect(change).not.toHaveBeenCalled();
+});

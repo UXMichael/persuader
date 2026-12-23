@@ -1,8 +1,8 @@
 // Form fields generated from the config schema. A field edits the value one
 // config file sets; `undefined` means the file does not set it and the value of
 // a lower layer or the default applies.
+import { Button, Disclosure, Input, Select, Textarea } from "@uxmichael/glut";
 import { createContext, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import { Button } from "./ui";
 import { ModelFields } from "./model";
 import {
   describe,
@@ -271,8 +271,7 @@ function Choice(props: {
   const selected = options.findIndex(([option]) => option === value);
   const inherited = fallback === undefined ? "Not set" : `Not set (${show(fallback)})`;
   return (
-    <select
-      className="g-select"
+    <Select
       id={id}
       aria-describedby={`${id}-description`}
       value={value === undefined ? "" : selected}
@@ -288,7 +287,7 @@ function Choice(props: {
         </option>
       ))}
       {value !== undefined && selected < 0 && <option value={-1}>{show(value)} (invalid)</option>}
-    </select>
+    </Select>
   );
 }
 
@@ -308,10 +307,10 @@ function NumberInput(props: {
   };
   const [text, setText] = useSyncedText(value, show, parse);
   return (
-    <input
+    <Input
       id={id}
       aria-describedby={`${id}-description`}
-      className="g-input number"
+      className="number"
       inputMode="decimal"
       autoComplete="off"
       placeholder={hint}
@@ -343,7 +342,6 @@ function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & {
   const text = show(value);
   const common = {
     id,
-    className: "g-input",
     "aria-describedby": `${id}-description`,
     placeholder: hint,
     value: text,
@@ -351,9 +349,8 @@ function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & {
   };
   if (/(^|-)prompt$/.test(name) || text.includes("\n")) {
     return (
-      <textarea
+      <Textarea
         {...common}
-        className="g-input g-textarea"
         rows={4}
         onChange={(event) => onChange(event.target.value || undefined)}
       />
@@ -361,7 +358,7 @@ function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & {
   }
   return (
     <div className="row">
-      <input
+      <Input
         {...common}
         type={secret && !revealed ? "password" : "text"}
         autoComplete="off"
@@ -391,8 +388,7 @@ function ListInput(props: {
   const format = (value: Json | undefined) => (Array.isArray(value) ? value.join("\n") : show(value));
   const [text, setText] = useSyncedText(list, format, parse);
   return (
-    <textarea
-      className="g-input g-textarea"
+    <Textarea
       id={id}
       aria-describedby={`${id}-description`}
       rows={Math.min(8, Math.max(2, text.split("\n").length))}
@@ -426,11 +422,11 @@ function JsonInput({ id, path, value, fallback, onChange }: ControlProps) {
   }, [path, error, reportInvalid]);
   return (
     <>
-      <textarea
+      <Textarea
+        code
         id={id}
         aria-describedby={`${id}-description`}
         aria-invalid={error !== null}
-        className="g-input g-textarea g-code-input"
         rows={Math.min(14, Math.max(3, text.split("\n").length))}
         placeholder={format(fallback) || "JSON"}
         spellCheck={false}
@@ -506,8 +502,7 @@ function AddEntry({ taken, label, onAdd }: { taken: string[]; label: string; onA
   };
   return (
     <div className="row add">
-      <input
-        className="g-input"
+      <Input
         aria-label={label}
         placeholder={label}
         value={name}
@@ -566,10 +561,12 @@ function ObjectMap({ path, node, value, lower, upper, onChange }: ControlProps) 
     <div className="entries">
       <Inherited names={inheritedNames(lower, entries)} onOverride={add} />
       {Object.entries(entries).map(([name, item]) => (
-        <details className="g-disclosure" key={name} open={name === added || undefined}>
-          <summary>
-            <strong>{name}</strong>
-          </summary>
+        <Disclosure
+          bare
+          key={name}
+          open={name === added || undefined}
+          summary={<strong>{name}</strong>}
+        >
           <Properties
             {...{ id: "", kind: "object", fallback: undefined, secret: false }}
             name={name}
@@ -586,7 +583,7 @@ function ObjectMap({ path, node, value, lower, upper, onChange }: ControlProps) 
           >
             Remove {name}
           </Button>
-        </details>
+        </Disclosure>
       ))}
       <AddEntry label="New name" taken={Object.keys(entries)} onAdd={add} />
     </div>
@@ -607,10 +604,12 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
       )}
       {items.map((item, index) => (
         // The entries have no identity but their position.
-        <details className="g-disclosure" key={index} open>
-          <summary>
-            <strong>{(isObject(item) && show(item.name)) || `Entry ${index + 1}`}</strong>
-          </summary>
+        <Disclosure
+          bare
+          key={index}
+          open
+          summary={<strong>{(isObject(item) && show(item.name)) || `Entry ${index + 1}`}</strong>}
+        >
           <Properties
             {...{ id: "", kind: "object", fallback: undefined, secret: false }}
             name={String(index + 1)}
@@ -627,7 +626,7 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
           >
             Remove entry {index + 1}
           </Button>
-        </details>
+        </Disclosure>
       ))}
       <Button onClick={() => update([...items, {}])}>
         Add entry
@@ -645,8 +644,7 @@ function StringMap({ value, lower, onChange }: ControlProps) {
       {Object.entries(entries).map(([name, item]) => (
         <div className="row pair" key={name}>
           <span className="pair-name">{name}</span>
-          <input
-            className="g-input"
+          <Input
             aria-label={name}
             type={mayBeSecret(name) ? "password" : "text"}
             autoComplete="off"
@@ -674,8 +672,7 @@ function BooleanOrObject(props: ControlProps) {
   const inherited: ReactNode = fallback === undefined ? "Not set" : `Not set (${show(fallback)})`;
   return (
     <>
-      <select
-      className="g-select"
+      <Select
         id={id}
         aria-describedby={`${id}-description`}
         value={value === undefined ? "" : custom ? "custom" : String(value)}
@@ -688,7 +685,7 @@ function BooleanOrObject(props: ControlProps) {
         <option value="true">On</option>
         <option value="false">Off</option>
         <option value="custom">Custom</option>
-      </select>
+      </Select>
       {custom && details && (
         <Properties
           {...props}

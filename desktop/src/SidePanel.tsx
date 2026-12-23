@@ -1,21 +1,27 @@
 // The side panel. The files in the chat: the model sees their full text and
 // edits those that are not read-only. Below them the last change, to undo it,
 // and the stored chats of the project. It collapses to a narrow bar.
+import {
+  Button,
+  Checkbox,
+  Field,
+  FileActions,
+  FileList,
+  FileName,
+  FileOption,
+  Input,
+  SidePanel as Panel,
+  splitPath,
+} from "@uxmichael/glut";
 import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "./agent";
 import { chooseFiles, confirmDelete, projectFiles, type ChatFile } from "./api";
 import { visible } from "./chat";
-import { Button, PanelIcon } from "./ui";
 
 /** Most matches shown at once. */
 const MAX_MATCHES = 50;
 
 const number = new Intl.NumberFormat("en");
-
-function split(path: string): [folder: string, name: string] {
-  const end = path.lastIndexOf("/") + 1;
-  return [path.slice(0, end), path.slice(end)];
-}
 
 /** The paths that contain all words, those with a match in the name first. */
 export function search(paths: string[], query: string): string[] {
@@ -26,20 +32,15 @@ export function search(paths: string[], query: string): string[] {
   });
   if (words.length === 0) return matches;
   const inName = (path: string) => {
-    const name = split(path)[1].toLowerCase();
+    const name = splitPath(path)[1].toLowerCase();
     return words.some((word) => name.includes(word));
   };
   return [...matches.filter(inName), ...matches.filter((path) => !inName(path))];
 }
 
 function Path({ path }: { path: string }) {
-  const [folder, name] = split(path);
-  return (
-    <>
-      <span className="g-files__name">{visible(name)}</span>
-      {folder && <span className="g-files__path">{visible(folder)}</span>}
-    </>
-  );
+  const [folder, name] = splitPath(path);
+  return <FileName name={visible(name)} detail={visible(folder)} />;
 }
 
 function Picker({ agent, project, onDone }: { agent: Agent; project: string; onDone: () => void }) {
@@ -67,47 +68,48 @@ function Picker({ agent, project, onDone }: { agent: Agent; project: string; onD
 
   return (
     <div className="picker">
-      <div className="g-field">
-        <label htmlFor="file-search">Project files</label>
-        <input
-          id="file-search"
-          type="search"
-          className="g-input"
-          placeholder="Part of the path"
-          autoFocus
-          spellCheck={false}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") onDone();
-            if (event.key !== "Enter" || query.trim() === "" || !first || busy) return;
-            void addFiles([first], false);
-            setQuery("");
-          }}
-        />
-        <span className={error ? "g-error" : "g-hint"} role="status">
-          {error ??
-            (paths === null
-              ? "Loading…"
-              : matches.length === 0
-                ? "No matching file."
-                : matches.length > MAX_MATCHES
-                  ? `First ${MAX_MATCHES} of ${number.format(matches.length)} files. Enter adds the first match.`
-                  : "Enter adds the first match.")}
-        </span>
-      </div>
+      <Field
+        label="Project files"
+        live
+        error={error}
+        hint={
+          paths === null
+            ? "Loading…"
+            : matches.length === 0
+              ? "No matching file."
+              : matches.length > MAX_MATCHES
+                ? `First ${MAX_MATCHES} of ${number.format(matches.length)} files. Enter adds the first match.`
+                : "Enter adds the first match."
+        }
+      >
+        {(control) => (
+          <Input
+            {...control}
+            type="search"
+            placeholder="Part of the path"
+            autoFocus
+            spellCheck={false}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") onDone();
+              if (event.key !== "Enter" || query.trim() === "" || !first || busy) return;
+              void addFiles([first], false);
+              setQuery("");
+            }}
+          />
+        )}
+      </Field>
       <ul className="matches" aria-label="Matching files">
         {matches.slice(0, MAX_MATCHES).map((path) => (
           <li key={path}>
-            <button
-              type="button"
-              className="g-files__option"
+            <FileOption
               aria-label={`Add ${visible(path)}`}
               disabled={busy}
               onClick={() => void addFiles([path], false)}
             >
               <Path path={path} />
-            </button>
+            </FileOption>
           </li>
         ))}
       </ul>
@@ -136,21 +138,15 @@ function Entry({ file, agent }: { file: ChatFile; agent: Agent }) {
   return (
     <li>
       <Path path={path} />
-      <div className="g-files__row">
-        <span className="g-files__size">
-          {tokens === null ? "not readable" : `${number.format(tokens)} tokens`}
-        </span>
-        <label className="check">
-          <input
-            type="checkbox"
-            className="g-check"
-            aria-label={`${shown} is read-only`}
-            checked={readOnly}
-            disabled={agent.busy}
-            onChange={() => void agent.addFiles([path], !readOnly)}
-          />
+      <FileActions size={tokens === null ? "not readable" : `${number.format(tokens)} tokens`}>
+        <Checkbox
+          aria-label={`${shown} is read-only`}
+          checked={readOnly}
+          disabled={agent.busy}
+          onChange={() => void agent.addFiles([path], !readOnly)}
+        >
           Read-only
-        </label>
+        </Checkbox>
         <Button
           small
           variant="ghost"
@@ -160,7 +156,7 @@ function Entry({ file, agent }: { file: ChatFile; agent: Agent }) {
         >
           Remove
         </Button>
-      </div>
+      </FileActions>
     </li>
   );
 }
@@ -186,11 +182,11 @@ function Files({ agent, project }: { agent: Agent; project: string }) {
             {busy && " They can be changed after this answer."}
           </p>
           {files.length > 0 && (
-            <ul className="g-files">
+            <FileList>
               {files.map((file) => (
                 <Entry key={file.path} file={file} agent={agent} />
               ))}
-            </ul>
+            </FileList>
           )}
           {picking ? (
             <Picker agent={agent} project={project} onDone={() => setPicking(false)} />
@@ -212,13 +208,13 @@ function LastChange({ agent }: { agent: Agent }) {
     <section>
       <h2>Last change</h2>
       {change.commit && <p className="origin">{visible(change.commit.message)}</p>}
-      <ul className="g-files">
+      <FileList>
         {change.files.map((path) => (
           <li key={path}>
             <Path path={path} />
           </li>
         ))}
-      </ul>
+      </FileList>
       <Button
         small
         disabled={busy}
@@ -251,22 +247,14 @@ function Chats({ agent, project }: { agent: Agent; project: string }) {
         {busy && " That is possible after this answer."}
       </p>
       {shown.length > 0 && (
-        <ul className="g-files">
+        <FileList>
           {shown.map(({ sessionId, title, updatedAt }) => {
             const name = visible(title ?? "Untitled chat");
             return (
               <li key={sessionId} className="earlier">
-                <button
-                  type="button"
-                  className="g-files__option"
-                  disabled={busy}
-                  onClick={() => void start(project, sessionId)}
-                >
-                  <span className="g-files__name">{name}</span>
-                  {updatedAt && (
-                    <span className="g-files__path">{dates.format(new Date(updatedAt))}</span>
-                  )}
-                </button>
+                <FileOption disabled={busy} onClick={() => void start(project, sessionId)}>
+                  <FileName name={name} detail={updatedAt && dates.format(new Date(updatedAt))} />
+                </FileOption>
                 <Button
                   small
                   variant="ghost"
@@ -281,7 +269,7 @@ function Chats({ agent, project }: { agent: Agent; project: string }) {
               </li>
             );
           })}
-        </ul>
+        </FileList>
       )}
       <div className="row">
         <Button small disabled={busy || items.length === 0} onClick={() => void newChat(project)}>
@@ -310,28 +298,10 @@ export function SidePanel({ agent, project }: { agent: Agent; project: string })
   };
 
   return (
-    <aside className={collapsed ? "side side--collapsed" : "side"} aria-label="Project">
-      <div className="side-head">
-        {!collapsed && <span>Project</span>}
-        <Button
-          small
-          variant="ghost"
-          className="side-toggle"
-          aria-label="Side panel"
-          aria-expanded={!collapsed}
-          aria-controls="side-body"
-          title={collapsed ? "Expand side panel" : "Collapse side panel"}
-          onClick={toggle}
-        >
-          <PanelIcon collapsed={collapsed} />
-        </Button>
-      </div>
-      {/* Only hidden, so that an open file search keeps its text. */}
-      <div className="side-body" id="side-body" hidden={collapsed}>
-        <Files agent={agent} project={project} />
-        <LastChange agent={agent} />
-        <Chats agent={agent} project={project} />
-      </div>
-    </aside>
+    <Panel title="Project" collapsed={collapsed} onToggle={toggle}>
+      <Files agent={agent} project={project} />
+      <LastChange agent={agent} />
+      <Chats agent={agent} project={project} />
+    </Panel>
   );
 }

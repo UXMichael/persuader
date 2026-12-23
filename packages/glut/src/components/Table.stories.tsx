@@ -1,0 +1,60 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Badge } from "./Badge.tsx";
+import { DataTable, Table, type Column } from "./Table.tsx";
+
+interface Run {
+  id: number;
+  source: string;
+  rows: number;
+  done: boolean;
+}
+
+const columns: Column<Run>[] = [
+  { key: "source", header: "Source", cell: (run) => <code>{run.source}</code> },
+  { key: "rows", header: "Rows", numeric: true, cell: (run) => run.rows.toLocaleString("en") },
+  {
+    key: "state",
+    header: "State",
+    cell: (run) => <Badge tone={run.done ? "ok" : "info"}>{run.done ? "done" : "running"}</Badge>,
+  },
+];
+
+const meta = {
+  title: "Data/DataTable",
+  component: DataTable<Run>,
+  subcomponents: { Table },
+  args: {
+    label: "Imports",
+    columns,
+    rows: [
+      { id: 1, source: "12411-0001", rows: 264614, done: true },
+      { id: 2, source: "nrg_pc_204", rows: 8120, done: false },
+    ],
+    rowKey: (run) => run.id,
+    empty: "No imports yet.",
+  },
+} satisfies Meta<typeof DataTable<Run>>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Default: Story = {};
+export const Selected: Story = { args: { selected: 2 } };
+export const Empty: Story = { args: { rows: [] } };
+export const Properties: Story = {
+  render: () => (
+    <Table>
+      <tbody>
+        <tr>
+          <th scope="row">Folder</th>
+          <td>/home/me/project</td>
+        </tr>
+        <tr>
+          <th scope="row">Model</th>
+          <td>
+            <code>ollama/qwen3</code>
+          </td>
+        </tr>
+      </tbody>
+    </Table>
+  ),
+};

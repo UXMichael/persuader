@@ -109,6 +109,8 @@ cd desktop
 pnpm typecheck && pnpm test       # frontend
 pnpm build                        # needed once before the next line
 cargo test -p persuader-desktop   # its Rust side
+cd ../packages/glut
+pnpm typecheck && pnpm test       # component library
 ```
 
 ### Installer

@@ -1,10 +1,10 @@
 // Whether the open folder is a persuader project, and the form that turns a Git
 // repository into one. It writes nothing before the last step.
+import { Button, Radio, Stepper, Table } from "@uxmichael/glut";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Layer, LayerId, Snapshot } from "./api";
 import { isObject, problemsOf, schema, type JsonObject } from "./config";
 import { Field, Form } from "./fields";
-import { Button } from "./ui";
 
 /**
  * `configured`: the folder or its Git root has a config file; `repository`: a
@@ -124,31 +124,19 @@ export function Setup(props: {
       }}
     >
       <main>
-        <ol className="g-stepper">
-          {STEPS.map(({ title }, position) => (
-            <li key={title}>
-              <button
-                type="button"
-                className={position < index ? "done" : undefined}
-                aria-current={position === index ? "step" : undefined}
-                disabled={position > index || saving}
-                onClick={() => setIndex(position)}
-              >
-                <span className="g-stepper__mark">
-                  {position < index ? <Check /> : position + 1}
-                </span>
-                <span className="g-stepper__label">{title}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
+        <Stepper
+          steps={STEPS.map(({ title }) => title)}
+          current={index}
+          disabled={saving}
+          onSelect={setIndex}
+        />
         <h2 className="title-2" ref={heading} tabIndex={-1}>
           {step.heading}
         </h2>
         <p className="path">{step.intro}</p>
         {step === PROJECT && (
           <>
-            <table className="g-table">
+            <Table>
               <tbody>
                 <tr>
                   <th scope="row">Folder</th>
@@ -163,7 +151,7 @@ export function Setup(props: {
                   <td>{file?.path}</td>
                 </tr>
               </tbody>
-            </table>
+            </Table>
             {places.length > 1 && (
               <Places places={places} target={target} onChange={setTarget} />
             )}
@@ -231,16 +219,14 @@ function Places(props: {
     <fieldset className="targets">
       <legend>The config applies to</legend>
       {props.places.map(({ id }) => (
-        <label className="check" key={id}>
-          <input
-            type="radio"
-            className="g-check"
-            name="target"
-            checked={id === props.target}
-            onChange={() => props.onChange(id)}
-          />
+        <Radio
+          key={id}
+          name="target"
+          checked={id === props.target}
+          onChange={() => props.onChange(id)}
+        >
           {TARGETS[id]}
-        </label>
+        </Radio>
       ))}
     </fieldset>
   );
@@ -250,7 +236,7 @@ function Summary({ path, draft }: { path: string | undefined; draft: JsonObject 
   // In the order of the steps, however the user went through them.
   const keys = STEPS.flatMap((step) => step.keys).filter((key) => Object.hasOwn(draft, key));
   return (
-    <table className="g-table">
+    <Table>
       <tbody>
         <tr>
           <th scope="row">New config file</th>
@@ -269,7 +255,7 @@ function Summary({ path, draft }: { path: string | undefined; draft: JsonObject 
           <td>from your user config or the defaults</td>
         </tr>
       </tbody>
-    </table>
+    </Table>
   );
 }
 
@@ -291,17 +277,3 @@ export function NoProject({ onContinue }: { onContinue: () => void }) {
     </div>
   );
 }
-
-const Check = () => (
-  <svg
-    viewBox="0 0 20 20"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <path d="m4.5 10.5 3.5 3.5 7.5-8" />
-  </svg>
-);

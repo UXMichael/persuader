@@ -1030,6 +1030,7 @@ to be committed if you want to share the notes.
 
 ```
 desktop/           desktop app (Tauri, React), in development, see desktop/README.md
+packages/glut/     React components of the app, usable elsewhere, see packages/glut/README.md
 crates/persuader-config/  config files, shared with other frontends
   src/lib.rs       locations, loading and merging (also legacy TOML)
   src/jsonc.rs     JSON with comments and trailing commas

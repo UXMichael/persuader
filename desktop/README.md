@@ -61,9 +61,9 @@ cargo test -p persuader-desktop   # Rust side; needs dist/, so run `pnpm build` 
 pnpm bundle                    # installer with the CLI inside, in target/release/bundle/
 ```
 
-The look comes from the design system "Glut": `src/glut/tokens.css` and `src/glut/components.css` are
-copies of its `tokens.css` and `components/bundle.css` (without the `@import` of Google Fonts, the CSP
-forbids it). Change them there first and copy them here; `src/styles.css` only arranges the parts.
+Buttons, fields, navigation and the other building blocks come from the component library in
+[`packages/glut`](../packages/glut/README.md); `pnpm storybook` there shows them all. What is useful
+without persuader belongs there, `src/styles.css` only arranges the parts.
 The bundled fonts are under the SIL Open Font License, see `public/licenses/`.
 
 The logo is `app-icon.svg` (window header and favicon); after a change, `pnpm tauri icon app-icon.svg`

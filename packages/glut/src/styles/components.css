@@ -138,6 +138,9 @@
 .g-textarea { display: block; width: 100%; padding: var(--space-2) var(--space-3); line-height: 21px; resize: vertical; }
 .g-check { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--brand-strong); }
 
+.g-check-label { display: flex; align-items: center; gap: 6px; font: 400 14px/21px var(--font-text); cursor: pointer; }
+.g-check-label:has(:disabled) { cursor: not-allowed; }
+
 /* Bereiche ohne eigene Adresse: Schaltfläche statt Link in der NavBar */
 .g-nav__link { height: 100%; padding: 0 var(--space-3); border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px;
   background: none; font: 500 14px/20px var(--font-text); color: var(--ink-muted); cursor: pointer; }
@@ -186,6 +189,7 @@
 .g-diff tr.removed .sign { color: var(--danger); }
 .g-diff tr.added .number, .g-diff tr.removed .number { color: var(--ink); }
 .g-diff tr.note { color: var(--ink-muted); }
+.g-diff__note { margin: 0; font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 
 /* ---------------------------------------------------------------- Gespräch */
 .g-message { max-width: 72ch; font: 400 16px/26px var(--font-text); color: var(--ink); overflow-wrap: anywhere; }
@@ -198,6 +202,11 @@
 .g-message pre { padding: var(--space-3); overflow-x: auto; border-radius: var(--radius-md); background: var(--surface-sunken);
   font: 450 13px/20px var(--font-mono); overflow-wrap: normal; }
 .g-message pre code { font: inherit; }
+.g-message :is(h1, h2, h3, h4) { margin: var(--space-5) 0 var(--space-2); font: 600 19px/26px var(--font-display); }
+.g-message > :is(h1, h2, h3, h4):first-child { margin-top: 0; }
+.g-message table { border-collapse: collapse; font: 400 14px/21px var(--font-text); }
+.g-message th { background: var(--surface-sunken); }
+.g-message :is(th, td) { padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); text-align: left; }
 
 /* ---------------------------------------------------------------- Dateiliste */
 .g-files { list-style: none; margin: 0; padding: 0; font: 400 14px/21px var(--font-text); color: var(--ink); }
@@ -211,6 +220,26 @@
   background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .g-files__option:hover, .g-files__option:focus-visible { background: var(--surface-sunken); }
 .g-files__option:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: -2px; }
+
+/* ---------------------------------------------------------------- Schritte */
+.g-stepper { display: flex; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
+.g-stepper > li { display: flex; align-items: center; gap: var(--space-2); }
+.g-stepper > li:not(:last-child) { flex: 1; }
+.g-stepper > li:not(:last-child)::after { content: ""; flex: 1; min-width: var(--space-3); height: 1px; background: var(--line-strong); }
+.g-stepper button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 0 var(--space-1); border: 0;
+  border-radius: var(--radius-sm); background: none; color: var(--ink-muted); font: 500 14px/20px var(--font-text); white-space: nowrap; cursor: pointer; }
+.g-stepper button:disabled { cursor: default; }
+.g-stepper button:not(:disabled):hover { background: var(--surface-sunken); }
+.g-stepper button:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
+.g-stepper button[aria-current="step"] { color: var(--ink); font-weight: 600; }
+.g-stepper__mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-pill); font: 600 12.5px/1 var(--font-text); font-variant-numeric: tabular-nums; }
+.g-stepper__mark svg { width: 14px; height: 14px; }
+.g-stepper [aria-current="step"] .g-stepper__mark { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.g-stepper .done .g-stepper__mark { background: var(--success-tint); border-color: var(--success); color: var(--success); }
+@media (max-width: 720px) {
+  .g-stepper button:not([aria-current]) .g-stepper__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 
 /* ---------------------------------------------------------------- Typeahead */
 .g-typeahead { position: relative; }
@@ -232,25 +261,16 @@
 .g-typeahead__detail { flex: none; font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 .g-typeahead__note { margin: 0; padding: var(--space-2) var(--space-3); font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 .g-typeahead__list:not(:empty) + .g-typeahead__note { border-top: 1px solid var(--line); }
-/* ---------------------------------------------------------------- Schritte */
-.g-stepper { display: flex; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
-.g-stepper > li { display: flex; align-items: center; gap: var(--space-2); }
-.g-stepper > li:not(:last-child) { flex: 1; }
-.g-stepper > li:not(:last-child)::after { content: ""; flex: 1; min-width: var(--space-3); height: 1px; background: var(--line-strong); }
-.g-stepper button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 0 var(--space-1); border: 0;
-  border-radius: var(--radius-sm); background: none; color: var(--ink-muted); font: 500 14px/20px var(--font-text); white-space: nowrap; cursor: pointer; }
-.g-stepper button:disabled { cursor: default; }
-.g-stepper button:not(:disabled):hover { background: var(--surface-sunken); }
-.g-stepper button:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
-.g-stepper button[aria-current="step"] { color: var(--ink); font-weight: 600; }
-.g-stepper__mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px;
-  border: 1px solid var(--line-strong); border-radius: var(--radius-pill); font: 600 12.5px/1 var(--font-text); font-variant-numeric: tabular-nums; }
-.g-stepper__mark svg { width: 14px; height: 14px; }
-.g-stepper [aria-current="step"] .g-stepper__mark { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
-.g-stepper .done .g-stepper__mark { background: var(--success-tint); border-color: var(--success); color: var(--success); }
-@media (max-width: 720px) {
-  .g-stepper button:not([aria-current]) .g-stepper__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-}
+
+/* ---------------------------------------------------------------- Seitenleiste */
+.g-sidepanel { display: flex; flex: none; flex-direction: column; width: 296px; border-left: 1px solid var(--line); background: var(--surface); }
+.g-sidepanel--collapsed { width: 48px; }
+.g-sidepanel__head { display: flex; flex: none; align-items: center; padding: var(--space-2) 7px var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line); color: var(--ink-muted); font: 600 13px/20px var(--font-text); }
+.g-sidepanel--collapsed > .g-sidepanel__head { padding-left: 7px; border-bottom: 0; }
+.g-sidepanel__toggle { width: 32px; margin-left: auto; padding: 0; }
+.g-sidepanel__body { flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; }
+.g-sidepanel__body[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .g-btn { transition: none; }
