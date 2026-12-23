@@ -34,6 +34,26 @@ const ICONS = {
   ),
 };
 
+/** A window with a panel on its right; the arrow shows where the panel will move. */
+export function PanelIcon({ collapsed }: { collapsed: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      width="20"
+      height="20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2" />
+      <path d={collapsed ? "M12.5 3.75v12.5M8.5 8 6.5 10l2 2" : "M12.5 3.75v12.5M6.5 8l2 2-2 2"} />
+    </svg>
+  );
+}
+
 /** What happened (`title`) and what to do about it. */
 export function Notice(props: { kind: keyof typeof ICONS; title: string; children?: ReactNode }) {
   const { kind, title, children } = props;

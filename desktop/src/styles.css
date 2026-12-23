@@ -241,12 +241,44 @@ body {
 /* Files in the chat, last change */
 
 .side {
+  display: flex;
   flex: none;
+  flex-direction: column;
   width: 296px;
-  overflow-y: auto;
-  padding: var(--space-5) var(--space-4);
   border-left: 1px solid var(--line);
   background: var(--surface);
+}
+
+.side--collapsed {
+  width: 48px;
+}
+
+.side-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: var(--space-2) 7px var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-muted);
+  font: 600 13px/20px var(--font-text);
+}
+
+.side--collapsed > .side-head {
+  padding-left: 7px;
+  border-bottom: 0;
+}
+
+.side-toggle {
+  width: 32px;
+  margin-left: auto;
+  padding: 0;
+}
+
+.side-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
 }
 
 .side h2 {
