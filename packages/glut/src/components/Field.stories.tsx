@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Button } from "./Button.tsx";
 import { Checkbox, Field, Input, Radio, Select, Textarea } from "./Field.tsx";
+import { Segment } from "./Segment.tsx";
 
 const meta = {
   title: "Forms/Field",
@@ -10,6 +12,13 @@ const meta = {
     hint: "One line that everyone sees.",
     children: (control) => <Input {...control} placeholder="What it is about" />,
   },
+  decorators: [
+    (Story) => (
+      <div style={{ maxWidth: 420 }}>
+        <Story />
+      </div>
+    ),
+  ],
 } satisfies Meta<typeof Field>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -23,7 +32,7 @@ export const WithError: Story = {
   },
 };
 export const Multiline: Story = {
-  args: { label: "Text", children: (control) => <Textarea {...control} rows={4} /> },
+  args: { label: "Notes", hint: "Everyone in the project can read them.", children: (control) => <Textarea {...control} rows={4} /> },
 };
 export const Code: Story = {
   args: {
@@ -43,6 +52,40 @@ export const Choice: Story = {
         <option>Month</option>
       </Select>
     ),
+  },
+};
+/** Fields, buttons and segments have the same height, so they line up in a row. */
+export const InARow: Story = {
+  decorators: [(Story) => <div style={{ width: "max-content" }}>{Story()}</div>],
+  render: () => (
+    <div style={{ display: "flex", alignItems: "end", gap: 12 }}>
+      <Field label="Table">{(control) => <Input {...control} code defaultValue="12411-0001" />}</Field>
+      <Field label="Region">
+        {(control) => (
+          <Select {...control}>
+            <option>Germany</option>
+            <option>France</option>
+          </Select>
+        )}
+      </Field>
+      <Segment
+        label="Period"
+        options={[
+          { value: "month", label: "Month" },
+          { value: "year", label: "Year" },
+        ]}
+        value="month"
+        onChange={() => {}}
+      />
+      <Button variant="primary">Start import</Button>
+    </div>
+  ),
+};
+export const Unavailable: Story = {
+  args: {
+    label: "Port",
+    hint: "The server is running.",
+    children: (control) => <Input {...control} defaultValue="8080" disabled />,
   },
 };
 export const Checkboxes: Story = {

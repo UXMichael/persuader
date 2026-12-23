@@ -13,7 +13,9 @@ const COLORS = [
 const TYPE = [
   "display", "title-1", "title-2", "title-3", "body", "body-sm", "label", "caption", "figure-xl", "figure", "code",
 ];
-const SPACES = [1, 2, 3, 4, 5, 6, 7, 8];
+const SPACES = ["space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7", "space-8"];
+/** The two heights of buttons, fields and other controls. */
+const HEIGHTS = ["control-sm", "control-md"];
 
 export const Colors: Story = {
   render: () => (
@@ -28,7 +30,7 @@ export const Colors: Story = {
               background: `var(--${name})`,
             }}
           />
-          <code>--{name}</code>
+          <code style={{ display: "block", marginTop: 4 }}>--{name}</code>
         </div>
       ))}
     </div>
@@ -40,7 +42,7 @@ export const Typography: Story = {
     <>
       {TYPE.map((name) => (
         <p key={name} className={name} style={{ margin: "0 0 16px" }}>
-          {name}: 201.54 €/MWh at 2 pm
+          {name} 201.54 €/MWh
         </p>
       ))}
     </>
@@ -50,12 +52,12 @@ export const Typography: Story = {
 export const Spacing: Story = {
   render: () => (
     <>
-      {SPACES.map((step) => (
-        <div key={step} style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <code className="code" style={{ width: 90 }}>
-            --space-{step}
+      {[...SPACES, ...HEIGHTS].map((name) => (
+        <div key={name} style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <code className="code" style={{ width: 110 }}>
+            --{name}
           </code>
-          <div style={{ width: `var(--space-${step})`, height: 12, background: "var(--brand)" }} />
+          <div style={{ width: `var(--${name})`, height: 12, background: "var(--brand)" }} />
         </div>
       ))}
     </>

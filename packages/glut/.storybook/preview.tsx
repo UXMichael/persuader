@@ -3,8 +3,9 @@ import type { Preview } from "@storybook/react-vite";
 import "../src/styles/styles.css";
 import "../src/styles/fonts.css";
 import "./preview.css";
+import { theme } from "./theme.ts";
 
-const preview: Preview = {
+export default {
   tags: ["autodocs"],
   decorators: [
     (Story) => (
@@ -20,9 +21,7 @@ const preview: Preview = {
   ],
   parameters: {
     layout: "fullscreen",
+    docs: { theme },
     a11y: { test: "error" },
-    options: { storySort: { order: ["Foundations", "Actions", "Forms", "Status", "Layout", "Navigation", "Data", "Tools"] } },
   },
-};
-
-export default preview;
+} satisfies Preview;

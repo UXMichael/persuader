@@ -39,6 +39,8 @@ export const App = () => (
 
 - `g-root` around the content sets the font and the box model.
 - Texts inside a component are English; the `labels` property replaces them.
+- Controls have two heights: `--control-md` (40 px) in forms and dialogs, `--control-sm` (32 px, the
+  property `small`) in toolbars, tables and lists. Use one of them per row. The width follows the text.
 - Own styles use the tokens (`var(--space-4)`, `var(--ink-muted)`), never fixed values.
 - `Message` shows what it gets. Sanitize formatted text of a model in the application.
 - The fonts are under the SIL Open Font License. Pass its text on with the application; it is in each

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Badge } from "./Badge.tsx";
+import { Panel } from "./Panel.tsx";
 import { DataTable, Table, type Column } from "./Table.tsx";
 
 interface Run {
@@ -33,6 +34,14 @@ const meta = {
     rowKey: (run) => run.id,
     empty: "No imports yet.",
   },
+  // Tables lie on a surface, not on the page.
+  decorators: [
+    (Story) => (
+      <Panel>
+        <Story />
+      </Panel>
+    ),
+  ],
 } satisfies Meta<typeof DataTable<Run>>;
 export default meta;
 type Story = StoryObj<typeof meta>;
