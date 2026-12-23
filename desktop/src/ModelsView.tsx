@@ -308,7 +308,9 @@ export function ModelsView({ state }: { state: LibraryState }) {
           onChange={select}
         />
         <div className="models-add">
-          <Button onClick={() => setEditing({ kind: "profile", source: null })}>Add profile</Button>
+          <Button small onClick={() => setEditing({ kind: "profile", source: null })}>
+            Add profile
+          </Button>
         </div>
       </nav>
       <main className="models">
