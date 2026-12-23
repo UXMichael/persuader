@@ -10,7 +10,10 @@ vi.mock("./api", () => ({
   saveConfig: vi.fn(),
   startAgent: vi.fn(),
   stopAgent: vi.fn(() => Promise.resolve()),
-  onAgentExited: vi.fn(() => Promise.resolve(() => {})),
+  sendPrompt: vi.fn(() => Promise.resolve()),
+  cancelPrompt: vi.fn(() => Promise.resolve()),
+  setMode: vi.fn(() => Promise.resolve()),
+  openLink: vi.fn(),
   chooseFolder: vi.fn(),
   confirmDiscard: vi.fn(),
   guardClose: vi.fn(() => Promise.resolve(() => {})),
@@ -39,10 +42,39 @@ async function open(layers: api.Layer[], environment: string[] = []) {
   vi.mocked(api.loadConfig).mockResolvedValue({ layers, environment });
   vi.mocked(api.saveConfig).mockResolvedValue({ layers, environment });
   render(<App />);
+  if (layers.length > 1) await go(/^Settings/);
   await screen.findByRole("button", { name: "User config" });
 }
 
-const go = (name: string) => user.click(screen.getByRole("button", { name }));
+const info: api.AgentInfo = {
+  version: "0.8.1",
+  modes: {
+    currentModeId: "code",
+    availableModes: [
+      { id: "code", name: "Code" },
+      { id: "ask", name: "Ask" },
+    ],
+  },
+};
+
+/** Opens a project, starts its agent and returns a way to send its events. */
+async function chat() {
+  await open([layer("user", {}), layer("project", {})]);
+  await go("Chat");
+  vi.mocked(api.startAgent).mockResolvedValue(info);
+  await go("Start agent");
+  await screen.findByText(/Agent running/);
+  const onEvent = vi.mocked(api.startAgent).mock.lastCall![1];
+  return (...events: api.AgentEvent[]) => act(() => events.forEach(onEvent));
+}
+
+const say = (text: string): api.AgentEvent => ({
+  type: "update",
+  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+});
+const ended: api.AgentEvent = { type: "turnEnded", stopReason: "end_turn", error: null };
+
+const go = (name: string | RegExp) => user.click(screen.getByRole("button", { name }));
 const field = (path: string) =>
   within(document.querySelector<HTMLElement>(`[data-path="${path}"]`)!);
 
@@ -67,7 +99,7 @@ test("the model falls back to llm.model", async () => {
 
 test("a value can be reset to the inherited one", async () => {
   await open([layer("user", { stream: false })]);
-  await go("Chat");
+  await go("Chat and context");
   await user.click(field("stream").getByRole("button", { name: "Reset stream" }));
   expect(field("stream").getByText("default")).toBeTruthy();
   await go("Save");
@@ -76,7 +108,7 @@ test("a value can be reset to the inherited one", async () => {
 
 test("new mistakes block saving, decimals can be typed", async () => {
   await open([layer("user", { typo: 1 })]);
-  await go("Chat");
+  await go("Chat and context");
   const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
   const input = field("context-compaction-threshold").getByRole<HTMLInputElement>("textbox");
   await user.type(input, "2");
@@ -162,7 +194,7 @@ test("a remembered project that is gone falls back to the user config", async ()
 test("the agent starts on request and offers a restart after a config change", async () => {
   await open([layer("user", {}), layer("project", {})]);
   expect(api.startAgent).not.toHaveBeenCalled();
-  vi.mocked(api.startAgent).mockResolvedValue({ id: 1, version: "0.8.1" });
+  vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("Start agent");
   expect(await screen.findByText("Agent running (persuader 0.8.1)")).toBeTruthy();
   await user.type(field("model").getByRole("textbox"), "x");
@@ -172,18 +204,61 @@ test("the agent starts on request and offers a restart after a config change", a
   expect(screen.queryByRole("button", { name: "Restart agent" })).toBeNull();
 });
 
-test("a crash shows the output of the agent, one of an older process does not", async () => {
-  await open([layer("user", {}), layer("project", {})]);
-  vi.mocked(api.startAgent).mockResolvedValue({ id: 2, version: "0.8.1" });
-  await go("Start agent");
-  await screen.findByText(/Agent running/);
-  const report = vi.mocked(api.onAgentExited).mock.calls[0]![0];
-  act(() => report({ id: 1, message: "old", log: [] }));
-  expect(screen.getByText(/Agent running/)).toBeTruthy();
-  act(() => report({ id: 2, message: "ended", log: ["panicked"] }));
+test("a crash shows the output of the agent", async () => {
+  const report = await chat();
+  report({ type: "exited", message: "ended", log: ["panicked"] });
   expect(screen.getByText("Agent failed: ended")).toBeTruthy();
   expect(screen.getByText("panicked")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Start agent" })).toBeTruthy();
+});
+
+test("a stopped agent has nothing more to say", async () => {
+  const report = await chat();
+  await go("Stop agent");
+  report(say("late"), ended, { type: "exited", message: "ended", log: [] });
+  expect(screen.getByText("Agent not running")).toBeTruthy();
+  expect(screen.queryByText("late")).toBeNull();
+});
+
+test("a message is sent with Enter and answered with formatted text", async () => {
+  const report = await chat();
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await user.type(input, "one{Shift>}{Enter}{/Shift}two{Enter}");
+  expect(api.sendPrompt).toHaveBeenCalledWith("one\ntwo");
+  expect(input.value).toBe("");
+  // A second message has to wait.
+  await user.type(input, "next{Enter}");
+  expect(api.sendPrompt).toHaveBeenCalledTimes(1);
+  await go("Stop");
+  expect(api.cancelPrompt).toHaveBeenCalled();
+  report(say("Use **bo"), say("ld**"), ended);
+  expect(screen.getByText("bold").tagName).toBe("STRONG");
+  await go("Send");
+  expect(api.sendPrompt).toHaveBeenLastCalledWith("next");
+});
+
+test("model output cannot add HTML, load images or leave the app", async () => {
+  const report = await chat();
+  report(
+    say(
+      '<b id="raw">x</b> ![pic](https://evil.example/?d=1) [web](https://example.com/) ' +
+        "[js](javascript:alert(1))",
+    ),
+    ended,
+  );
+  const log = screen.getByRole("log");
+  expect(log.querySelector("#raw, img")).toBeNull();
+  await user.click(screen.getByText("web"));
+  await user.click(screen.getByText("js"));
+  expect(vi.mocked(api.openLink).mock.calls).toEqual([["https://example.com/"]]);
+});
+
+test("the mode can be changed between messages", async () => {
+  await chat();
+  const mode = screen.getByRole<HTMLSelectElement>("combobox", { name: "Mode" });
+  await user.selectOptions(mode, "ask");
+  expect(api.setMode).toHaveBeenCalledWith("ask");
+  expect(mode.value).toBe("ask");
 });
 
 test("an agent stopped while starting stays stopped", async () => {

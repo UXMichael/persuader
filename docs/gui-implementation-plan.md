@@ -25,8 +25,8 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 1. **Config** (done): form generated from the schema, origin of each value, edits that keep comments.
 2. **Agent process** (done): start and stop, handshake with version check, errors and crashes with
    the agent's stderr.
-3. **Chat**: prompt input, streamed Markdown, thoughts, stop button (`session/cancel`), chat modes.
-4. **Approvals**: `session/request_permission` with tool name and arguments; allow once, always for
+3. **Chat** (done): prompt input, streamed Markdown, thoughts, stop button (`session/cancel`), chat modes.
+4. **Approvals** (next; until then the app rejects every request and says so): `session/request_permission` with tool name and arguments; allow once, always for
    this session, or reject.
 5. **Tool calls and diffs**: collapsible calls with their output, one diff per edited file.
 6. **ACP extensions** for what the protocol lacks: files in the chat, slash commands, undo, memory
@@ -46,8 +46,6 @@ app is a separate program in `desktop/` (Tauri 2, React, TypeScript, Vite), not 
 
 ## Open points
 
-- A running turn does not notice that the client is gone: the agent finishes it before it reads the
-  end of stdin. Step 3 must cancel the turn before closing, and the agent should cancel by itself.
 - Apps started from the macOS Dock or a Linux menu lack the variables of the shell, such as
   `ANTHROPIC_API_KEY`. The app has to say so or read them from a login shell.
 - ACP reports no token usage or cost yet.

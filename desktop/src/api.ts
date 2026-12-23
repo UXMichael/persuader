@@ -1,8 +1,8 @@
 // The commands of src-tauri/src (config.rs, agent.rs) and the native dialogs.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, open } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Change, Json, JsonObject } from "./config";
 
 export type LayerId = "user" | "repository" | "project";
@@ -35,15 +35,47 @@ export interface AgentError {
   log: string[];
 }
 
+export interface Mode {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface AgentInfo {
+  version: string;
+  modes: { currentModeId: string; availableModes: Mode[] };
+}
+
+/** The ACP `session/update` kinds the app shows; others are ignored. */
+export type SessionUpdate =
+  | {
+      sessionUpdate: "agent_message_chunk" | "agent_thought_chunk";
+      content: { type: string; text?: string };
+    }
+  | { sessionUpdate: "tool_call"; toolCallId: string; title: string; status?: string }
+  | { sessionUpdate: "tool_call_update"; toolCallId: string; title?: string; status?: string };
+
+export type AgentEvent =
+  | { type: "update"; update: SessionUpdate }
+  | { type: "refused"; title: string }
+  | { type: "turnEnded"; stopReason: string | null; error: string | null }
+  | ({ type: "exited" } & AgentError);
+
 /** Resolves when the agent is ready, rejects with an `AgentError`. */
-export const startAgent = (project: string) =>
-  invoke<{ id: number; version: string }>("start_agent", { project });
+export const startAgent = (project: string, onEvent: (event: AgentEvent) => void) =>
+  invoke<AgentInfo>("start_agent", { project, onEvent: new Channel(onEvent) });
 
 export const stopAgent = () => invoke<void>("stop_agent");
 
-/** Reports an agent that ended without being stopped. */
-export const onAgentExited = (handler: (exit: AgentError & { id: number }) => void) =>
-  listen<AgentError & { id: number }>("agent-exited", (event) => handler(event.payload));
+/** Resolves when the prompt is sent; the answer arrives as events. */
+export const sendPrompt = (text: string) => invoke<void>("send_prompt", { text });
+
+export const cancelPrompt = () => invoke<void>("cancel_prompt");
+
+export const setMode = (mode: string) => invoke<void>("set_mode", { mode });
+
+/** Opens a link in the browser. */
+export const openLink = (url: string) => openUrl(url);
 
 export const chooseFolder = () => open({ directory: true, title: "Open project folder" });
 

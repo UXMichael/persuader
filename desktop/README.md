@@ -1,8 +1,8 @@
 # persuader desktop
 
-Desktop app for persuader (Tauri 2, React, TypeScript, Vite). It manages the config files and
-runs the agent as a separate `persuader --acp` process; the chat is the next step, see
-[the plan](../docs/gui-implementation-plan.md).
+Desktop app for persuader (Tauri 2, React, TypeScript, Vite). It chats with the agent, which
+runs as a separate `persuader --acp` process, and manages the config files. Tool calls that need
+approval are rejected for now, see [the plan](../docs/gui-implementation-plan.md).
 
 - Edits the user config and, with a project open, the configs of the project folder and its Git
   root. Each setting shows where its value comes from and what overrides it.

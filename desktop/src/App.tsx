@@ -23,6 +23,7 @@ import {
   type JsonObject,
   type Problem,
 } from "./config";
+import { ChatView } from "./ChatView";
 import { Field, Form } from "./fields";
 import { sections } from "./sections";
 
@@ -49,6 +50,8 @@ export function App() {
   const [revision, setRevision] = useState(0);
 
   const agent = useAgent();
+  const [view, setView] = useState<"chat" | "settings">("chat");
+  const chatting = project !== null && view === "chat";
 
   const layers = snapshot?.layers ?? [];
   const dirty = layers.some((layer) => changesOf(layer, drafts).length > 0);
@@ -105,7 +108,10 @@ export function App() {
   const openProject = async (folder: string | null) => {
     if (dirtyRef.current && !(await confirmDiscard())) return;
     if (!(await load(folder))) return;
-    if (folder !== project) void agent.stop();
+    if (folder !== project) {
+      void agent.stop();
+      agent.clear();
+    }
     setProject(folder);
     setLayerId(folder === null ? "user" : "project");
     if (folder === null) localStorage.removeItem(PROJECT_KEY);
@@ -162,7 +168,26 @@ export function App() {
             </button>
           )}
         </div>
-        <div className="layers" role="group" aria-label="Config file">
+        {project && (
+          <div className="layers" role="group" aria-label="View">
+            <button type="button" aria-pressed={chatting} onClick={() => setView("chat")}>
+              Chat
+            </button>
+            <button type="button" aria-pressed={!chatting} onClick={() => setView("settings")}>
+              Settings{dirty && " (unsaved)"}
+            </button>
+          </div>
+        )}
+      </header>
+      {project && <AgentBar agent={agent} project={project} />}
+      {error && (
+        <p className="banner error" role="alert">
+          {error}
+        </p>
+      )}
+      {project && <ChatView key={project} agent={agent} hidden={!chatting} />}
+      {!chatting && (
+        <div className="layers files" role="group" aria-label="Config file">
           {layers.map((other) => (
             <button
               type="button"
@@ -175,14 +200,8 @@ export function App() {
             </button>
           ))}
         </div>
-      </header>
-      {project && <AgentBar agent={agent} project={project} />}
-      {error && (
-        <p className="banner error" role="alert">
-          {error}
-        </p>
       )}
-      {layer && snapshot && (
+      {!chatting && layer && snapshot && (
         <Editor
           key={`${layer.id}-${revision}`}
           snapshot={snapshot}

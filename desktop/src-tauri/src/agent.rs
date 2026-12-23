@@ -11,9 +11,9 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
-use tauri::Emitter;
+use tauri::ipc::Channel;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -54,18 +54,33 @@ impl AgentError {
 /// A started agent, ready for prompts.
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentInfo {
-    /// Distinguishes this process from earlier ones.
-    id: u64,
     version: String,
+    /// The ACP `SessionModeState`: the current and the available chat modes.
+    modes: Value,
 }
 
-/// Sent to the frontend when a ready agent ends without being asked to.
+/// What a started agent reports to the frontend, in order.
 #[derive(Debug, Clone, Serialize)]
-struct Exited {
-    id: u64,
-    #[serde(flatten)]
-    error: AgentError,
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AgentEvent {
+    /// An ACP `session/update`.
+    Update { update: Value },
+    /// A permission request, which the app cannot show yet and rejects.
+    Refused { title: String },
+    /// The answer to a prompt is complete or failed.
+    TurnEnded {
+        stop_reason: Option<String>,
+        error: Option<String>,
+    },
+    /// The agent was ready and ended without being asked to.
+    Exited(AgentError),
 }
+
+type OnEvent = Arc<dyn Fn(AgentEvent) + Send + Sync>;
 
 type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
 
@@ -82,6 +97,7 @@ impl Client {
     fn start(
         reader: impl AsyncRead + Unpin + Send + 'static,
         mut writer: impl AsyncWrite + Unpin + Send + 'static,
+        on_event: OnEvent,
     ) -> Arc<Self> {
         let (out, mut outgoing) = mpsc::unbounded_channel::<Value>();
         let client = Arc::new(Self {
@@ -106,7 +122,7 @@ impl Client {
             while let Ok(Some(line)) = lines.next_line().await {
                 // Anything else on stdout is no protocol message; skip it.
                 if let Ok(message) = serde_json::from_str(&line) {
-                    receiving.route(&message);
+                    receiving.route(&message, &on_event);
                 }
             }
             lock(&receiving.pending).take();
@@ -124,18 +140,31 @@ impl Client {
         lock(&self.out).take();
     }
 
-    fn route(&self, message: &Value) {
+    fn notify(&self, method: &str, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    fn route(&self, message: &Value, on_event: &OnEvent) {
         let id = message.get("id").filter(|id| !id.is_null());
         match (message.get("method").and_then(Value::as_str), id) {
             // The app offers the agent nothing yet. For a permission request
             // the error means "rejected".
             (Some(method), Some(id)) => {
+                if method == "session/request_permission" {
+                    let title = message["params"]["toolCall"]["title"].as_str();
+                    on_event(AgentEvent::Refused {
+                        title: title.unwrap_or("a tool call").to_string(),
+                    });
+                }
                 self.send(json!({
                     "jsonrpc": "2.0",
                     "id": id,
                     "error": {"code": METHOD_NOT_FOUND, "message": format!("`{method}` is not supported")},
                 }));
             }
+            (Some("session/update"), None) => on_event(AgentEvent::Update {
+                update: message["params"]["update"].clone(),
+            }),
             (None, Some(id)) => {
                 let waiting = id
                     .as_u64()
@@ -156,18 +185,28 @@ impl Client {
         }
     }
 
-    async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+    /// Sends a request right away; the returned future waits for its answer.
+    fn request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, String>> + Send + use<> {
         const CLOSED: &str = "the connection to persuader was closed";
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
-        lock(&self.pending)
+        // On a closed connection the sender is dropped, which ends the wait.
+        let open = lock(&self.pending)
             .as_mut()
-            .ok_or(CLOSED)?
-            .insert(id, sender);
-        if !self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
-            return Err(CLOSED.to_string());
+            .map(|pending| pending.insert(id, sender))
+            .is_some();
+        let sent = open
+            && self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        async move {
+            if !sent {
+                return Err(CLOSED.to_string());
+            }
+            receiver.await.unwrap_or_else(|_| Err(CLOSED.to_string()))
         }
-        receiver.await.unwrap_or_else(|_| Err(CLOSED.to_string()))
     }
 }
 
@@ -180,14 +219,15 @@ struct Agent {
     kill: Arc<Notify>,
     /// Whether an exit is news: the agent was ready and nobody stopped it.
     watched: Arc<AtomicBool>,
+    on_event: OnEvent,
+    /// The ACP session, set once the agent is ready.
+    session: OnceLock<String>,
+    /// Whether a prompt is being answered.
+    busy: Arc<AtomicBool>,
 }
 
 impl Agent {
-    /// Starts the process. `on_crash` is called when it ends while watched.
-    fn spawn(
-        mut command: Command,
-        on_crash: impl FnOnce(AgentError) + Send + 'static,
-    ) -> std::io::Result<Self> {
+    fn spawn(mut command: Command, on_event: OnEvent) -> std::io::Result<Self> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -215,11 +255,14 @@ impl Agent {
         let kill = Arc::new(Notify::new());
         let watched = Arc::new(AtomicBool::new(false));
         let agent = Self {
-            client: Client::start(stdout, stdin),
+            client: Client::start(stdout, stdin, Arc::clone(&on_event)),
             log: Arc::clone(&log),
             exited,
             kill: Arc::clone(&kill),
             watched: Arc::clone(&watched),
+            on_event: Arc::clone(&on_event),
+            session: OnceLock::new(),
+            busy: Arc::new(AtomicBool::new(false)),
         };
         tokio::spawn(async move {
             let status = tokio::select! {
@@ -238,18 +281,18 @@ impl Agent {
             };
             ended.send_replace(Some(message.clone()));
             if watched.load(Ordering::SeqCst) {
-                on_crash(AgentError {
+                on_event(AgentEvent::Exited(AgentError {
                     message,
                     log: lock(&log).iter().cloned().collect(),
-                });
+                }));
             }
         });
         Ok(agent)
     }
 
     /// Checks that this is a suitable persuader and opens a session in
-    /// `project`. Returns the agent's version.
-    async fn handshake(&self, project: &Path) -> Result<String, String> {
+    /// `project`.
+    async fn handshake(&self, project: &Path) -> Result<AgentInfo, String> {
         let initialize = self.client.request(
             "initialize",
             json!({
@@ -263,13 +306,67 @@ impl Agent {
             .map_err(|_| "persuader did not answer in time".to_string())??;
         let version = check_agent(&result)?;
         // Not limited: connecting MCP servers may download them first.
-        self.client
+        let session = self
+            .client
             .request(
                 "session/new",
                 json!({"cwd": project.to_string_lossy(), "mcpServers": []}),
             )
             .await?;
-        Ok(version)
+        let id = session["sessionId"]
+            .as_str()
+            .ok_or("persuader opened no session")?;
+        let _ = self.session.set(id.to_string());
+        Ok(AgentInfo {
+            version,
+            modes: session["modes"].clone(),
+        })
+    }
+
+    fn session(&self) -> Result<&str, String> {
+        self.session
+            .get()
+            .map(String::as_str)
+            .ok_or_else(|| "the agent is still starting".to_string())
+    }
+
+    /// Sends a prompt. The answer arrives as events, so its end cannot
+    /// overtake the last piece of text.
+    fn prompt(&self, text: &str) -> Result<(), String> {
+        let params = json!({
+            "sessionId": self.session()?,
+            "prompt": [{"type": "text", "text": text}],
+        });
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return Err("the agent is still working on the last message".to_string());
+        }
+        // Sent before returning, so a cancel cannot overtake it.
+        let answer = self.client.request("session/prompt", params);
+        let busy = Arc::clone(&self.busy);
+        let on_event = Arc::clone(&self.on_event);
+        tokio::spawn(async move {
+            let (stop_reason, error) = match answer.await {
+                Ok(result) => (result["stopReason"].as_str().map(str::to_string), None),
+                Err(error) => (None, Some(error)),
+            };
+            busy.store(false, Ordering::SeqCst);
+            on_event(AgentEvent::TurnEnded { stop_reason, error });
+        });
+        Ok(())
+    }
+
+    /// Ends the running turn; its `TurnEnded` follows.
+    fn cancel(&self) {
+        if let Some(session) = self.session.get() {
+            self.client
+                .notify("session/cancel", json!({"sessionId": session}));
+        }
+    }
+
+    async fn set_mode(&self, mode: &str) -> Result<(), String> {
+        let params = json!({"sessionId": self.session()?, "modeId": mode});
+        self.client.request("session/set_mode", params).await?;
+        Ok(())
     }
 
     /// Explains a failed handshake: when the process died, that is the reason.
@@ -288,6 +385,8 @@ impl Agent {
 
     async fn stop(&self) {
         self.watched.store(false, Ordering::SeqCst);
+        // Older agents finish a turn before they notice the closed stdin.
+        self.cancel();
         self.client.close();
         let mut exited = self.exited.clone();
         if timeout(STOP_TIMEOUT, exited.wait_for(Option::is_some))
@@ -364,7 +463,7 @@ impl AgentState {
         &self,
         command: Command,
         project: &Path,
-        on_crash: impl FnOnce(u64, AgentError) + Send + 'static,
+        on_event: OnEvent,
     ) -> Result<AgentInfo, AgentError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let agent = {
@@ -373,28 +472,27 @@ impl AgentState {
                 old.stop().await;
             }
             let program = command.as_std().get_program().to_os_string();
-            let agent =
-                Agent::spawn(command, move |error| on_crash(id, error)).map_err(|error| {
-                    let program = program.to_string_lossy();
-                    AgentError::new(match error.kind() {
-                        std::io::ErrorKind::NotFound => format!(
-                            "`{program}` was not found; install persuader or put it on the PATH"
-                        ),
-                        _ => format!("could not start `{program}`: {error}"),
-                    })
-                })?;
+            let agent = Agent::spawn(command, on_event).map_err(|error| {
+                let program = program.to_string_lossy();
+                AgentError::new(match error.kind() {
+                    std::io::ErrorKind::NotFound => format!(
+                        "`{program}` was not found; install persuader or put it on the PATH"
+                    ),
+                    _ => format!("could not start `{program}`: {error}"),
+                })
+            })?;
             let agent = Arc::new(agent);
             *current = Some((id, Arc::clone(&agent)));
             agent
         };
         // Not locked here, so `stop` can end an agent that hangs at startup.
         match agent.handshake(project).await {
-            Ok(version) => {
+            Ok(info) => {
                 agent.watched.store(true, Ordering::SeqCst);
                 if agent.exited.borrow().is_some() {
                     return Err(agent.explain(String::new()).await);
                 }
-                Ok(AgentInfo { id, version })
+                Ok(info)
             }
             Err(message) => {
                 let error = agent.explain(message).await;
@@ -408,6 +506,12 @@ impl AgentState {
         }
     }
 
+    async fn running(&self) -> Result<Arc<Agent>, String> {
+        let current = self.current.lock().await;
+        let (_, agent) = current.as_ref().ok_or("the agent is not running")?;
+        Ok(Arc::clone(agent))
+    }
+
     async fn stop(&self) {
         if let Some((_, agent)) = self.current.lock().await.take() {
             agent.stop().await;
@@ -417,24 +521,40 @@ impl AgentState {
 
 #[tauri::command]
 pub async fn start_agent(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AgentState>,
     project: PathBuf,
+    on_event: Channel<AgentEvent>,
 ) -> Result<AgentInfo, AgentError> {
     crate::config::ensure_project(&project)
         .map_err(|error| AgentError::new(format!("{error:#}")))?;
     let command = command(&program(), &project);
-    state
-        .start(command, &project, move |id, error| {
-            let _ = app.emit("agent-exited", Exited { id, error });
-        })
-        .await
+    // A channel, unlike events, belongs to this agent alone.
+    let on_event = Arc::new(move |event| {
+        let _ = on_event.send(event);
+    });
+    state.start(command, &project, on_event).await
 }
 
 #[tauri::command]
 pub async fn stop_agent(state: tauri::State<'_, AgentState>) -> Result<(), ()> {
     state.stop().await;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn send_prompt(state: tauri::State<'_, AgentState>, text: String) -> Result<(), String> {
+    state.running().await?.prompt(&text)
+}
+
+#[tauri::command]
+pub async fn cancel_prompt(state: tauri::State<'_, AgentState>) -> Result<(), String> {
+    state.running().await?.cancel();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_mode(state: tauri::State<'_, AgentState>, mode: String) -> Result<(), String> {
+    state.running().await?.set_mode(&mode).await
 }
 
 #[cfg(test)]
@@ -454,9 +574,58 @@ mod tests {
         let version = if behavior == "old" { "0.7.9" } else { "9.0.0" };
         // The test harness has written to this line already.
         println!();
+        let mut prompt = Value::Null;
         for line in std::io::stdin().lock().lines() {
             let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
-            let result = match request["method"].as_str().unwrap() {
+            let say = |text: &str| {
+                let update = json!({
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": text},
+                });
+                let params = json!({"sessionId": "1", "update": update});
+                println!(
+                    "{}",
+                    json!({"jsonrpc": "2.0", "method": "session/update", "params": params})
+                );
+            };
+            let result = match request["method"].as_str().unwrap_or("answer") {
+                // Prompt 2 asks for permission, any later one waits for the cancel.
+                "session/prompt" => {
+                    say("Hello");
+                    if request["id"] == 2 {
+                        let params = json!({"toolCall": {"title": "Tool call: fs/read"}});
+                        println!(
+                            "{}",
+                            json!({"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": params})
+                        );
+                    }
+                    prompt = request["id"].clone();
+                    continue;
+                }
+                method @ ("answer" | "session/cancel") => {
+                    say(if request["error"].is_object() {
+                        " refused"
+                    } else {
+                        " done"
+                    });
+                    let reason = if method == "answer" {
+                        "end_turn"
+                    } else {
+                        "cancelled"
+                    };
+                    println!(
+                        "{}",
+                        json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": reason}})
+                    );
+                    continue;
+                }
+                "session/set_mode" if request["params"]["modeId"] != "ask" => {
+                    println!(
+                        "{}",
+                        json!({"jsonrpc": "2.0", "id": request["id"], "error": {"code": 1, "message": "unknown mode"}})
+                    );
+                    continue;
+                }
                 "initialize" if behavior == "broken" => {
                     eprintln!("Error: invalid config");
                     std::process::exit(3);
@@ -470,7 +639,7 @@ mod tests {
                     std::thread::sleep(Duration::from_secs(60));
                     return;
                 }
-                _ => json!({"sessionId": "1"}),
+                _ => json!({"sessionId": "1", "modes": {"currentModeId": "code"}}),
             };
             println!(
                 "{}",
@@ -494,38 +663,80 @@ mod tests {
         command
     }
 
-    type Crashes = mpsc::UnboundedReceiver<(u64, AgentError)>;
+    type Events = mpsc::UnboundedReceiver<AgentEvent>;
 
     async fn start(
         state: &AgentState,
         command: Command,
-    ) -> (Result<AgentInfo, AgentError>, Crashes) {
-        let (sender, crashes) = mpsc::unbounded_channel();
-        let result = state
-            .start(command, Path::new("."), move |id, error| {
-                let _ = sender.send((id, error));
-            })
-            .await;
-        (result, crashes)
+    ) -> (Result<AgentInfo, AgentError>, Events) {
+        let (sender, events) = mpsc::unbounded_channel();
+        let on_event = Arc::new(move |event| {
+            let _ = sender.send(event);
+        });
+        let result = state.start(command, Path::new("."), on_event).await;
+        (result, events)
+    }
+
+    /// The events of a turn as JSON, the way the frontend gets them.
+    async fn turn(events: &mut Events) -> Vec<Value> {
+        let mut turn = Vec::new();
+        while let Some(event) = timeout(Duration::from_secs(10), events.recv())
+            .await
+            .expect("the turn did not end")
+        {
+            turn.push(serde_json::to_value(event).unwrap());
+            if turn.last().unwrap()["type"] == "turnEnded" {
+                break;
+            }
+        }
+        turn
     }
 
     #[tokio::test]
     async fn starts_replaces_and_stops_without_reporting_a_crash() {
         let state = AgentState::default();
-        let (first, mut first_crashes) = start(&state, fake("ok")).await;
+        let (first, mut first_events) = start(&state, fake("ok")).await;
         let first = first.unwrap();
         assert_eq!(first.version, "9.0.0");
-        let old = state.current.lock().await.as_ref().unwrap().1.clone();
-        let (second, mut second_crashes) = start(&state, fake("ok")).await;
-        assert_ne!(second.unwrap().id, first.id);
+        assert_eq!(first.modes["currentModeId"], "code");
+        let old = state.running().await.unwrap();
+        let (second, mut second_events) = start(&state, fake("ok")).await;
+        second.unwrap();
         // Ended by itself after stdin was closed.
         let ended = old.exited.borrow().clone().unwrap();
         assert!(ended.contains(": 0"), "{ended}");
+        drop(old);
         state.stop().await;
-        assert!(state.current.lock().await.is_none());
-        // The callbacks are dropped without having been called.
-        assert!(first_crashes.recv().await.is_none());
-        assert!(second_crashes.recv().await.is_none());
+        assert!(state.running().await.is_err());
+        for events in [&mut first_events, &mut second_events] {
+            while let Some(event) = events.recv().await {
+                assert!(!matches!(event, AgentEvent::Exited(_)), "{event:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn prompts_stream_in_order_and_can_be_cancelled() {
+        let state = AgentState::default();
+        let (info, mut events) = start(&state, fake("ok")).await;
+        info.unwrap();
+        let agent = state.running().await.unwrap();
+        agent.prompt("hi").unwrap();
+        assert!(agent.prompt("too early").is_err());
+        let events_of_turn = turn(&mut events).await;
+        let types: Vec<_> = events_of_turn.iter().map(|event| &event["type"]).collect();
+        assert_eq!(types, ["update", "refused", "update", "turnEnded"]);
+        assert_eq!(events_of_turn[1]["title"], "Tool call: fs/read");
+        assert_eq!(events_of_turn[2]["update"]["content"]["text"], " refused");
+        assert_eq!(events_of_turn[3]["stopReason"], "end_turn");
+
+        agent.prompt("wait").unwrap();
+        agent.cancel();
+        let events_of_turn = turn(&mut events).await;
+        assert_eq!(events_of_turn.last().unwrap()["stopReason"], "cancelled");
+
+        agent.set_mode("ask").await.unwrap();
+        assert_eq!(agent.set_mode("x").await.unwrap_err(), "unknown mode");
     }
 
     #[tokio::test]
@@ -552,9 +763,11 @@ mod tests {
     #[tokio::test]
     async fn a_crash_after_startup_is_reported() {
         let state = AgentState::default();
-        let (info, mut crashes) = start(&state, fake("crash")).await;
-        let (id, error) = crashes.recv().await.unwrap();
-        assert_eq!(id, info.unwrap().id);
+        let (info, mut events) = start(&state, fake("crash")).await;
+        info.unwrap();
+        let Some(AgentEvent::Exited(error)) = events.recv().await else {
+            panic!("no exit reported");
+        };
         assert!(error.message.contains("101"), "{error:?}");
         assert!(
             error.log.contains(&"thread panicked".to_string()),
@@ -576,7 +789,7 @@ mod tests {
     async fn requests_of_the_agent_are_refused() {
         let (ours, theirs) = tokio::io::duplex(4096);
         let (reader, writer) = tokio::io::split(ours);
-        let _client = Client::start(reader, writer);
+        let _client = Client::start(reader, writer, Arc::new(|_| {}));
         let (reader, mut writer) = tokio::io::split(theirs);
         writer
             .write_all(

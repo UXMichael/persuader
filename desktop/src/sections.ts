@@ -17,7 +17,7 @@ const named: Section[] = [
   },
   { title: "LLM client", keys: ["llm"] },
   {
-    title: "Chat",
+    title: "Chat and context",
     keys: [
       "chat-language", "file", "read", "project-instructions", "prompts-dir", "stream",
       "max-reflections", "map-tokens", "max-chat-history-tokens", "context-compaction-threshold",

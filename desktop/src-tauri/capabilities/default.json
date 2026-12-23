@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "What the main window may do",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-destroy", "dialog:allow-open", "dialog:allow-ask"]
+  "permissions": ["core:default", "core:window:allow-destroy", "dialog:allow-open", "dialog:allow-ask", "opener:allow-default-urls", "opener:allow-open-url"]
 }

@@ -1,0 +1,66 @@
+// The conversation as a list of items, built from the agent's events.
+import type { AgentEvent, SessionUpdate } from "./api";
+
+export type Item =
+  | { kind: "user" | "agent" | "thought"; text: string }
+  | { kind: "tool"; id: string; title: string; status: string }
+  | { kind: "note"; text: string; error?: boolean };
+
+export function applyEvents(items: Item[], events: AgentEvent[]): Item[] {
+  const next = [...items];
+  for (const event of events) {
+    switch (event.type) {
+      case "update":
+        applyUpdate(next, event.update);
+        break;
+      case "refused":
+        next.push({
+          kind: "note",
+          text: `Rejected “${event.title}”. The app cannot ask for approval yet.`,
+        });
+        break;
+      case "turnEnded":
+        if (event.error) next.push({ kind: "note", text: event.error, error: true });
+        else if (event.stopReason === "cancelled") next.push({ kind: "note", text: "Stopped." });
+        break;
+    }
+  }
+  return next;
+}
+
+/** Changes the list, but never an item: unchanged items are not rendered again. */
+function applyUpdate(items: Item[], update: SessionUpdate) {
+  switch (update.sessionUpdate) {
+    case "agent_message_chunk":
+    case "agent_thought_chunk": {
+      const kind = update.sessionUpdate === "agent_message_chunk" ? "agent" : "thought";
+      const text = update.content.text ?? "";
+      const last = items.at(-1);
+      if (last?.kind === kind) items[items.length - 1] = { kind, text: last.text + text };
+      else items.push({ kind, text });
+      break;
+    }
+    case "tool_call":
+      items.push({
+        kind: "tool",
+        id: update.toolCallId,
+        title: update.title,
+        status: update.status ?? "pending",
+      });
+      break;
+    case "tool_call_update": {
+      // Ids start again with every session, so the latest one counts.
+      const index = items.findLastIndex(
+        (item) => item.kind === "tool" && item.id === update.toolCallId,
+      );
+      const item = items[index];
+      if (item?.kind !== "tool") break;
+      items[index] = {
+        ...item,
+        title: update.title ?? item.title,
+        status: update.status ?? item.status,
+      };
+      break;
+    }
+  }
+}
