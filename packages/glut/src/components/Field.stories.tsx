@@ -93,6 +93,10 @@ export const InARow: Story = {
     </div>
   ),
 };
+/** Lower, for toolbars and above lists. */
+export const Small: Story = {
+  render: () => <Input small type="search" aria-label="Search settings" placeholder="Search settings" />,
+};
 export const Unavailable: Story = {
   args: {
     label: "Port",

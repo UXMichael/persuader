@@ -53,6 +53,7 @@
 .g-error > span { min-width: 0; }
 .g-input, .g-select { min-height: var(--control-md); padding: 0 var(--space-3); border-radius: var(--radius-md);
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font: 400 14px/20px var(--font-text); }
+.g-input--sm { min-height: var(--control-sm); }
 .g-input::placeholder { color: var(--ink-muted); }
 .g-input[aria-invalid="true"], .g-select[aria-invalid="true"] { border-color: var(--danger); }
 .g-error-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); font: 500 12.5px/18px var(--font-text); color: var(--danger); }
@@ -198,14 +199,14 @@
 /* ---------------------------------------------------------------- Seitennavigation */
 .g-sidenav { display: grid; gap: 2px; list-style: none; margin: 0; padding: 0; }
 .g-sidenav button { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; min-height: var(--control-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md);
-  background: none; color: var(--ink); font: 400 14px/20px var(--font-text); text-align: left; cursor: pointer; }
-.g-sidenav button:hover { background: var(--surface-sunken); }
+  background: none; color: var(--ink-muted); font: 400 14px/20px var(--font-text); text-align: left; cursor: pointer; }
+.g-sidenav button:hover { background: var(--surface-sunken); color: var(--ink); }
 .g-count { flex: none; min-width: 20px; padding: 0 6px; border-radius: var(--radius-pill); background: var(--danger-tint); color: var(--danger);
   font: 600 12.5px/20px var(--font-text); text-align: center; }
 .g-sidenav button[aria-current] { background: var(--brand-tint); color: var(--brand-text); font-weight: 600; }
 /* Themen: Überschriften über den Abschnitten, keine zweite Ebene. */
-.g-sidenav__group:not(:first-child) { margin-top: var(--space-4); }
-.g-sidenav__title { display: block; padding: 0 var(--space-3) var(--space-1); font: 600 12.5px/18px var(--font-text); color: var(--ink-muted); }
+.g-sidenav__group:not(:first-child) { margin-top: var(--space-5); }
+.g-sidenav__title { display: block; padding: 0 var(--space-3) var(--space-1); font: 600 14px/20px var(--font-text); color: var(--ink); }
 
 /* ---------------------------------------------------------------- Reiter */
 .g-tabs { display: flex; gap: var(--space-1); }
