@@ -1,7 +1,7 @@
 // Form fields generated from the config schema. A field edits the value one
 // config file sets; `undefined` means the file does not set it and the value of
 // a lower layer or the default applies.
-import { Badge, Button, Disclosure, FieldError, Input, Select, Textarea } from "@uxmichael/glut";
+import { Badge, Button, Disclosure, FieldError, Input, Rule, RuleList, Select, Textarea } from "@uxmichael/glut";
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   describe,
@@ -270,7 +270,15 @@ export function Field(props: FieldProps) {
   const secret = isSecret(name);
 
   return (
-    <Frame {...props} id={id} node={node} kind={kind} onReset={() => onChange(undefined)}>
+    <Frame
+      {...props}
+      // The rules of all files apply together, none replaces another one.
+      upper={props.path.startsWith("approvals.") ? [] : props.upper}
+      id={id}
+      node={node}
+      kind={kind}
+      onReset={() => onChange(undefined)}
+    >
       <Control
         {...props}
         node={node}
@@ -279,6 +287,11 @@ export function Field(props: FieldProps) {
         fallback={fallback}
         secret={secret}
       />
+      {shared && props.path === "approvals.allow_commands" && (
+        <p className="warning">
+          It has no effect in this file, which may come from someone else. Use the user config.
+        </p>
+      )}
       {secret && shared && value !== undefined && (
         <p className="warning">
           This file belongs to the project and may be committed. Prefer an environment variable or
@@ -344,7 +357,8 @@ function Control(props: ControlProps) {
     case "items":
       return <ObjectList {...props} />;
     case "object":
-      return <Properties {...props} />;
+      // The known tools, and any others by name.
+      return node.additionalProperties ? <ToolRules {...props} /> : <Properties {...props} />;
     case "oauth":
       return <BooleanOrObject {...props} />;
     case "json":
@@ -890,6 +904,88 @@ function StringMap({ path, value, lower, onChange }: ControlProps) {
         onAdd={(name) => onChange(setKey(value, name, ""))}
       />
     </div>
+  );
+}
+
+const RULES: Record<string, string> = {
+  always: "Always run",
+  ask: "Ask",
+  never: "Never allow",
+};
+
+/** What happens when the model calls a tool, `approvals.tools`. */
+function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) {
+  const { shared } = useContext(Form);
+  const entries = isObject(value) ? value : {};
+  const known = node.properties ?? {};
+  const inherited = inheritedNames(lower, entries);
+  const others = [
+    ...Object.keys(entries),
+    ...inherited.map(([name]) => name),
+  ].filter((name) => !Object.hasOwn(known, name));
+  const names = [...Object.keys(known), ...others];
+  const set = (name: string, rule: Json | undefined) => onChange(orUnset(setKey(value, name, rule)));
+  return (
+    <>
+      <RuleList aria-label="Tools">
+        {names.map((name) => {
+          const tool = resolve(known[name] ?? (node.additionalProperties as Schema));
+          const own = entries[name];
+          const below = firstSet(child(lower, name));
+          const above = firstSet(child(upper, name));
+          const fallback = below?.value ?? tool.default;
+          // A file of the project can only make the rules stricter.
+          const rules = (tool.enum ?? []).filter((rule) => !shared || rule !== "always");
+          return (
+            <Rule
+              key={name}
+              data-path={`${path}.${name}`}
+              name={name}
+              description={tool.description}
+              origin={
+                above
+                  ? `also in ${above.label}, the stricter rule counts`
+                  : below && own === undefined && `from ${below.label}`
+              }
+            >
+              <Problems path={`${path}.${name}`} />
+              <Select
+                aria-label={name}
+                value={own === undefined ? "" : show(own)}
+                onChange={(event) => set(name, event.target.value || undefined)}
+              >
+                {(own === undefined || Object.hasOwn(known, name) || below) && (
+                  <option value="">
+                    {fallback === undefined ? "Not set" : `Not set (${RULES[show(fallback)]?.toLowerCase() ?? show(fallback)})`}
+                  </option>
+                )}
+                {rules.map((rule) => (
+                  <option key={rule} value={rule}>
+                    {RULES[rule] ?? rule}
+                  </option>
+                ))}
+                {own !== undefined && !rules.includes(show(own)) && (
+                  <option value={show(own)}>
+                    {RULES[show(own)] ?? show(own)} ({shared ? "no effect here" : "invalid"})
+                  </option>
+                )}
+              </Select>
+              {own !== undefined && !Object.hasOwn(known, name) && (
+                <Button aria-label={`Remove ${name}`} onClick={() => set(name, undefined)}>
+                  Remove
+                </Button>
+              )}
+            </Rule>
+          );
+        })}
+      </RuleList>
+      <AddEntry
+        label="Other tool, e.g. server/*"
+        taken={names}
+        check={(name) => nameProblem(node, name)}
+        onAdd={(name) => set(name, "ask")}
+      />
+    </>
   );
 }
 

@@ -23,6 +23,7 @@ import {
   loadSettings,
   saveConfig,
   stopAgents,
+  type ApprovalRules,
   type Layer,
   type LayerId,
   type LoadedSettings,
@@ -110,6 +111,9 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   const [revision, setRevision] = useState(0);
 
   const [setupDraft, setSetupDraft] = useState<JsonObject>({});
+
+  // The field of a rule that was just added, to be shown once it is there.
+  const [ruleField, setRuleField] = useState<string | null>(null);
 
   const [view, setView] = useState<View>("chat");
   const state = project !== null && snapshot ? projectState(snapshot) : null;
@@ -359,6 +363,29 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     setRevision((current) => current + 1);
   };
 
+  /** Adds the rule to the draft of the user config; the user checks and saves it. */
+  const addRule = ({ tools, allow_commands }: ApprovalRules) => {
+    const user = layers.find(({ id }) => id === "user");
+    if (!user) return;
+    const draft = draftOf(user, drafts);
+    const old = isObject(draft.approvals) ? draft.approvals : {};
+    const commands = Array.isArray(old.allow_commands) ? old.allow_commands : [];
+    const approvals: JsonObject = { ...old };
+    if (tools) approvals.tools = { ...(isObject(old.tools) ? old.tools : {}), ...tools };
+    if (allow_commands) approvals.allow_commands = [...new Set([...commands, ...allow_commands])];
+    setDrafts((current) => ({ ...current, user: { ...draft, approvals } }));
+    setLayerId("user");
+    setPage("approvals");
+    setQuery("");
+    setView("settings");
+    setRuleField(allow_commands ? "approvals.allow_commands" : `approvals.tools.${Object.keys(tools ?? {})[0]}`);
+  };
+  useEffect(() => {
+    if (ruleField === null) return;
+    showField(ruleField);
+    setRuleField(null);
+  }, [ruleField]);
+
   const projects = [...new Set(tasks.map((task) => task.project))];
   const listed = projects.length > 0 && !configuring && area !== "models";
   // The list shows it otherwise.
@@ -512,6 +539,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
             (other) => other.project === task.project && !other.worktree && reportOf(other).busy,
           )}
           openElsewhere={showChat}
+          onAddRule={addRule}
           onReport={report}
           onReview={() => {
             if (settingUp) skipSetup(true);

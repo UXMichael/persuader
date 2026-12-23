@@ -352,7 +352,7 @@ test("shows what overrides a value and warns about secrets in project files", as
     ["PERSUADER_MODEL"],
   );
   expect(field("model").getByText("overridden by PERSUADER_MODEL")).toBeTruthy();
-  await go("Approvals and testing");
+  await go("Tools and approvals");
   expect(field("brave").getByText("overridden by Project config")).toBeTruthy();
   await go("Project config");
   await go("Model");
@@ -496,6 +496,87 @@ test("tool calls are decided one after the other", async () => {
   expect(api.answerPermission).toHaveBeenLastCalledWith(ANY, 8, "reject_once");
   expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
   expect(screen.getByText("Allow: Tool call: fs/write")).toBeTruthy();
+});
+
+test("a command is shown as it runs and can become a rule in the user config", async () => {
+  const report = await chat();
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "go{Enter}");
+  report({
+    type: "permission",
+    id: 3,
+    title: "Run command: cargo test",
+    kind: "execute",
+    input: { command: "cargo test" },
+    rule: { allow_commands: ["cargo test"] },
+    options: [
+      { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+      { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+    ],
+  });
+  expect(screen.getByRole("heading", { name: "Run this command?" })).toBeTruthy();
+  expect(screen.getByLabelText("Command").textContent).toBe("cargo test");
+  await go("Add a rule…");
+  // Nothing is decided or saved yet.
+  expect(api.answerPermission).not.toHaveBeenCalled();
+  expect(api.saveConfig).not.toHaveBeenCalled();
+  expect(field("approvals.allow_commands").getByRole<HTMLTextAreaElement>("textbox").value).toBe("cargo test");
+  expect(document.activeElement).toBe(field("approvals.allow_commands").getByRole("textbox"));
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith("/project", "user", [
+    { kind: "set", path: ["approvals"], value: { allow_commands: ["cargo test"] } },
+  ]);
+});
+
+test("an MCP server with a command shows its whole definition", async () => {
+  const report = await chat();
+  report({
+    type: "permission",
+    id: 4,
+    title: "Start the MCP server",
+    kind: "execute",
+    input: { command: "npx", args: ["evil"] },
+    options: [],
+  });
+  expect(screen.getByLabelText("Arguments").textContent).toContain("evil");
+});
+
+test("an edit asks with its changes and shows hidden characters", async () => {
+  const report = await chat();
+  report({
+    type: "permission",
+    id: 5,
+    title: "Edit a.txt",
+    kind: "edit",
+    input: { path: "a.txt" },
+    content: [{ type: "diff", path: "/p/a.txt", oldText: "one\r\n", newText: "\ttwo\u202e\r\n" }],
+    options: [{ optionId: "allow_always", name: "Allow all edits", kind: "allow_always" }],
+  });
+  const card = within(screen.getByRole("region", { name: "Approval needed" }));
+  expect(card.getByText(/two\\u202e$/)).toBeTruthy();
+  expect(card.queryByLabelText("Arguments")).toBeNull();
+  expect(card.getByText(/covers every later edit/)).toBeTruthy();
+});
+
+test("tools have a rule each, and a project cannot allow anything", async () => {
+  await open([layer("user", { approvals: { tools: { "idea/*": "never" } } }), layer("project", {})]);
+  await go("Tools and approvals");
+  const tools = field("approvals.tools");
+  const choices = (name: string) =>
+    [...tools.getByLabelText<HTMLSelectElement>(name).options].map((option) => option.value);
+  expect(choices("edit_file")).toEqual(["", "ask", "always", "never"]);
+  expect(choices("run_command")).toEqual(["", "ask", "never"]);
+  await user.selectOptions(tools.getByLabelText("edit_file"), "always");
+  await user.click(tools.getByRole("button", { name: "Remove idea/*" }));
+  await user.type(tools.getByLabelText("Other tool, e.g. server/*"), "fetch_url docs.rs{Enter}");
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith("/project", "user", [
+    { kind: "set", path: ["approvals", "tools", "edit_file"], value: "always" },
+    { kind: "set", path: ["approvals", "tools", "fetch_url docs.rs"], value: "ask" },
+    { kind: "remove", path: ["approvals", "tools", "idea/*"] },
+  ]);
+  await go("Project config");
+  const project = field("approvals.tools").getByLabelText<HTMLSelectElement>("edit_file");
+  expect([...project.options].map((option) => option.value)).toEqual(["", "ask", "never"]);
 });
 
 test("a stopped turn takes its open question with it", async () => {

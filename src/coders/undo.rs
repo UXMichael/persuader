@@ -1,6 +1,7 @@
 //! Undo for the edits of this session, used by `/undo` and ACP clients.
 //!
-//! Each set of edits that is written together is one step. A step keeps the
+//! Each set of edits that is written together is one step, and so are the
+//! edits that the tools of one answer make. A step keeps the
 //! content of its files before and after, because the parent commit is not
 //! enough to go back to: a commit also contains what the user had changed in
 //! those files but not committed yet. It also works without Git.
@@ -66,31 +67,50 @@ impl UndoLog {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Adds the files that were written together.
-    pub fn record(&self, mut files: Vec<FileChange>) {
+    /// Adds the files that were written together and returns the id of the step.
+    /// They join the step `join` if that is still the latest one and not
+    /// committed.
+    pub fn record(&self, mut files: Vec<FileChange>, join: Option<u64>) -> Option<u64> {
+        let mut log = self.lock();
+        let joined = log
+            .steps
+            .back()
+            .is_some_and(|step| Some(step.id) == join && step.commit.is_none());
+        let id = if joined {
+            let step = log.steps.pop_back()?;
+            for earlier in step.files {
+                match files.iter_mut().find(|file| file.path == earlier.path) {
+                    Some(file) => file.before = earlier.before,
+                    None => files.push(earlier),
+                }
+            }
+            step.id
+        } else {
+            log.next_id
+        };
         files.retain(|file| file.before.as_ref() != Some(&file.after));
         if files.is_empty() {
-            return;
+            return None;
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        let mut log = self.lock();
         if log.steps.len() == MAX_STEPS {
             log.steps.pop_front();
         }
-        let id = log.next_id;
-        log.next_id += 1;
+        log.next_id = log.next_id.max(id + 1);
         log.steps.push_back(Step {
             id,
             files,
             commit: None,
         });
+        Some(id)
     }
 
     /// Notes that `files` were committed, and the latest step with them.
     pub fn committed(&self, id: String, files: Vec<PathBuf>, message: &str) {
         if let Some(step) = self.lock().steps.back_mut()
             && step.commit.is_none()
-            && step.files.iter().all(|file| files.contains(&file.path))
+            // Files that Git ignores are in the step, but not in the commit.
+            && step.files.iter().any(|file| files.contains(&file.path))
         {
             step.commit = Some(Commit {
                 id,
@@ -163,6 +183,7 @@ impl Coder {
             .map_err(|error| anyhow!("could not restore {}: {error}", file.path.display()))?;
         }
         log.steps.pop_back();
+        self.tool_edits = Default::default();
         self.messages.push(ChatMessage::new(
             "user",
             UNDONE.text().replace("{files}", &change.files.join("\n")),

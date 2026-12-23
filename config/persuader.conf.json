@@ -46,6 +46,12 @@
     "lsp-timeout": 30,
     "agent-tools": true,
     "max-tool-calls": 25,
+    // Tool calls that do not ask, always ask or are refused:
+    // "approvals": {
+    //     "tools": { "edit_file": "always", "fetch_url docs.rs": "always" },
+    //     "allow_commands": ["cargo test *", "git status"],
+    //     "deny_commands": ["git push *"],
+    // },
     // "prompts-dir": "/path/to/prompts",
 
     // Files added to the chat for every project:

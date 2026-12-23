@@ -78,6 +78,7 @@ mod tests {
             memory: None,
             rag: None,
             agent_tools: false,
+            can_edit: false,
             skills: None,
         }
     }

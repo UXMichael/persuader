@@ -25,7 +25,7 @@ use crate::coders::Coder;
 use crate::llm::models::ModelSettings;
 use crate::llm::{ChatMessage, LlmBackend, ProviderBackend, ToolSpec, claude_cli};
 use crate::mcp::{McpManager, McpServerConfig};
-use crate::tools::{ToolApprover, ToolExecutor};
+use crate::tools::{Question, ToolApprover, ToolExecutor};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use std::collections::BTreeMap;
@@ -71,11 +71,7 @@ struct AllowTools;
 
 #[async_trait]
 impl ToolApprover for AllowTools {
-    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
-        true
-    }
-
-    async fn approve_command(&self, _command: &str) -> bool {
+    async fn approve(&self, _question: Question<'_>) -> bool {
         true
     }
 }

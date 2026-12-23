@@ -78,7 +78,7 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   the terminal reads, too.
 
 - Asks before the agent calls an external tool. "Always allow" lasts until the agent stops; without a
-  decision the tool does not run. `yes-always` and `brave` in the config switch the questions off.
+  decision the tool does not run. `yes-always` and `brave` in the config switch most questions off, the page “Tools and approvals” sets it for each tool.
 
 ## Development
 

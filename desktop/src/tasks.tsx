@@ -10,6 +10,7 @@ import {
   mergeWorktree,
   removeWorktree,
   worktreeState,
+  type ApprovalRules,
   type Worktree,
   type WorktreeState,
 } from "./api";
@@ -97,6 +98,7 @@ export function TaskView(props: {
   /** An agent is changing the project folder. */
   projectBusy: boolean;
   openElsewhere: ShowChat;
+  onAddRule: (rule: ApprovalRules) => void;
   onReport: (id: string, report: Report) => void;
   onReview: () => void;
   onRemoved: () => void;
@@ -144,6 +146,7 @@ export function TaskView(props: {
         project={folder}
         hidden={area !== "chat"}
         openElsewhere={props.openElsewhere}
+        onAddRule={props.onAddRule}
       />
       <KnowledgeView agent={agent} hidden={!active || area !== "knowledge"} />
     </div>

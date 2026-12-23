@@ -1,7 +1,9 @@
-use anyhow::Result;
+use crate::tools::approvals::Approvals;
+use anyhow::{Context, Result};
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser};
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Parser)]
 #[command(
@@ -184,9 +186,9 @@ pub struct Args {
     /// Seconds to wait for a language server to start or finish checking an edit.
     #[arg(long, env = "PERSUADER_LSP_TIMEOUT", default_value_t = crate::lsp::DEFAULT_TIMEOUT_SECS)]
     pub lsp_timeout: u64,
-    /// Offer the built-in tools that read and search the project, run shell
-    /// commands and fetch web pages. Every command asks for approval, also
-    /// with `--yes-always`.
+    /// Offer the built-in tools that read, search and edit the project, run
+    /// shell commands and fetch web pages. Commands ask for approval, also
+    /// with `--yes-always`, unless the config section `approvals` allows them.
     #[arg(long, env = "PERSUADER_AGENT_TOOLS", default_value_t = true, action = ArgAction::Set)]
     pub agent_tools: bool,
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 25)]
@@ -207,6 +209,9 @@ pub struct Args {
     /// The `team` config section (lead and agents).
     #[arg(skip)]
     pub team_config: serde_json::Value,
+    /// The `approvals` config section: which tool calls ask, run or are refused.
+    #[arg(skip)]
+    pub approvals: Arc<Approvals>,
     /// liter-llm client configuration from the `[llm]` config table.
     #[arg(skip)]
     pub llm: liter_llm::LlmConfig,
@@ -224,11 +229,12 @@ impl Args {
 
         let cwd = std::env::current_dir()?;
         let git_root = crate::repo::GitRepo::discover(&cwd).map(|repo| repo.root);
-        let config = crate::cli::config::load_config(
+        let layers = crate::cli::config::load_layers(
             &cwd,
             git_root.as_deref(),
             initial.config.as_deref().map(Path::new),
         )?;
+        let config = crate::cli::config::merge_layers(&layers);
         let (config_args, unknown) = crate::cli::config::config_to_args(&config, &matches);
         let mut combined = vec![raw_args[0].clone()];
         combined.extend(config_args.into_iter().map(OsString::from));
@@ -238,6 +244,24 @@ impl Args {
         args.lsp_servers = config.get("lsp_servers").cloned().unwrap_or_default();
         args.team_config = config.get("team").cloned().unwrap_or_default();
         args.llm = crate::cli::config::llm_config(&config)?;
+        // Read per file: a project's file may only make the rules stricter.
+        let mut approvals = Approvals::default();
+        for layer in &layers {
+            let Some(section) = layer.value.get("approvals") else {
+                continue;
+            };
+            let ignored = approvals
+                .add(section, layer.trusted)
+                .with_context(|| format!("invalid approvals in {}", layer.path.display()))?;
+            if !ignored.is_empty() {
+                eprintln!(
+                    "Warning: {} cannot allow anything without asking; ignoring {}. Set it in the user config instead.",
+                    layer.path.display(),
+                    ignored.join(", ")
+                );
+            }
+        }
+        args.approvals = Arc::new(approvals);
         for key in unknown {
             // Secrets in config files are always reported, other keys only
             // with --verbose.
