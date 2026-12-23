@@ -24,12 +24,17 @@ const manifest: api.ExtensionManifest = {
   requires: "",
   mcp_servers: {},
   profiles: {},
+  hooks: { before_tool: [], after_tool: [] },
 };
 const kit: api.Extension = {
   ...manifest,
   name: "kit",
   mcp_servers: { db: { command: "node", args: ["\u202eserver.js"] } },
   profiles: { dba: { mode: "ask" } },
+  hooks: {
+    before_tool: [{ tools: ["edit_file"], command: "guard\u200b", args: [], env: {}, timeout: 10 }],
+    after_tool: [],
+  },
   scope: "project",
   dir: "/repo/.persuader/extensions/kit",
   state: "new",
@@ -37,7 +42,7 @@ const kit: api.Extension = {
   commands: ["query"],
   skills: [],
   prompts: [],
-  unknown: ["hooks"],
+  unknown: ["panels"],
 };
 const overview = (...installed: api.Extension[]): api.ExtensionOverview => ({
   installed,
@@ -66,7 +71,10 @@ test("a new extension shows what it contains and is allowed as it was seen", asy
   expect(entry.getByText("Not allowed yet")).toBeTruthy();
   expect(entry.getByText(/"command": "node"/).textContent).toContain("\\u202eserver.js");
   expect(entry.getByText("/query")).toBeTruthy();
-  expect(entry.getByText("hooks")).toBeTruthy();
+  expect(entry.getByText(/^Runs programs before tool calls/)).toBeTruthy();
+  expect(entry.queryByText(/^Runs programs after tool calls/)).toBeNull();
+  expect(entry.getByText(/"edit_file"/).textContent).toContain("guard\\u200b");
+  expect(entry.getByText("panels")).toBeTruthy();
 
   await go("Allow kit");
   expect(api.allowExtension).toHaveBeenCalledWith(null, kit.dir, "f1");

@@ -454,6 +454,8 @@ async fn subagents_follow_their_profile_and_never_get_more_than_the_chat() {
         rules: &Arc::default(),
     };
     crate::profiles::setup(&mut main, &Arc::new(profiles), &base).unwrap();
+    let hooks = Arc::new(crate::tools::hooks::Hooks::default());
+    main.tools.hooks = Arc::clone(&hooks);
     let args = Args::try_parse_from(["persuader", "--stream", "false", "--auto-commits", "false"]);
     setup_subagents(
         &mut main,
@@ -490,6 +492,7 @@ async fn subagents_follow_their_profile_and_never_get_more_than_the_chat() {
         assert_eq!(rule(&theirs, "fetch_url"), Some(Rule::Never));
         assert_eq!(theirs.model.name, "anthropic/claude-haiku-4-5");
         assert!(coder.tools.team.is_none());
+        assert!(Arc::ptr_eq(&coder.tools.hooks, &hooks), "a guard holds for subagents");
         let system = &coder.format_messages()[0].content;
         assert!(system.contains("You are coder") && system.contains("Write code."));
     }

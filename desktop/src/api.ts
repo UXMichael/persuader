@@ -625,6 +625,18 @@ export interface ExtensionManifest {
   requires: string;
   mcp_servers: JsonObject;
   profiles: JsonObject;
+  hooks: { before_tool: ExtensionHook[]; after_tool: ExtensionHook[] };
+}
+
+/** A program that checks tool calls. */
+export interface ExtensionHook {
+  /** Names of tools; `*` stands for any characters. */
+  tools: string[];
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  /** Seconds. */
+  timeout: number;
 }
 
 export interface Extension extends ExtensionManifest {
