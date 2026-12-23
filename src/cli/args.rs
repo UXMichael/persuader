@@ -3,7 +3,9 @@ use crate::tools::approvals::Approvals;
 use anyhow::{Context, Result};
 use clap::{ArgAction, ArgMatches, CommandFactory, FromArgMatches, Parser};
 use persuader_config::ConfigLayer;
+use persuader_extensions::{Choice, Extensions};
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -189,6 +191,11 @@ pub struct Args {
     /// `.persuader.conf.json`. Each one starts only after you allow it.
     #[arg(long, env = "PERSUADER_CLAUDE_MCP", default_value_t = true, action = ArgAction::Set)]
     pub claude_mcp: bool,
+    /// Use the installed extensions (`extensions/` next to the user config and
+    /// `.persuader/extensions/` of the project). Each one works only after you
+    /// allow it, see `/extensions`.
+    #[arg(long, env = "PERSUADER_EXTENSIONS", default_value_t = true, action = ArgAction::Set)]
+    pub extensions: bool,
     /// Seconds to wait for a language server to start or finish checking an edit.
     #[arg(long, env = "PERSUADER_LSP_TIMEOUT", default_value_t = crate::lsp::DEFAULT_TIMEOUT_SECS)]
     pub lsp_timeout: u64,
@@ -221,6 +228,9 @@ pub struct Args {
     /// The `profiles` config section with the profile to start with.
     #[arg(skip)]
     pub profiles: Arc<Profiles>,
+    /// The extensions for the working directory, with the user's choices.
+    #[arg(skip)]
+    pub installed_extensions: Extensions,
     /// What `model` and `chat_mode` are without that profile, if it sets them.
     #[arg(skip)]
     pub base_model: Option<String>,
@@ -276,6 +286,7 @@ impl Args {
             }
         }
         args.approvals = Arc::new(approvals);
+        args.find_extensions(&cwd);
         args.apply_profiles(&layers, &matches)?;
         for key in unknown {
             // Secrets in config files are always reported, other keys only
@@ -289,6 +300,39 @@ impl Args {
             }
         }
         Ok(args)
+    }
+
+    /// Reads the extensions and asks about new ones in the terminal, because they
+    /// can bring the profile to start with. Editors are asked in the chat.
+    fn find_extensions(&mut self, cwd: &Path) {
+        let mut all = crate::extensions::load(cwd);
+        if !self.extensions || self.init_prompts {
+            for extension in all.iter().cloned().collect::<Vec<_>>() {
+                let _ = all.decide(&extension, Choice::RejectOnce);
+            }
+            self.installed_extensions = all;
+            return;
+        }
+        for problem in &all.problems {
+            eprintln!("Warning: {}", crate::utils::visible(problem));
+        }
+        for extension in all.undecided() {
+            let name = extension.name();
+            if self.acp {
+                continue;
+            }
+            if self.gui || !std::io::stdin().is_terminal() {
+                eprintln!(
+                    "Warning: the extension `{name}` is not used: allow it with `/extensions enable {name}` or start persuader in a terminal."
+                );
+                continue;
+            }
+            let choice = crate::cli::approver::ask_extension(&extension);
+            if let Err(error) = all.decide(&extension, choice) {
+                eprintln!("Warning: {error:#}");
+            }
+        }
+        self.installed_extensions = all;
     }
 
     /// Reads the agent profiles and takes over the model and the chat mode of the
@@ -313,10 +357,31 @@ impl Args {
                 names.push((name.to_string(), layer.trusted));
             }
         }
+        for extension in self.installed_extensions.active() {
+            for note in crate::extensions::add_profiles(&mut profiles, extension) {
+                eprintln!("Warning: {note}");
+            }
+        }
         let explicit = |id: &str| crate::cli::config::has_explicit_value(matches, id);
         if explicit("agent_profile") {
             names.extend(self.agent_profile.clone().map(|name| (name, true)));
         }
+        // Switching an extension off must not keep persuader from starting.
+        names.retain(|(name, _)| {
+            let name = name.trim();
+            let source = self
+                .installed_extensions
+                .iter()
+                .find(|it| it.manifest.profiles.contains_key(name));
+            let Some(extension) = source.filter(|_| profiles.find(name).is_err()) else {
+                return true;
+            };
+            eprintln!(
+                "Warning: starting without the agent profile `{name}`: its extension `{}` is not in use.",
+                extension.name()
+            );
+            false
+        });
         profiles.start_with(&names)?;
         if let Some(profile) = profiles.start().and_then(|name| profiles.find(name).ok()) {
             if let Some(model) = profile.model.clone().filter(|_| !explicit("model")) {

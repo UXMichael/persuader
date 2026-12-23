@@ -300,6 +300,11 @@
       "type": "boolean",
       "default": true
     },
+    "extensions": {
+      "description": "Use the installed extensions: packages of MCP servers, skills, commands, agent profiles and prompts in extensions/ next to the user config and in .persuader/extensions/ of the project. persuader asks before it uses one for the first time and when its files have changed. /extensions manages them. --extensions / PERSUADER_EXTENSIONS.",
+      "type": "boolean",
+      "default": true
+    },
     "lsp": {
       "description": "Check every edit with the installed language servers (rust-analyzer, typescript-language-server, abaplint, pyright, gopls, clangd, ...) and send new errors back to the model; also enables the lsp_* navigation tools. --lsp / PERSUADER_LSP.",
       "type": "boolean",

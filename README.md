@@ -925,6 +925,63 @@ name clash the personal skill wins, then the nearest one.
 
 `"claude-skills": false` and `"claude-mcp": false` turn them off.
 
+## Extensions
+
+An extension is a folder that bundles MCP servers, skills, slash commands, agent profiles and prompts, so
+that they are installed, allowed and switched off together. It is in `extensions/` next to the user config
+(for all projects) or in `.persuader/extensions/` of a project, where you can commit it for everyone.
+
+```
+my-kit/
+  extension.json            manifest, the only file that is required
+  commands/<name>.md        slash command /<name>: a text for the model
+  skills/<name>/SKILL.md    skill, as in Claude Code
+  prompts/                  replaces built-in prompts, see "Custom prompts"
+```
+
+```jsonc
+// extension.json
+{
+    "name": "my-kit",                       // lower case letters, digits, hyphens
+    "version": "1.0.0",
+    "description": "Tools for our database",
+    "homepage": "https://example.com",      // optional, also "author"
+    "requires": "Node.js 20",               // optional, shown to the user
+    "mcp_servers": {                        // as in the config
+        "db": { "command": "node", "args": ["${PERSUADER_EXTENSION_DIR}/server.js"], "env": { "KEY": "${DB_KEY}" } }
+    },
+    "profiles": {                           // as in the config
+        "dba": { "prompt": "You review SQL.", "mode": "ask", "subagent": true }
+    }
+}
+```
+
+- **Nothing works before you allow it.** persuader shows what a new extension contains and asks: in the
+  terminal when it starts, in editors and the desktop app with the first message. `--yes-always` and brave
+  mode do not answer this question, and without a terminal only extensions you have allowed are used. The
+  answer holds for exactly these files: when one of them changes, persuader asks again. The choices are in
+  `~/.persuader/extension-choices.json`, outside of the project.
+- **`/extensions`** lists them. `/extensions catalog` shows those that come with persuader (code review,
+  tests, release notes, a browser with Playwright, documentation with Context7), and
+  `/extensions install [--project] <source>` installs one from the catalog, a folder or a Git repository
+  (`https://example.com/tools.git#folder/in/it`). Then `/extensions enable <name>` allows it, `disable`
+  switches it off, `show` tells what it contains and `remove` deletes it. Changes apply to new sessions. The
+  desktop app has a page for all of this.
+- **Tool calls still ask.** Allowing an extension starts its servers, it does not approve their tools. The
+  servers are named `<extension>-<server>`, which is also the name for rules in `approvals`
+  (`"my-kit-db/*": "always"`). Its profiles can only make your rules stricter.
+- **Your own things win** over those of the same name in an extension: persuader's commands, your skills and
+  those of the project, profiles of the config, and prompt files.
+- `${VAR}` and `${VAR:-default}` are replaced in the definitions of servers. Servers run in the project, with
+  `PERSUADER_EXTENSION_DIR` (its own folder), `PERSUADER_EXTENSION_DATA` (a folder for files it writes; in its
+  own folder they would count as a change) and `PERSUADER_PROJECT_DIR`. In commands `$ARGUMENTS`, `$0` and
+  the front matter `description` and `argument-hint` work as in skills.
+- A program that a server downloads, for example with `npx`, is not part of the checked files. Pin its
+  version.
+- Extensions of other programs, such as aider-desk, do not work here.
+
+`"extensions": false` turns all of them off.
+
 ## Semantic search and documents
 
 The repository map ranks code by the names a message mentions. A question such as "where are
@@ -982,7 +1039,8 @@ search as a tool only.
 | `/profile [name\|none]`       | Show or choose the [agent profile](#agent-profiles)                 |
 | `/map`, `/map-refresh`        | Print the repository map                                            |
 | `/mcp [reset]`                | List connected MCP servers and their tools; `reset` forgets the choices about `.mcp.json` |
-| `/skills`                     | List Claude's skills of the project and your personal ones          |
+| `/skills`                     | List the skills of the project, your personal ones and those of extensions|
+| `/extensions [command]`       | List, install, allow, switch off or remove [extensions](#extensions)|
 | `/<skill> [arguments]`        | Use a skill                                                         |
 | `/brave [on\|off]`            | Toggle brave mode (tool calls run without confirmation)             |
 | `/lsp`                        | Show the installed and running language servers                     |
@@ -1212,6 +1270,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--memory-embedding-model <MODEL>`         | `PERSUADER_MEMORY_EMBEDDING_MODEL`          | `ParaphraseMLMiniLML12V2Q`     |
 | `--claude-skills <BOOL>`                   | `PERSUADER_CLAUDE_SKILLS`                   | `true`                         |
 | `--claude-mcp <BOOL>`                      | `PERSUADER_CLAUDE_MCP`                      | `true`                         |
+| `--extensions <BOOL>`                      | `PERSUADER_EXTENSIONS`                      | `true`                         |
 | `--rag <BOOL>`                             | `PERSUADER_RAG`                             | `true`                         |
 | `--rag-context-tokens <N>`                 | `PERSUADER_RAG_CONTEXT_TOKENS`              | `1024` (`0`: tool only)        |
 | `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |

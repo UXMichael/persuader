@@ -25,6 +25,7 @@ dependencies = [
  "open",
  "pdf-extract",
  "persuader-config",
+ "persuader-extensions",
  "persuader-models",
  "regex",
  "reqwest 0.13.5",
@@ -6126,6 +6127,7 @@ dependencies = [
  "anyhow",
  "liter-llm",
  "persuader-config",
+ "persuader-extensions",
  "persuader-models",
  "serde",
  "serde_json",
@@ -6136,6 +6138,18 @@ dependencies = [
  "tempfile",
  "tokio",
  "which",
+]
+
+[[package]]
+name = "persuader-extensions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "persuader-config",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]

@@ -7,6 +7,7 @@
 
 mod agent;
 mod config;
+mod extensions;
 mod library;
 mod llm;
 mod settings;
@@ -58,6 +59,11 @@ fn main() {
             agent::undo_change,
             config::load_config,
             config::save_config,
+            extensions::allow_extension,
+            extensions::install_extension,
+            extensions::list_extensions,
+            extensions::remove_extension,
+            extensions::turn_off_extension,
             library::delete_model,
             library::delete_profile,
             library::library_models,

@@ -2,6 +2,7 @@ mod acp;
 mod cli;
 mod coders;
 mod context;
+mod extensions;
 mod gui;
 #[cfg(test)]
 mod live_tests;
@@ -127,6 +128,21 @@ fn setup_skills(args: &Args, coder: &mut Coder) {
     if args.claude_skills {
         coder.skills = claude_dirs(&coder.root).map(SkillStore::for_project);
     }
+}
+
+/// Gives `coder` what the allowed extensions contain. After
+/// [`setup_skills`], whose skills win.
+async fn setup_extensions(
+    args: &Args,
+    coder: &mut Coder,
+    allowed: &[persuader_extensions::Extension],
+    notify: &dyn Fn(&str),
+) -> Vec<String> {
+    let connecting = extensions::Connecting {
+        timeout: args.mcp.then(|| mcp_timeout(args)),
+        notify,
+    };
+    extensions::apply(coder, allowed, connecting).await
 }
 
 /// Sets up the language servers for `coder` (they start on first use).
@@ -329,12 +345,19 @@ async fn run() -> Result<()> {
             .as_ref()
             .map(|repo| repo.root.clone())
             .or_else(|| GitRepo::discover(&root).map(|repo| repo.root));
-        let dirs = prompts::prompt_dirs(
+        // Those of extensions come first, so that the user's own ones win.
+        let mut dirs: Vec<PathBuf> = args
+            .installed_extensions
+            .active()
+            .filter(|extension| !extension.prompts.is_empty())
+            .map(|extension| extension.dir.join("prompts"))
+            .collect();
+        dirs.extend(prompts::prompt_dirs(
             user_dir.as_deref(),
             &root,
             git_root.as_deref(),
             args.prompts_dir.as_deref().map(Path::new),
-        );
+        ));
         prompts::read_overrides(&dirs)
     };
     prompts::init(&prompt_overrides);
@@ -531,6 +554,10 @@ async fn run() -> Result<()> {
     setup_lsp(&args, &mut coder, &|warning| io.tool_warning(warning));
     setup_memory(&args, &mut coder);
     setup_skills(&args, &mut coder);
+    let allowed: Vec<_> = args.installed_extensions.active().cloned().collect();
+    for warning in setup_extensions(&args, &mut coder, &allowed, &notify).await {
+        io.tool_warning(&warning);
+    }
     for file in &args.files {
         coder.add_file(file, false);
     }
@@ -575,6 +602,10 @@ async fn run() -> Result<()> {
         if count > 0 {
             io.tool_output(&format!("Skills available: {count} (/skills lists them)"));
         }
+    }
+    if !allowed.is_empty() {
+        let names: Vec<&str> = allowed.iter().map(|extension| extension.name()).collect();
+        io.tool_output(&format!("Extensions: {}", names.join(", ")));
     }
     if let Some(lsp) = &coder.lsp {
         io.tool_output(&format!("Language servers: {}", lsp.server_names()));

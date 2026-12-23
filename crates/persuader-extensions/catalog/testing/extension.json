@@ -1,0 +1,6 @@
+{
+  "name": "testing",
+  "version": "1.0.0",
+  "description": "Writes tests that fit the project, with a command and a skill about good test cases.",
+  "author": "persuader"
+}

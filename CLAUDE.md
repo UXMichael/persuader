@@ -13,7 +13,8 @@ code and documents semantically (RAG) and has a team mode with several agents.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
 - The root crate is binary only (**no lib target**). Workspace members: the libraries
-  `crates/persuader-config` (config files) and `crates/persuader-models` (model library), and
+  `crates/persuader-config` (config files), `crates/persuader-extensions` (extensions) and
+  `crates/persuader-models` (model library), and
   `desktop/src-tauri`, the Tauri desktop app that shares them. The app is not a default member: plain `cargo build`/`test` skip it.
 - JavaScript: a pnpm workspace (`pnpm-workspace.yaml`, one lockfile in the root) of `desktop` and
   `packages/glut`, the component library `@uxmichael/glut` that other applications can use, too.
@@ -71,6 +72,10 @@ crates/persuader-config/
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
                       (`update_file`: changes single values and keeps the user's comments), worktree.rs (linked Git
                       worktrees use config, notes and documents of the main checkout)
+crates/persuader-extensions/
+                      extensions as packages: lib.rs (manifest `extension.json`, the user's choice bound to a
+                      fingerprint of all files), install.rs (from catalog, folder, Git), catalog.rs and
+                      catalog/ (those that come with persuader; list new files in catalog.rs)
 crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
@@ -166,6 +171,8 @@ src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags +
                       ABAP via a statement scanner (map/abap.rs)
 src/profiles.rs       agent profiles (config `profiles`, `agent-profile`): model, mode, prompt and rules on
                       top of `approvals`; the chat's profile is `Coder::profiles`, changed by `choose`
+src/extensions.rs     what an allowed extension adds to a session (servers, skills, commands, profiles),
+                      `/extensions`; its prompts are read in main.rs
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/utils.rs          small helpers (token estimate, fences, paths)
@@ -259,6 +266,9 @@ DEVELOP.md            longer build/run/debug guide for humans
   steer the agent ask in spite of `always` (`steers` in `src/tools/builtin/edit.rs`).
 - Servers of a project's `.mcp.json` start only after the user allowed their exact definition;
   neither `--yes-always`, brave mode nor anything inside the project may answer that question.
+- An extension has no effect before the user has allowed exactly its files (fingerprint in
+  `crates/persuader-extensions`); neither `--yes-always`, brave mode nor anything inside the project may
+  answer that question. Allowing one approves no tool calls, and its profiles are never trusted.
 - Removing a worktree (`desktop/src-tauri/src/worktrees.rs`) must never lose uncommitted work without the
   user's confirmation: it needs the token of the state the user has seen.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
