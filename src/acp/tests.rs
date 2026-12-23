@@ -67,10 +67,14 @@ struct TestSessions {
     editor_servers: Mutex<Vec<Map<String, Value>>>,
     /// Backend of the team member `coder`; the session runs in team mode.
     team_member: Option<Arc<MockBackend>>,
+    /// Model of the lead in team mode, which answers with the backend of the member.
+    lead_model: Option<&'static str>,
     /// With memory notes and documents in folders of the project.
     knowledge: bool,
     /// Where sessions are stored.
     sessions: Option<PathBuf>,
+    /// State directory with the choices about `.mcp.json`, which is read when set.
+    project_choices: Option<PathBuf>,
 }
 
 impl TestSessions {
@@ -81,8 +85,10 @@ impl TestSessions {
             auto_approve: false,
             editor_servers: Mutex::new(Vec::new()),
             team_member: None,
+            lead_model: None,
             knowledge: false,
             sessions: None,
+            project_choices: None,
         }
     }
 }
@@ -91,6 +97,13 @@ impl TestSessions {
 impl SessionFactory for TestSessions {
     fn sessions_dir(&self) -> Option<PathBuf> {
         self.sessions.clone()
+    }
+
+    fn project_mcp(&self, cwd: &Path, editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
+        let Some(state) = &self.project_choices else {
+            return ProjectMcp::default();
+        };
+        ProjectMcp::find(&[cwd.to_path_buf()], editor_mcp_servers, Some(state)).0
     }
 
     async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
@@ -129,8 +142,12 @@ impl SessionFactory for TestSessions {
         let Some(member) = &self.team_member else {
             return Ok(());
         };
+        let mut lead = json!({"prompt": "Coordinate."});
+        if let Some(model) = self.lead_model {
+            lead["model"] = json!(model);
+        }
         let config = crate::team::TeamConfig::parse(&json!({
-            "lead": {"prompt": "Coordinate."},
+            "lead": lead,
             "agents": {"coder": {"prompt": "Write code."}},
         }))?;
         let args = <Args as clap::Parser>::try_parse_from(["persuader"])?;
@@ -307,6 +324,7 @@ fn editor_mcp_servers_use_the_config_format() {
             command: "java".into(),
             args: vec!["-jar".into(), "mcp.jar".into()],
             env: [("PORT".to_string(), "64342".to_string())].into(),
+            cwd: None,
         }
     );
     assert_eq!(
@@ -1057,6 +1075,94 @@ async fn the_model_is_changed_for_the_session() {
             let set = json!({"configId": option, "value": value});
             let refused = call(method, set).await.response;
             assert_eq!(refused["error"]["code"], rpc::INVALID_PARAMS);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn project_mcp_servers_are_asked_for_once_with_the_first_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join(FILE),
+        r#"{"mcpServers": {"demo": {"command": "persuader-test-missing-program"}}}"#,
+    )
+    .unwrap();
+    let backend = Arc::new(MockBackend::new(["Hi", "Hi again", "New session"]));
+    let mut factory = TestSessions::new(Some(backend));
+    // Approved tool calls do not approve a server, and the team gets its tools.
+    factory.auto_approve = true;
+    factory.team_member = Some(Arc::new(MockBackend::new(Vec::<String>::new())));
+    factory.project_choices = Some(temp.path().join("state"));
+    let prompt = |session: &str| json!({"sessionId": session, "prompt": [{"type": "text", "text": "Hello"}]});
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client.request(2, "session/prompt", prompt(&session)).await;
+        let first = client.exchange(2, Some("reject_once")).await;
+        assert_eq!(first.permission_requests.len(), 1);
+        let call = &first.permission_requests[0]["toolCall"];
+        assert_eq!(
+            call["rawInput"]["command"],
+            "persuader-test-missing-program"
+        );
+        assert_eq!(first.message_text(), "Hi");
+        client.request(3, "session/prompt", prompt(&session)).await;
+        let second = client.exchange(3, None).await;
+        assert!(second.permission_requests.is_empty());
+
+        // Allowed in a new session: it is started, which fails here.
+        let session = client.new_session(4, temp.path()).await;
+        client.request(5, "session/prompt", prompt(&session)).await;
+        let third = client.exchange(5, Some("allow_always")).await;
+        assert_eq!(third.permission_requests.len(), 1);
+        let text = third.message_text();
+        assert!(text.contains("MCP server `demo` unavailable"), "{text}");
+
+        // The lasting choice is not asked for again.
+        let session = client.new_session(6, temp.path()).await;
+        client.request(7, "session/prompt", prompt(&session)).await;
+        let fourth = client.exchange(7, None).await;
+        assert!(fourth.permission_requests.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_chosen_model_survives_the_late_team_setup() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join(FILE),
+        r#"{"mcpServers": {"demo": {"command": "persuader-test-missing-program"}}}"#,
+    )
+    .unwrap();
+    let mut factory = TestSessions::new(None);
+    factory.team_member = Some(Arc::new(MockBackend::new(["Hi", "Hi again"])));
+    factory.lead_model = Some("openai/lead");
+    factory.project_choices = Some(temp.path().join("state"));
+    with_agent(&factory, |mut client| async move {
+        for (start, chosen) in [(1, None), (10, Some("work/gpt"))] {
+            let session = client.new_session(start, temp.path()).await;
+            if let Some(model) = chosen {
+                let set = json!({"sessionId": session, "configId": "model", "value": model});
+                client
+                    .request(start + 1, "session/set_config_option", set)
+                    .await;
+                client.exchange(start + 1, None).await;
+            }
+            let prompt =
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "Hello"}]});
+            client.request(start + 2, "session/prompt", prompt).await;
+            let answer = client.exchange(start + 2, Some("reject_once")).await;
+            let update = answer.updates_of("config_option_update");
+            let model = &update[0]["configOptions"][1];
+            assert_eq!(model["currentValue"], chosen.unwrap_or("openai/lead"));
+            // The configured model, now that of the lead, can be chosen again.
+            let offered = model["options"].as_array().unwrap();
+            assert!(
+                offered
+                    .iter()
+                    .any(|option| option["value"] == "openai/lead")
+            );
         }
     })
     .await;

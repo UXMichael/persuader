@@ -87,7 +87,7 @@ const named: Page[] = [
     description: "How a chat starts and how the model answers.",
     parts: [
       { title: "Answers", keys: ["chat-mode", "chat-language", "stream", "max-reflections"] },
-      { title: "In the chat from the start", keys: ["project-instructions", "file", "read"] },
+      { title: "In the chat from the start", keys: ["project-instructions", "claude-skills", "file", "read"] },
       { title: "Prompts", keys: ["prompts-dir"] },
     ],
   },
@@ -156,7 +156,7 @@ const named: Page[] = [
     title: "MCP servers",
     group: "Agents and tools",
     description: "Servers that offer the model more tools.",
-    parts: [{ title: "Connection", keys: ["mcp"] }, { keys: ["mcp_servers"] }],
+    parts: [{ title: "Connection", keys: ["mcp", "claude-mcp"] }, { keys: ["mcp_servers"] }],
   },
   {
     id: "sap",

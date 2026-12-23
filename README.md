@@ -22,6 +22,8 @@ What it does:
 - **Tools**: [MCP servers](#mcp-tools) (stdio, streamable HTTP, SSE), the built-in
   [SAP ADT](#sap-adt-abap-systems) server, and
   [language servers](#language-servers-lsp) that check every edit and answer code questions.
+- **Claude Code projects**: [skills and `.mcp.json`](#claude-code-skills-and-mcpjson) of a project work in
+  persuader, too.
 - **Memory**: [notes across sessions](#memory), found by meaning with local embeddings.
 - **Semantic search**: a [minimal RAG](#semantic-search-and-documents) over code, docs and your
   own documents (Markdown, text, PDF), project-wide or global.
@@ -440,7 +442,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
-(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
+(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{skills}` (`SKILLS_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
 (`TEAM_LEAD`, `TEAM_MEMBER`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
 (`EDITS_APPLIED_BEFORE_TOOLS`, `UNDONE`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
@@ -752,6 +754,44 @@ chat as read-only files at startup, so their rules apply without `--read`.
 Settings: `"memory": false` turns the memory off, `"project-instructions": false` stops adding the
 instruction files.
 
+## Claude Code: skills and .mcp.json
+
+In a persuader project, that is a directory (or its Git root) with a `.persuader.conf.json`, persuader
+also reads what a project brings along for [Claude Code](https://code.claude.com/docs/en/overview):
+
+**[Skills](https://code.claude.com/docs/en/skills)** from `.claude/skills/<name>/SKILL.md` in the current
+directory and its parents up to the Git root, and your personal ones from `~/.claude/skills/`. On a
+name clash the personal skill wins, then the nearest one.
+
+- Every request carries the names and descriptions (`SKILLS_INDEX` prompt). The model loads a skill
+  that fits the task, and its supporting files, with the built-in `skill` tool.
+- `/<skill> [arguments]` uses a skill yourself, `/skills` lists them. persuader's own commands win over
+  skills of the same name.
+- Supported front matter: `name`, `description`, `when_to_use`, `argument-hint`, `arguments`,
+  `disable-model-invocation` and `user-invocable`; in the text `$ARGUMENTS`, `$ARGUMENTS[0]`, `$0`,
+  `$name`, `${CLAUDE_SKILL_DIR}` and `${CLAUDE_PROJECT_DIR}`.
+- A skill is only text for the model: persuader does not run its `` !`command` `` placeholders and
+  ignores `allowed-tools`, so tool calls ask for approval as always. Skills of plugins and
+  `.claude/commands/` are not read.
+
+**[MCP servers](https://code.claude.com/docs/en/mcp)** from `.mcp.json` in the same directories.
+
+- The file comes with the repository and can start programs. So persuader shows each server and asks
+  before it starts it: for this session, always, not now or never. A lasting choice holds for this
+  directory until the definition of the server changes; programs that it starts can change without a new
+  question. `/mcp reset` forgets the choices. They are stored in
+  `~/.persuader/mcp-project-choices.json`.
+- `--yes-always` and brave mode do not answer this question, and without a terminal (scripts, pipes)
+  only servers you have always allowed start. In ACP mode the editor asks with the first message.
+- `${VAR}` and `${VAR:-default}` are replaced in `command`, `args`, `env`, `url` and `headers`. Servers
+  run in the directory of the file, with `CLAUDE_PROJECT_DIR` set to it.
+- When a server asks for a sign-in, the [OAuth sign-in](#oauth-sign-in-for-mcp-servers) starts. `clientId`,
+  `callbackPort` and `scopes` of `oauth` are used. Not supported are `headersHelper`,
+  `authServerMetadataUrl` and servers of the type `ws`.
+- Servers in `mcp_servers`, and those an editor passes along, win over those of the same name.
+
+`"claude-skills": false` and `"claude-mcp": false` turn them off.
+
 ## Semantic search and documents
 
 The repository map ranks code by the names a message mentions. A question such as "where are
@@ -807,7 +847,9 @@ search as a tool only.
 | `/chat-mode [mode]`           | Show or set the chat mode                                           |
 | `/model [name]`               | Show or switch the main model                                       |
 | `/map`, `/map-refresh`        | Print the repository map                                            |
-| `/mcp`                        | List connected MCP servers and their tools                          |
+| `/mcp [reset]`                | List connected MCP servers and their tools; `reset` forgets the choices about `.mcp.json` |
+| `/skills`                     | List Claude's skills of the project and your personal ones          |
+| `/<skill> [arguments]`        | Use a skill                                                         |
 | `/brave [on\|off]`            | Toggle brave mode (tool calls run without confirmation)             |
 | `/lsp`                        | Show the installed and running language servers                     |
 | `/memory [query]`             | List the memory notes, or search them by meaning                    |
@@ -1029,6 +1071,8 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
 | `--memory <BOOL>`                          | `PERSUADER_MEMORY`                          | `true`                         |
 | `--memory-embedding-model <MODEL>`         | `PERSUADER_MEMORY_EMBEDDING_MODEL`          | `ParaphraseMLMiniLML12V2Q`     |
+| `--claude-skills <BOOL>`                   | `PERSUADER_CLAUDE_SKILLS`                   | `true`                         |
+| `--claude-mcp <BOOL>`                      | `PERSUADER_CLAUDE_MCP`                      | `true`                         |
 | `--rag <BOOL>`                             | `PERSUADER_RAG`                             | `true`                         |
 | `--rag-context-tokens <N>`                 | `PERSUADER_RAG_CONTEXT_TOKENS`              | `1024` (`0`: tool only)        |
 | `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |
@@ -1056,6 +1100,7 @@ accepted but does not currently alter behavior. Run `persuader --help` for the f
 - The LiteLLM model metadata cache in `caches/` next to the user config.
 - Offloaded tool output and chat transcripts in a `persuader-context-*` folder in the system temp
   directory, for the length of the session.
+- Your choices about the servers of `.mcp.json` files in `~/.persuader/mcp-project-choices.json`.
 - The embedding model of the memory search in `~/.persuader/models` and the OAuth sign-ins of MCP
   servers in `~/.persuader/mcp-oauth/` (both under `PERSUADER_STATE_DIR` when it is set).
 
@@ -1102,6 +1147,7 @@ src/
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
+    project.rs     servers of Claude's `.mcp.json` and the user's choices about them
     oauth.rs       OAuth sign-in for `mcp_servers` entries (browser login, token cache)
     sse.rs         legacy SSE client transport
   context/         tool-output offloading and context compaction
@@ -1110,6 +1156,7 @@ src/
     history.rs     chat history summarization
     trim.rs        removes reasoning and old edits from earlier replies
     memory.rs      memory notes across sessions (index, read, search, write)
+    skills.rs      Claude's skills (index, `skill` tool, placeholders)
   repo/            git integration
     map.rs         tree-sitter / regex tag extraction and PageRank repo map
     map/abap.rs    ABAP definitions for the repo map (statement scanner)
@@ -1123,3 +1170,9 @@ config/
   persuader.conf.schema.json  JSON Schema of the config
 docs/oauth/        OAuth Client ID Metadata Document of persuader (GitHub Pages)
 ```
+
+## License
+
+Copyright 2026 UXMichael. Licensed under the [Apache License, Version 2.0](LICENSE), like
+[aider](https://github.com/aider-AI/aider), which persuader is a port of. Adapted code of
+other projects is listed with its license in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
