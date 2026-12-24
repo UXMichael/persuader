@@ -3,6 +3,7 @@
     "label": "Main",
     "chat": "Chat",
     "knowledge": "Knowledge",
+    "team": "Team",
     "models": "Models",
     "extensions": "Extensions",
     "extensionsNew": "Extensions ({{count}} new)",

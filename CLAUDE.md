@@ -96,6 +96,7 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       Setup.tsx (is the folder a project? stepper that creates its config);
                       SidePanel.tsx (tabs: files in the chat, undo, chats), tasks.tsx (tasks that run at the same
                       time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents),
+                      TeamView.tsx (page "Team": who has which prompt, MCP tools and documents),
                       ExtensionsView.tsx (page "Extensions": installed ones, catalog);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for settings and library), library.rs (`models.json` and the models of
@@ -114,7 +115,7 @@ src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs
                       methods `_persuader/files/*` (files in the chat); undo.rs: `_persuader/undo/*`;
                       commands.rs: slash commands as ACP commands;
                       options.rs: mode, model and agent profile of a session as ACP config options;
-                      knowledge.rs: `_persuader/memory/*`, `_persuader/docs/*`;
+                      knowledge.rs: `_persuader/memory/*`, `_persuader/docs/*`; `_persuader/team/get` is in mod.rs;
                       sessions.rs: stored sessions (`session/list`, `load`, `delete`);
                       tests in tests.rs
 src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), config.rs (merged
@@ -146,6 +147,8 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       repo map boost, `semantic_search` tool; vectors in the state dir
 src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
                       the lead's MCP tools/approver/hooks/observer, the `team_ask` tool (no approval);
+                      own MCP servers per agent (one McpManager, `SharedTools` hides those of others) and own
+                      documents (`RagIndex::for_agent`); overview.rs: the team as clients show it;
                       agent profiles with `subagent` as members when there is no team;
                       tests in tests.rs
 src/tools/            Toolbox (toolbox.rs) = built-in tools (approval only where

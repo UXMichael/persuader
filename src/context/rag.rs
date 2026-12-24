@@ -12,6 +12,10 @@
 //!   global documents in [`USER_DOCS_DIR`] next to the user config file (`/docs add`), shared by
 //!   all projects. Text formats, and PDF with the `pdf` feature.
 //!
+//! In team mode every agent has documents of its own in addition ([`RagIndex::for_agent`]), in
+//! `team/<agent>/docs/` next to the shared directories. Its index searches these and passes the
+//! rest on to the shared index, so that the code is embedded only once.
+//!
 //! Every user turn is searched once ([`crate::coders::Coder`]): code hits personalize the repo map
 //! (their files and names rank higher), document hits are added as excerpts within a token
 //! budget. Small local models get the relevant context without having to call a tool; stronger
@@ -39,6 +43,8 @@ pub const SEARCH_TOOL: &str = "semantic_search";
 pub const PROJECT_DOCS_DIR: &str = ".persuader/docs";
 /// Directory of the global documents, next to the user config file.
 pub const USER_DOCS_DIR: &str = "docs";
+/// Directory with the documents of the team's agents, next to the shared ones.
+const TEAM_DIR: &str = "team";
 /// Text document formats (by extension).
 pub const TEXT_EXTENSIONS: &[&str] = &[
     "md", "markdown", "mdx", "txt", "text", "rst", "adoc", "asciidoc", "org", "tex",
@@ -215,9 +221,20 @@ struct State {
     repo_files: Vec<PathBuf>,
 }
 
-/// The search index of one project.
+/// The shared index below that of an agent.
+struct Shared {
+    index: Arc<RagIndex>,
+    /// Whether the agent also finds the shared documents.
+    docs: bool,
+}
+
+/// The search index of one project, or of an agent in it.
 pub struct RagIndex {
     root: PathBuf,
+    /// Set for the index of an agent, whose directories hold only its own documents.
+    shared: Option<Shared>,
+    /// How the paths of the documents are shown (project, global).
+    shown_dirs: [String; 2],
     project_docs: Option<PathBuf>,
     user_docs: Option<PathBuf>,
     /// Vector cache file; `None` keeps vectors in memory only.
@@ -247,6 +264,8 @@ impl RagIndex {
     ) -> Self {
         Self {
             root,
+            shared: None,
+            shown_dirs: [PROJECT_DOCS_DIR.to_string(), USER_DOCS_DIR.to_string()],
             project_docs,
             user_docs,
             cache_file,
@@ -272,6 +291,42 @@ impl RagIndex {
             user_docs,
             cache_file,
         )
+    }
+
+    /// The index of the team agent `name` (checked by [`crate::team::check_name`]): its own
+    /// documents, the code and docs of the repository and, with `shared_docs`, the documents
+    /// that all agents share.
+    pub fn for_agent(self: &Arc<Self>, name: &str, shared_docs: bool) -> Self {
+        let shared = self.shared_index();
+        let own = |dir: &Option<PathBuf>| {
+            let parent = dir.as_ref()?.parent()?;
+            Some(parent.join(TEAM_DIR).join(name).join(USER_DOCS_DIR))
+        };
+        let cache_file = shared.cache_file.as_ref().and_then(|file| {
+            let stem = file.file_stem()?.to_string_lossy();
+            Some(file.with_file_name(format!("{stem}-{name}.bin")))
+        });
+        let mut index = Self::new(
+            shared.root.clone(),
+            own(&shared.project_docs),
+            own(&shared.user_docs),
+            cache_file,
+        );
+        index.shown_dirs = [
+            format!(".persuader/{TEAM_DIR}/{name}/{USER_DOCS_DIR}"),
+            format!("{TEAM_DIR}/{name}/{USER_DOCS_DIR}"),
+        ];
+        index.embedder = shared.embedder.clone();
+        index.shared = Some(Shared {
+            index: Arc::clone(shared),
+            docs: shared_docs,
+        });
+        index
+    }
+
+    /// The index all agents share: this one unless it belongs to an agent.
+    pub fn shared_index(self: &Arc<Self>) -> &Arc<Self> {
+        self.shared.as_ref().map_or(self, |shared| &shared.index)
     }
 
     pub fn with_embedder(mut self, embedder: Arc<dyn Embedder>) -> Self {
@@ -376,6 +431,9 @@ impl RagIndex {
     /// Sets the repository files that are indexed (as the repo map gets them, relative to the
     /// root or absolute); documents are found in their directories.
     pub fn set_files(&self, files: Vec<PathBuf>) {
+        if let Some(shared) = &self.shared {
+            return shared.index.set_files(files);
+        }
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         state.repo_files = files;
     }
@@ -383,6 +441,25 @@ impl RagIndex {
     /// The `limit` chunks that best match `query`. Blocking: reads changed files, loads the
     /// embedding model on first use and embeds new text.
     pub fn search(&self, query: &str, filter: Filter, limit: usize) -> SearchResult {
+        let Some(shared) = &self.shared else {
+            return self.search_own(query, filter, limit, true);
+        };
+        let rest = shared.index.search_own(query, filter, limit, shared.docs);
+        if filter == Filter::Code {
+            return rest;
+        }
+        merge(self.search_own(query, filter, limit, true), rest, limit)
+    }
+
+    /// Searches without the shared index. Without `documents` those of the documents
+    /// directories are no hits; they stay in the index, which others use, too.
+    fn search_own(
+        &self,
+        query: &str,
+        filter: Filter,
+        limit: usize,
+        documents: bool,
+    ) -> SearchResult {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let repo_files = std::mem::take(&mut state.repo_files);
         let files = self.refresh(&mut state, &repo_files, filter);
@@ -398,7 +475,7 @@ impl RagIndex {
         if let Some(embedder) = &self.embedder {
             match self.semantic_scores(&mut state, embedder.as_ref(), query, &chunks) {
                 Ok((scores, embedded)) => {
-                    result.hits = rank(&chunks, scores, limit, f32::MIN);
+                    result.hits = rank(&chunks, scores, limit, f32::MIN, documents);
                     result.semantic = true;
                     result.embedded = embedded;
                     return result;
@@ -410,7 +487,7 @@ impl RagIndex {
             .iter()
             .map(|chunk| embeddings::keyword_score(query, &chunk.embed_text()))
             .collect();
-        result.hits = rank(&chunks, scores, limit, 0.0);
+        result.hits = rank(&chunks, scores, limit, 0.0, documents);
         result
     }
 
@@ -483,9 +560,10 @@ impl RagIndex {
         }
         if filter != Filter::Code {
             for document in self.documents() {
+                let [project, user] = &self.shown_dirs;
                 let prefix = match document.source {
-                    Source::ProjectDoc => PROJECT_DOCS_DIR.to_string(),
-                    _ => USER_DOCS_DIR.to_string(),
+                    Source::ProjectDoc => project,
+                    _ => user,
                 };
                 let shown = format!("{prefix}/{}", document.name);
                 sources.push((document.path, shown, document.source));
@@ -596,11 +674,40 @@ impl RagIndex {
     }
 }
 
-fn rank(chunks: &[&Chunk], scores: Vec<f32>, limit: usize, min: f32) -> Vec<Hit> {
+/// The hits of two indexes, the first one's first where the scores are equal.
+fn merge(first: SearchResult, second: SearchResult, limit: usize) -> SearchResult {
+    let parts = [&first, &second];
+    // Scores of keywords and of embeddings differ; an index without chunks has none.
+    let semantic = parts.iter().any(|part| part.semantic)
+        && parts.iter().all(|part| part.semantic || part.chunks == 0);
+    let mut hits = first.hits;
+    hits.extend(second.hits);
+    hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    hits.truncate(limit);
+    SearchResult {
+        hits,
+        semantic,
+        warning: first.warning.or(second.warning),
+        embedded: first.embedded + second.embedded,
+        chunks: first.chunks + second.chunks,
+    }
+}
+
+/// `documents`: whether chunks of the documents directories count.
+fn rank(
+    chunks: &[&Chunk],
+    scores: Vec<f32>,
+    limit: usize,
+    min: f32,
+    documents: bool,
+) -> Vec<Hit> {
     let mut ranked: Vec<(usize, f32)> = scores
         .into_iter()
         .enumerate()
         .filter(|(_, score)| *score > min)
+        .filter(|(index, _)| {
+            documents || !matches!(chunks[*index].source, Source::ProjectDoc | Source::UserDoc)
+        })
         .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
     ranked.truncate(limit);
@@ -1070,6 +1177,47 @@ mod tests {
             ]);
             index
         }
+    }
+
+    #[test]
+    fn an_agent_finds_its_own_documents_and_shares_the_vectors_of_the_rest() {
+        let project = Project::new();
+        project.write(".persuader/team/dba/docs/tables.md", "Invoice tables.\n");
+        project.write("team/dba/docs/global.md", "Invoice basics.\n");
+        let embedder = TopicEmbedder::new("topics-1");
+        let shared = Arc::new(project.index().with_embedder(embedder.clone()));
+        let paths = |result: &SearchResult| -> HashSet<String> {
+            let good = result.hits.iter().filter(|hit| hit.score > 0.5);
+            good.map(|hit| hit.chunk.path.clone()).collect()
+        };
+        let set = |paths: &[&str]| -> HashSet<String> {
+            paths.iter().map(|path| path.to_string()).collect()
+        };
+        let all = shared.search("invoice", Filter::All, 9);
+        assert_eq!(paths(&all), set(&[".persuader/docs/billing.md"]));
+
+        let own = [".persuader/team/dba/docs/tables.md", "team/dba/docs/global.md"];
+        let agent = shared.for_agent("dba", false);
+        let result = agent.search("invoice", Filter::All, 9);
+        assert!(result.semantic);
+        // Only its two documents are new.
+        assert_eq!(result.embedded, 2);
+        assert_eq!(paths(&result), set(&own));
+        assert_eq!(agent.documents().len(), 2);
+
+        let agent = Arc::new(shared.for_agent("dba", true));
+        let result = agent.search("invoice", Filter::Docs, 9);
+        assert_eq!(result.embedded, 0, "the vectors are cached");
+        assert_eq!(paths(&result), set(&[&own[..], &[".persuader/docs/billing.md"]].concat()));
+        // The code stays searchable, and only once.
+        let code = agent.search("retry", Filter::Code, 9);
+        assert_eq!(code.hits[0].chunk.path, "src/net.rs");
+        assert_eq!(code.chunks, shared.search("retry", Filter::Code, 9).chunks);
+
+        // Agents of an agent's index are those of the project.
+        let other = agent.for_agent("other", false);
+        assert!(other.search("invoice", Filter::Docs, 9).hits.iter().all(|hit| hit.score <= 0.5));
+        assert!(Arc::ptr_eq(agent.shared_index(), &shared));
     }
 
     #[test]

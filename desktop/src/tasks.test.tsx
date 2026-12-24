@@ -37,6 +37,7 @@ const info: api.AgentInfo = {
   undo: false,
   memory: false,
   docs: false,
+  team: false,
   sessions: false,
   sessionId: "s",
   model: null,

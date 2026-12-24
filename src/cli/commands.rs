@@ -531,6 +531,7 @@ fn profile_command(arguments: &str, coder: &mut Coder, io: &dyn CommandOutput) -
 
 /// `/docs`: lists, adds, removes and searches the documents of the semantic
 /// search (project: `.persuader/docs/`, global: `docs/` next to the user config).
+/// `--agent <name>` means the documents of one agent of the team.
 fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
     use crate::context::rag::{Filter, Source, supported_formats};
     let Some(rag) = &coder.rag else {
@@ -541,13 +542,31 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
         .trim()
         .split_once(char::is_whitespace)
         .unwrap_or((arguments.trim(), ""));
-    let (global, rest) = match rest
-        .trim()
-        .strip_prefix("--global")
-        .or_else(|| rest.trim().strip_prefix("--user"))
+    let (mut global, mut agent, mut rest) = (false, None, rest.trim());
+    while let Some((option, after)) = rest
+        .split_once(char::is_whitespace)
+        .or((!rest.is_empty()).then_some((rest, "")))
     {
-        Some(rest) => (true, rest.trim()),
-        None => (false, rest.trim()),
+        match option {
+            "--global" | "--user" => (global, rest) = (true, after.trim()),
+            "--agent" => {
+                let (name, after) = after
+                    .trim()
+                    .split_once(char::is_whitespace)
+                    .unwrap_or((after.trim(), ""));
+                if let Err(error) = crate::team::check_name(name, "--agent") {
+                    io.tool_warning(&format!("{error:#}"));
+                    return;
+                }
+                (agent, rest) = (Some(name), after.trim());
+            }
+            _ => break,
+        }
+    }
+    // The chat's agent may lead a team and have documents of its own.
+    let rag = &match agent {
+        Some(name) => std::sync::Arc::new(rag.for_agent(name, false)),
+        None => rag.shared_index().clone(),
     };
     let source = if global {
         Source::UserDoc
@@ -581,13 +600,13 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
                 }
             }
             io.tool_output(&format!(
-                "Add documents with /docs add [--global] <file or folder> ({}).",
+                "Add documents with /docs add [--global] [--agent <name>] <file or folder> ({}).",
                 supported_formats()
             ));
         }
         "add" => {
             if rest.is_empty() {
-                io.tool_warning("Usage: /docs add [--global] <file or folder> ...");
+                io.tool_warning("Usage: /docs add [--global] [--agent <name>] <file or folder> ...");
                 return;
             }
             // A path with spaces works when it is the only argument.
@@ -613,7 +632,7 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
         }
         "remove" | "rm" => {
             if rest.is_empty() {
-                io.tool_warning("Usage: /docs remove [--global] <name> (see /docs)");
+                io.tool_warning("Usage: /docs remove [--global] [--agent <name>] <name> (see /docs)");
                 return;
             }
             match rag.remove_document(rest, global.then_some(source)) {
@@ -725,6 +744,34 @@ mod tests {
         fn tool_warning(&self, text: &str) {
             self.tool_output(text);
         }
+    }
+
+    #[test]
+    fn docs_of_an_agent_are_apart_from_the_shared_ones() {
+        use crate::context::rag::RagIndex;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("a file.md"), "Text").unwrap();
+        let mut coder = Coder::new(
+            root.to_path_buf(),
+            ModelSettings::from_name("sonnet", Some("diff")),
+            Box::new(crate::llm::MockBackend::new(Vec::<String>::new())),
+            None,
+        );
+        let dir = |name: &str| Some(root.join(name));
+        let shared = RagIndex::new(root.to_path_buf(), dir("p/docs"), dir("u/docs"), None);
+        coder.rag = Some(std::sync::Arc::new(shared));
+        let mut run = |arguments: &str| {
+            let lines = Lines::default();
+            assert!(run_command("docs", arguments, &mut coder, &lines).unwrap());
+            lines.0.into_inner().join("\n")
+        };
+        assert!(run("add --agent dba --global a file.md").starts_with("Added 1"));
+        assert!(root.join("u/team/dba/docs/a file.md").exists());
+        assert!(!run("").contains("a file.md"));
+        assert!(run("list --agent dba").contains("a file.md"));
+        assert!(run("add --agent ../x a file.md").contains("agent names may only contain"));
+        assert!(run("remove --global --agent dba a file.md").starts_with("Deleted"));
     }
 
     #[test]

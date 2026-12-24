@@ -14,6 +14,7 @@ import settings from "./settings.json";
 import setup from "./setup.json";
 import sidebar from "./sidebar.json";
 import tasks from "./tasks.json";
+import team from "./team.json";
 import usage from "./usage.json";
 import validation from "./validation.json";
 
@@ -32,6 +33,7 @@ export default {
   setup,
   sidebar,
   tasks,
+  team,
   usage,
   validation,
 } satisfies typeof en;

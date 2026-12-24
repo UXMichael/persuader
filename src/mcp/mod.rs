@@ -5,7 +5,7 @@ pub mod sse;
 
 use crate::llm::ToolSpec;
 use crate::mcp::sse::SseClientTransport;
-use crate::tools::ToolExecutor;
+use crate::tools::{ServerTool, ToolExecutor, ToolServer};
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use rmcp::model::CallToolRequestParams;
@@ -382,6 +382,27 @@ pub fn unavailable(name: &str, error: &anyhow::Error) -> String {
     format!("MCP server `{name}` unavailable: {error:#}")
 }
 
+/// The servers and their tools for the user (`/mcp`).
+pub fn describe_servers(servers: &[ToolServer]) -> String {
+    if servers.is_empty() {
+        return "No MCP servers connected.".to_string();
+    }
+    let mut lines = Vec::new();
+    for server in servers {
+        lines.push(format!("{} ({} tools)", server.name, server.tools.len()));
+        for tool in &server.tools {
+            let description = tool
+                .description
+                .as_deref()
+                .and_then(|text| text.lines().next())
+                .map(|text| format!(" - {text}"))
+                .unwrap_or_default();
+            lines.push(format!("  {}{description}", tool.name));
+        }
+    }
+    lines.join("\n")
+}
+
 struct ExposedTool {
     server: usize,
     tool: String,
@@ -597,29 +618,29 @@ impl ToolExecutor for McpManager {
     }
 
     fn describe(&self) -> String {
-        if self.servers.is_empty() {
-            return "No MCP servers connected.".to_string();
-        }
-        let mut lines = Vec::new();
-        for (index, server) in self.servers.iter().enumerate() {
-            let tools: Vec<_> = self
-                .tools
+        describe_servers(&self.servers())
+    }
+
+    fn servers(&self) -> Vec<ToolServer> {
+        let tools = |index| {
+            self.tools
                 .iter()
-                .filter(|tool| tool.server == index)
-                .collect();
-            lines.push(format!("{} ({} tools)", server.name, tools.len()));
-            for tool in tools {
-                let description = tool
-                    .spec
-                    .description
-                    .as_deref()
-                    .and_then(|text| text.lines().next())
-                    .map(|text| format!(" - {text}"))
-                    .unwrap_or_default();
-                lines.push(format!("  {}{description}", tool.tool));
-            }
-        }
-        lines.join("\n")
+                .filter(move |tool| tool.server == index)
+                .map(|tool| ServerTool {
+                    name: tool.tool.clone(),
+                    exposed: tool.spec.name.clone(),
+                    description: tool.spec.description.clone(),
+                })
+                .collect()
+        };
+        self.servers
+            .iter()
+            .enumerate()
+            .map(|(index, server)| ToolServer {
+                name: server.name.clone(),
+                tools: tools(index),
+            })
+            .collect()
     }
 
     fn as_mcp_manager(&mut self) -> Option<&mut McpManager> {
@@ -767,6 +788,31 @@ async fn list_tools(client: &RunningService<RoleClient, ()>) -> Result<Vec<Value
         .iter()
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?)
+}
+
+#[cfg(all(test, unix))]
+pub mod testing {
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Writes a stdio server as a shell script: it answers the handshake and offers the
+    /// tool `hello`. With an argument it leaves the file `started-<argument>` where it runs.
+    pub fn write_server(path: &std::path::Path) {
+        std::fs::write(
+            path,
+            r#"#!/bin/sh
+[ -n "$1" ] && touch "started-$1"
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"t","version":"1"}}}\n' "$id" ;;
+    *'"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"hello","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 #[cfg(test)]

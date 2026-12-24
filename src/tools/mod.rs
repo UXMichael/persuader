@@ -73,11 +73,31 @@ pub trait ToolExecutor: Send + Sync {
     fn display_name(&self, exposed_name: &str) -> Option<String>;
     async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String>;
     fn describe(&self) -> String;
+    /// The servers with their tools.
+    fn servers(&self) -> Vec<ToolServer> {
+        Vec::new()
+    }
     /// The MCP servers, if that is what this is and nobody shares it.
     fn as_mcp_manager(&mut self) -> Option<&mut crate::mcp::McpManager> {
         None
     }
     async fn shutdown(&mut self) {}
+}
+
+/// A server that brings external tools.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolServer {
+    pub name: String,
+    pub tools: Vec<ServerTool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerTool {
+    /// The name on the server.
+    pub name: String,
+    /// The name the model knows it by.
+    pub exposed: String,
+    pub description: Option<String>,
 }
 
 /// A question to the user about a tool call.

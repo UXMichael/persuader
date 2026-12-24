@@ -3,7 +3,7 @@
 // JSON Schema cannot express, such as rules across keys, is in `rules`; they
 // mirror the checks persuader makes when it starts.
 import { z } from "zod";
-import { isObject, merge, resolve, schema, type Json, type JsonObject, type Schema } from "./config";
+import { equal, isObject, merge, resolve, schema, type Json, type JsonObject, type Schema } from "./config";
 import { fromSource, t } from "./i18n";
 
 // The content security policy of the app forbids generated code.
@@ -184,12 +184,44 @@ function teamRules(config: JsonObject, report: Report) {
   }
 }
 
-/** `McpServerConfig` in src/mcp/mod.rs and the manual endpoints in src/mcp/oauth.rs. */
+/** The agents of the team with their place in the config, the lead first. */
+function teamAgents(config: JsonObject): { path: string[]; agent: JsonObject }[] {
+  const team = objectAt(config, "team");
+  const members = objectAt(team, "agents");
+  return [
+    { path: ["team", "lead"], agent: objectAt(team, "lead") },
+    ...Object.keys(members).map((name) => ({ path: ["team", "agents", name], agent: objectAt(members, name) })),
+  ];
+}
+
+/** A server name stands for one server: see `own_servers` and `connect_own_servers` in src/team/mod.rs. */
+function teamServerRules(config: JsonObject, report: Report) {
+  if (objectAt(config, "team").enabled !== true) return;
+  const shared = objectAt(config, "mcp_servers");
+  const known = new Map<string, Json>();
+  for (const { path, agent } of teamAgents(config)) {
+    for (const [name, server] of Object.entries(objectAt(agent, "mcp_servers"))) {
+      const at = [...path, "mcp_servers", name];
+      if (Object.hasOwn(shared, name)) report(at, t("validation:team.serverShared"));
+      else if (known.has(name) && !equal(known.get(name), server)) report(at, t("validation:team.serverTaken"));
+      else known.set(name, server);
+    }
+  }
+}
+
 function mcpRules(config: JsonObject, report: Report) {
-  for (const [name, server] of Object.entries(objectAt(config, "mcp_servers"))) {
+  serverRules(objectAt(config, "mcp_servers"), ["mcp_servers"], report);
+  for (const { path, agent } of teamAgents(config)) {
+    serverRules(objectAt(agent, "mcp_servers"), [...path, "mcp_servers"], report);
+  }
+}
+
+/** `McpServerConfig` in src/mcp/mod.rs and the manual endpoints in src/mcp/oauth.rs. */
+function serverRules(servers: JsonObject, parent: string[], report: Report) {
+  for (const [name, server] of Object.entries(servers)) {
     // With a command it is a stdio server and the other keys are ignored.
     if (!isObject(server) || server.command !== undefined || server.url === undefined) continue;
-    const path = ["mcp_servers", name];
+    const path = [...parent, name];
     const { oauth } = server;
     if (oauth === undefined || oauth === false) continue;
     if (Object.keys(objectAt(server, "headers")).some((key) => key.toLowerCase() === "authorization")) {
@@ -259,6 +291,7 @@ const rules = (environment: string[], extensionProfiles: string[]) =>
   z.any().superRefine((config: JsonObject, context) => {
     const report: Report = (path, message) => context.addIssue({ code: "custom", path, message });
     teamRules(config, report);
+    teamServerRules(config, report);
     profileRules(config, report, extensionProfiles);
     mcpRules(config, report);
     sapRules(config, report, environment);

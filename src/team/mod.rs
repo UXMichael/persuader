@@ -17,6 +17,16 @@
 //! connections and its approver, so every external tool call and memory write
 //! of a member asks the user exactly like one of the lead.
 //!
+//! Each agent, the lead too, can have MCP servers of its own (`mcp_servers`) and
+//! documents of its own (`team/<agent>/docs/`, see [`RagIndex::for_agent`]). By
+//! default it uses them next to those that all share; `shared_mcp_servers` and
+//! `shared_docs` switch that off. All servers run in one [`McpManager`]
+//! and every agent sees its part of them ([`SharedTools`]). A server name stands for
+//! one definition in the whole team, because the user's rules and "Always allow"
+//! go by the name.
+//!
+//! [`McpManager`]: crate::mcp::McpManager
+//!
 //! An agent that is waiting for a reply cannot be asked itself (its coder is
 //! busy), so a chain of requests never loops back: `team_ask` answers such a
 //! request with an error and the asking agent continues without it.
@@ -31,12 +41,16 @@
 //! tool calls and edits as usual. Without an observer (terminal) they print
 //! like the lead.
 
+mod overview;
 #[cfg(test)]
 mod tests;
+
+pub use overview::{document, overview};
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -44,13 +58,15 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::cli::args::Args;
 use crate::coders::{Coder, CoderObserver};
+use crate::context::rag::RagIndex;
 use crate::llm::models::ModelSettings;
 use crate::llm::{LlmBackend, ProviderBackend, ToolCallRequest, ToolSpec};
+use crate::mcp::{self, McpServerConfig};
 use crate::profiles::{Mode, Profile};
 use crate::prompts::{SUBAGENT, TEAM_LEAD, TEAM_MEMBER, TEAM_REQUEST};
 use crate::tools::approvals::Approvals;
 use crate::tools::hooks::Hooks;
-use crate::tools::{DenyTools, Question, ToolApprover, ToolExecutor};
+use crate::tools::{DenyTools, Question, ToolApprover, ToolExecutor, ToolServer};
 
 /// The tool an agent uses to ask another agent of the team.
 pub const TOOL: &str = "team_ask";
@@ -63,6 +79,17 @@ const MEMBER_MODES: [&str; 2] = ["code", "ask"];
 /// Longest member description shown to the other agents.
 const MAX_DESCRIPTION_CHARS: usize = 200;
 
+/// What an agent works with, in the config of the lead as of a member.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resources {
+    /// MCP servers only this agent uses (and others that define the same ones).
+    pub mcp_servers: BTreeMap<String, McpServerConfig>,
+    /// Whether it also uses the servers that belong to no agent.
+    pub shared_mcp_servers: bool,
+    /// Whether it also finds the documents that belong to no agent.
+    pub shared_docs: bool,
+}
+
 /// The team lead in the config (`team.lead`).
 #[derive(Debug, Clone)]
 pub struct LeadConfig {
@@ -74,6 +101,7 @@ pub struct LeadConfig {
     pub model: Option<String>,
     /// liter-llm provider settings of the lead; the default `llm` when unset.
     pub llm: Option<liter_llm::LlmConfig>,
+    pub resources: Resources,
 }
 
 /// A team member in the config (`team.agents.<name>`).
@@ -89,6 +117,7 @@ pub struct AgentConfig {
     pub llm: Option<liter_llm::LlmConfig>,
     /// `code` (default) or `ask`.
     pub mode: Option<String>,
+    pub resources: Resources,
 }
 
 /// The validated `team` config section.
@@ -100,6 +129,16 @@ pub struct TeamConfig {
     pub agents: Vec<(String, AgentConfig)>,
 }
 
+/// The keys that the lead and the members have.
+const AGENT_KEYS: [&str; 6] = [
+    "prompt",
+    "model",
+    "llm",
+    "mcp_servers",
+    "shared_mcp_servers",
+    "shared_docs",
+];
+
 /// The keys of one agent object: string values, the `llm` object, and an
 /// error for any other key.
 struct AgentEntry<'a> {
@@ -108,10 +147,12 @@ struct AgentEntry<'a> {
 }
 
 impl<'a> AgentEntry<'a> {
-    fn new(key: String, value: &'a Value, allowed: &[&str]) -> Result<Self> {
+    /// `own` are the keys next to those that the lead and the members have.
+    fn new(key: String, value: &'a Value, own: &[&'static str]) -> Result<Self> {
         let Some(object) = value.as_object() else {
             bail!("`{key}` must be an object");
         };
+        let allowed = [own, &AGENT_KEYS].concat();
         if let Some(unknown) = object.keys().find(|name| !allowed.contains(&name.as_str())) {
             bail!(
                 "`{key}.{unknown}` is not a known key ({})",
@@ -137,6 +178,25 @@ impl<'a> AgentEntry<'a> {
         }
     }
 
+    /// `true` when it is not set.
+    fn flag(&self, name: &str) -> Result<bool> {
+        match self.object.get(name) {
+            None | Some(Value::Null) => Ok(true),
+            Some(Value::Bool(flag)) => Ok(*flag),
+            Some(_) => bail!("`{}.{name}` must be true or false", self.key),
+        }
+    }
+
+    fn resources(&self) -> Result<Resources> {
+        let servers = self.object.get("mcp_servers").unwrap_or(&Value::Null);
+        Ok(Resources {
+            mcp_servers: mcp::parse_mcp_config(servers)
+                .with_context(|| format!("invalid `{}.mcp_servers`", self.key))?,
+            shared_mcp_servers: self.flag("shared_mcp_servers")?,
+            shared_docs: self.flag("shared_docs")?,
+        })
+    }
+
     fn llm(&self) -> Result<Option<liter_llm::LlmConfig>> {
         match self.object.get("llm") {
             None | Some(Value::Null) => Ok(None),
@@ -159,16 +219,13 @@ impl TeamConfig {
         let Some(lead) = table.get("lead").filter(|lead| !lead.is_null()) else {
             bail!("team mode needs a team lead: set `team.lead` with a `prompt`");
         };
-        let entry = AgentEntry::new(
-            "team.lead".to_string(),
-            lead,
-            &["name", "prompt", "model", "llm"],
-        )?;
+        let entry = AgentEntry::new("team.lead".to_string(), lead, &["name"])?;
         let lead = LeadConfig {
             name: entry.string("name")?,
             prompt: entry.prompt()?,
             model: entry.string("model")?,
             llm: entry.llm()?,
+            resources: entry.resources()?,
         };
         let lead_name = lead
             .name
@@ -193,11 +250,7 @@ impl TeamConfig {
             if *name == lead_name {
                 bail!("the member `{name}` has the name of the team lead");
             }
-            let entry = AgentEntry::new(
-                key.clone(),
-                value,
-                &["description", "prompt", "model", "llm", "mode"],
-            )?;
+            let entry = AgentEntry::new(key.clone(), value, &["description", "mode"])?;
             let mode = entry.string("mode")?;
             if let Some(mode) = &mode
                 && !MEMBER_MODES.contains(&mode.as_str())
@@ -215,15 +268,44 @@ impl TeamConfig {
                     model: entry.string("model")?,
                     llm: entry.llm()?,
                     mode,
+                    resources: entry.resources()?,
                 },
             ));
         }
         agents.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(Self {
+        let config = Self {
             lead_name,
             lead,
             agents,
-        })
+        };
+        config.own_servers()?;
+        Ok(config)
+    }
+
+    /// The resources of all agents by name, the lead first.
+    fn resources(&self) -> impl Iterator<Item = (&str, &Resources)> {
+        let members = self
+            .agents
+            .iter()
+            .map(|(name, agent)| (name.as_str(), &agent.resources));
+        std::iter::once((self.lead_name.as_str(), &self.lead.resources)).chain(members)
+    }
+
+    /// The MCP servers that belong to agents. The user allows the tools of a server
+    /// by its name, so two agents cannot give different servers the same one.
+    fn own_servers(&self) -> Result<BTreeMap<String, McpServerConfig>> {
+        let mut servers: BTreeMap<String, McpServerConfig> = BTreeMap::new();
+        for (agent, resources) in self.resources() {
+            for (name, server) in &resources.mcp_servers {
+                if servers.get(name).is_some_and(|other| other != server) {
+                    bail!(
+                        "the MCP server `{name}` of the agent `{agent}` is defined differently by another agent of the team; give it another name"
+                    );
+                }
+                servers.insert(name.clone(), server.clone());
+            }
+        }
+        Ok(servers)
     }
 }
 
@@ -554,30 +636,71 @@ impl CoderObserver for MemberObserver {
     }
 }
 
-/// External tools shared by the lead and the members.
-struct SharedTools(Arc<dyn ToolExecutor>);
+/// The part of the team's external tools that one agent has.
+struct SharedTools {
+    tools: Arc<dyn ToolExecutor>,
+    /// Servers of other agents, or the shared ones.
+    hidden_servers: HashSet<String>,
+    /// Their tools, by the name the model would know them by.
+    hidden: HashSet<String>,
+}
+
+impl SharedTools {
+    fn new(tools: Arc<dyn ToolExecutor>, hidden_servers: HashSet<String>) -> Self {
+        let hidden = tools
+            .servers()
+            .into_iter()
+            .filter(|server| hidden_servers.contains(&server.name))
+            .flat_map(|server| server.tools)
+            .map(|tool| tool.exposed)
+            .collect();
+        Self {
+            tools,
+            hidden_servers,
+            hidden,
+        }
+    }
+}
 
 #[async_trait]
 impl ToolExecutor for SharedTools {
     fn tool_specs(&self) -> Vec<ToolSpec> {
-        self.0.tool_specs()
+        let mut specs = self.tools.tool_specs();
+        specs.retain(|spec| !self.hidden.contains(&spec.name));
+        specs
     }
 
     fn display_name(&self, exposed_name: &str) -> Option<String> {
-        self.0.display_name(exposed_name)
+        if self.hidden.contains(exposed_name) {
+            return None;
+        }
+        self.tools.display_name(exposed_name)
     }
 
     async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String> {
-        self.0.call(exposed_name, args_json).await
+        if self.hidden.contains(exposed_name) {
+            bail!("unknown tool `{exposed_name}`");
+        }
+        self.tools.call(exposed_name, args_json).await
     }
 
     fn describe(&self) -> String {
-        self.0.describe()
+        if self.hidden_servers.is_empty() {
+            self.tools.describe()
+        } else {
+            mcp::describe_servers(&self.servers())
+        }
+    }
+
+    fn servers(&self) -> Vec<ToolServer> {
+        let mut servers = self.tools.servers();
+        servers.retain(|server| !self.hidden_servers.contains(&server.name));
+        servers
     }
 
     /// Shuts the tools down once the last agent lets go of them.
     async fn shutdown(&mut self) {
-        if let Some(tools) = Arc::get_mut(&mut self.0) {
+        if let Some(tools) = Arc::get_mut(&mut self.tools) {
             tools.shutdown().await;
         }
     }
@@ -604,6 +727,8 @@ pub struct Defaults<'a> {
     /// Creates the backend of an agent (by name) for its provider settings;
     /// [`provider_backend`] outside tests.
     pub backend: &'a BackendFactory,
+    /// Receives progress such as the OAuth sign-in of an agent's MCP server.
+    pub notify: &'a dyn Fn(&str),
 }
 
 /// Creates the LLM backend of an agent: `(agent name, provider settings)`.
@@ -685,26 +810,58 @@ struct Shared {
     approver: Arc<dyn ToolApprover>,
     /// A guard must not end where another agent does the work.
     hooks: Arc<Hooks>,
+    /// The semantic search that belongs to no agent.
+    rag: Option<Arc<RagIndex>>,
+    /// The agents' own servers that are connected.
+    own_servers: HashSet<String>,
 }
 
 impl Shared {
-    /// Makes those of `lead` shareable.
-    fn take(lead: &mut Coder) -> Self {
+    /// Makes those of `lead` shareable. `own_servers` are the connected servers that
+    /// belong to agents.
+    fn take(lead: &mut Coder, own_servers: HashSet<String>) -> Self {
         let approver = std::mem::replace(&mut lead.tools.approver, Box::new(DenyTools));
         let shared = Self {
             tools: lead.tools.mcp.take().map(Arc::from),
             approver: Arc::from(approver),
             hooks: Arc::clone(&lead.tools.hooks),
+            rag: lead.rag.clone(),
+            own_servers,
         };
-        shared.give(lead);
+        shared.give(lead, None);
         shared
     }
 
-    fn give(&self, coder: &mut Coder) {
+    /// The servers an agent does not see.
+    fn hidden_servers(&self, resources: Option<&Resources>) -> HashSet<String> {
+        let (Some(resources), Some(tools)) = (resources, &self.tools) else {
+            return HashSet::new();
+        };
+        let sees = |name: &String| {
+            if self.own_servers.contains(name) {
+                resources.mcp_servers.contains_key(name)
+            } else {
+                resources.shared_mcp_servers
+            }
+        };
+        let names = tools.servers().into_iter().map(|server| server.name);
+        names.filter(|name| !sees(name)).collect()
+    }
+
+    /// Gives the agent `coder` its part. `agent`: its name and resources in the
+    /// team; without them it gets everything.
+    fn give(&self, coder: &mut Coder, agent: Option<(&str, &Resources)>) {
+        let hidden = self.hidden_servers(agent.map(|(_, resources)| resources));
         coder.tools.mcp = self
             .tools
             .clone()
-            .map(|tools| Box::new(SharedTools(tools)) as Box<dyn ToolExecutor>);
+            .map(|tools| Box::new(SharedTools::new(tools, hidden)) as Box<dyn ToolExecutor>);
+        coder.rag = match (&self.rag, agent) {
+            (Some(rag), Some((name, resources))) => {
+                Some(Arc::new(rag.for_agent(name, resources.shared_docs)))
+            }
+            (rag, _) => rag.clone(),
+        };
         coder.tools.approver = Box::new(SharedApprover(Arc::clone(&self.approver)));
         coder.tools.hooks = Arc::clone(&self.hooks);
     }
@@ -716,6 +873,7 @@ impl Shared {
         settings: ModelSettings,
         backend: Box<dyn LlmBackend>,
         args: &Args,
+        agent: Option<(&str, &Resources)>,
     ) -> Coder {
         let mut coder = Coder::new(lead.root.clone(), settings, backend, lead.repo.clone());
         crate::configure_coder(&mut coder, args);
@@ -730,9 +888,8 @@ impl Shared {
         coder.usage = Arc::clone(&lead.usage);
         coder.memory = lead.memory.clone();
         coder.skills = lead.skills.clone();
-        coder.rag = lead.rag.clone();
         coder.rag_context_tokens = lead.rag_context_tokens;
-        self.give(&mut coder);
+        self.give(&mut coder, agent);
         // Project instructions (CLAUDE.md, ...) and other read-only files.
         for file in &lead.files {
             if lead.read_only_files.contains(file) {
@@ -750,7 +907,7 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
     if !all.iter().any(|(_, profile)| profile.subagent) {
         return;
     }
-    let shared = Shared::take(main);
+    let shared = Shared::take(main, HashSet::new());
     let mut members = Vec::new();
     for (name, profile) in all.iter().filter(|(_, profile)| profile.subagent) {
         let settings = match &profile.model {
@@ -765,7 +922,7 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
             None => main.model.clone(),
         };
         let backend = (defaults.backend)(name, defaults.llm.clone());
-        let mut coder = shared.member(main, settings, backend, defaults.args);
+        let mut coder = shared.member(main, settings, backend, defaults.args, None);
         coder.profiles.base_rules = Arc::clone(&main.profiles.base_rules);
         coder.profile_prompt = SUBAGENT
             .text()
@@ -792,6 +949,56 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
     });
 }
 
+/// Starts the MCP servers of the agents next to those of `lead` and returns the names
+/// of the connected ones. What does not work becomes a notice of `lead`.
+async fn connect_own_servers(
+    lead: &mut Coder,
+    config: &TeamConfig,
+    defaults: &Defaults<'_>,
+) -> HashSet<String> {
+    // `parse` has checked them.
+    let mut servers = config.own_servers().unwrap_or_default();
+    if !defaults.args.mcp || servers.is_empty() {
+        return HashSet::new();
+    }
+    let connected = lead.tools.mcp.as_ref().map(|tools| tools.servers());
+    let connected = connected.unwrap_or_default();
+    servers.retain(|name, _| {
+        let taken = defaults.args.mcp_servers.get(name).is_some()
+            || connected.iter().any(|server| server.name == *name);
+        if taken {
+            lead.notices.push(format!(
+                "The MCP server `{name}` of a team agent was not started: a server that all agents share has the same name. Give it another one."
+            ));
+        }
+        !taken
+    });
+    let mut names: HashSet<String> = servers.keys().cloned().collect();
+    let timeout = crate::mcp_timeout(defaults.args);
+    let failed = mcp::connect_more(&mut lead.tools, servers, timeout, defaults.notify).await;
+    for (name, error) in failed {
+        names.remove(&name);
+        lead.notices.push(mcp::unavailable(&name, &error));
+    }
+    names
+}
+
+/// The description of a member with the servers only it has, so that the others
+/// know what to ask it for.
+fn with_servers(description: String, agent: &AgentConfig, connected: &HashSet<String>) -> String {
+    let servers = agent.resources.mcp_servers.keys();
+    let names: Vec<&str> = servers
+        .filter(|name| connected.contains(*name))
+        .map(String::as_str)
+        .collect();
+    if names.is_empty() {
+        return description;
+    }
+    format!("{description} (has the tools of {})", names.join(", "))
+        .trim_start()
+        .to_string()
+}
+
 /// Turns `lead` into the team lead and builds the members from `config`.
 /// Call it once the lead is fully set up (MCP tools, approver, observer,
 /// language servers, memory): the members share these.
@@ -811,7 +1018,9 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         lead.backend = (defaults.backend)(&config.lead_name, llm);
     }
 
-    let shared = Shared::take(lead);
+    let own_servers = connect_own_servers(lead, config, defaults).await;
+    let shared = Shared::take(lead, own_servers);
+    shared.give(lead, Some((&config.lead_name, &config.lead.resources)));
     let mut members = Vec::new();
     for (name, agent) in &config.agents {
         let (settings, llm) = agent_model(
@@ -822,9 +1031,14 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         )
         .await;
         let backend = (defaults.backend)(name, llm);
-        let mut coder = shared.member(lead, settings, backend, defaults.args);
+        let resources = Some((name.as_str(), &agent.resources));
+        let mut coder = shared.member(lead, settings, backend, defaults.args, resources);
         coder.chat_mode = agent.mode.clone().unwrap_or_else(|| "code".to_string());
-        members.push((name.clone(), description(agent), coder));
+        members.push((
+            name.clone(),
+            with_servers(description(agent), agent, &shared.own_servers),
+            coder,
+        ));
     }
 
     let link = Team::assemble(&config.lead_name, members);

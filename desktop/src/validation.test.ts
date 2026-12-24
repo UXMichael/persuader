@@ -92,6 +92,29 @@ suite("rules across keys", () => {
     expect(messages({ team: { enabled: true, lead: { name: "boss", prompt: "x" }, agents } })).toEqual([]);
   });
 
+  test("a name of an MCP server stands for one server in the whole team", () => {
+    const team = (shared: JsonObject, a: JsonObject, b: JsonObject) =>
+      messages({
+        mcp_servers: shared,
+        team: {
+          enabled: true,
+          lead: { prompt: "x" },
+          agents: { a: { prompt: "x", mcp_servers: a }, b: { prompt: "x", mcp_servers: b } },
+        },
+      });
+    const server = { command: "db", args: ["test"] };
+    expect(team({ wiki: { command: "w" } }, { db: server }, { db: server })).toEqual([]);
+    expect(team({ wiki: { command: "w" } }, { wiki: server }, {})).toEqual([
+      "team.agents.a.mcp_servers.wiki: The shared MCP servers already have this name. Choose another one.",
+    ]);
+    expect(team({}, { db: server }, { db: { command: "db", args: ["live"] } })).toEqual([
+      "team.agents.b.mcp_servers.db: Another agent has a different MCP server with this name. Choose another one.",
+    ]);
+    expect(team({}, { s: { url: "https://x", oauth: true, type: "sse" } }, {})).toEqual([
+      "team.agents.a.mcp_servers.s.oauth: OAuth does not work with the sse transport.",
+    ]);
+  });
+
   test("OAuth of an MCP server", () => {
     const server = (value: JsonObject) => messages({ mcp_servers: { s: { url: "https://x", ...value } } });
     expect(server({ oauth: true, headers: { authorization: "x" }, type: "sse" })).toEqual([
