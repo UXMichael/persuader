@@ -129,6 +129,23 @@ impl Decoder {
     }
 }
 
+/// ConPTY asks where the cursor is before it shows anything, and waits for the
+/// answer without end. The page may be gone or still loading, so it
+/// is answered here, and the page, which would answer again, never sees it. Later
+/// questions of programs are answered by ConPTY itself.
+const CURSOR_QUESTION: &str = "\x1b[6n";
+/// The screen is still empty.
+const CURSOR_ANSWER: &str = "\x1b[1;1R";
+
+/// Takes the question out of the output. True when it was there.
+fn take_cursor_question(output: &mut String) -> bool {
+    let Some(at) = output.find(CURSOR_QUESTION) else {
+        return false;
+    };
+    output.replace_range(at..at + CURSOR_QUESTION.len(), "");
+    true
+}
+
 struct Terminal {
     id: u64,
     folder: PathBuf,
@@ -138,6 +155,14 @@ struct Terminal {
     input: mpsc::Sender<String>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     flow: Arc<Flow>,
+}
+
+impl Terminal {
+    fn end(mut self) {
+        // First, because Windows waits for the output to be read.
+        self.flow.end(true);
+        let _ = self.killer.kill();
+    }
 }
 
 type Open = Arc<Mutex<HashMap<String, Terminal>>>;
@@ -182,7 +207,9 @@ impl Terminals {
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let flow = Arc::new(Flow::default());
-        lock(&self.open).insert(
+        // Only ConPTY asks on its own; elsewhere the question is a program's.
+        let mut asked = cfg!(windows).then(|| input.clone());
+        let replaced = lock(&self.open).insert(
             task.to_string(),
             Terminal {
                 id,
@@ -193,6 +220,10 @@ impl Terminals {
                 flow: Arc::clone(&flow),
             },
         );
+        // Started at the same time for the same task.
+        if let Some(replaced) = replaced {
+            replaced.end();
+        }
 
         let (read, drained) = mpsc::channel::<()>();
         let (output, show) = (Arc::clone(&flow), Arc::clone(&on_event));
@@ -205,7 +236,14 @@ impl Terminals {
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(bytes) => {
-                        let text = decoder.push(&buffer[..bytes]);
+                        let mut text = decoder.push(&buffer[..bytes]);
+                        if let Some(input) = &asked
+                            && take_cursor_question(&mut text)
+                        {
+                            let _ = input.send(CURSOR_ANSWER.to_string());
+                            // Whoever holds it keeps the input open.
+                            asked = None;
+                        }
                         if output.send(bytes) {
                             show(TerminalEvent::Output { text, bytes });
                         }
@@ -240,10 +278,8 @@ impl Terminals {
 
     fn close(&self, task: &str) {
         let terminal = lock(&self.open).remove(task);
-        if let Some(mut terminal) = terminal {
-            // First, because Windows waits for the output to be read.
-            terminal.flow.end(true);
-            let _ = terminal.killer.kill();
+        if let Some(terminal) = terminal {
+            terminal.end();
         }
     }
 
@@ -339,10 +375,8 @@ pub async fn close_terminal(
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     const SIZE: Size = Size { rows: 24, cols: 80 };
 
-    #[cfg(unix)]
     fn events() -> (OnEvent, mpsc::Receiver<TerminalEvent>) {
         let (sender, receiver) = mpsc::channel();
         let on_event = Arc::new(move |event| {
@@ -358,6 +392,51 @@ mod tests {
         assert_eq!(decoder.push(&bytes[..2]), "a");
         assert_eq!(decoder.push(&bytes[2..]), "€b");
         assert_eq!(decoder.push(b"x\xffy"), "x\u{fffd}y");
+    }
+
+    #[test]
+    fn the_question_for_the_cursor_is_not_shown() {
+        let mut output = "\x1b[?9001h\x1b[6nPS>\x1b[6n".to_string();
+        assert!(take_cursor_question(&mut output));
+        assert_eq!(output, "\x1b[?9001hPS>\x1b[6n");
+        assert!(!take_cursor_question(&mut "PS>".to_string()));
+    }
+
+    /// Without the answer ConPTY stays silent.
+    #[cfg(windows)]
+    #[test]
+    fn a_shell_starts_on_windows_without_an_answer_from_the_page() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, done) = mpsc::channel();
+        let folder = temp.path().to_path_buf();
+        std::thread::spawn(move || {
+            let terminals = Terminals::default();
+            let cmd = || CommandBuilder::new("cmd.exe");
+            // Closed and replaced at once, as React does it in development.
+            let (on_event, _first) = events();
+            terminals
+                .start("a", &folder, cmd(), SIZE, on_event)
+                .unwrap();
+            terminals.close("a");
+            let (on_event, _second) = events();
+            terminals
+                .start("a", &folder, cmd(), SIZE, on_event)
+                .unwrap();
+            let (on_event, events) = events();
+            let id = terminals
+                .start("a", &folder, cmd(), SIZE, on_event)
+                .unwrap();
+            terminals.with("a", id, |terminal| {
+                let text = "echo made> made & exit 3\r".to_string();
+                terminal.input.send(text).unwrap();
+            });
+            let _ = sender.send(finish(&events));
+        });
+        let (output, code) = done.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(code, 3, "{output}");
+        assert!(output.contains("echo made"), "{output}");
+        assert!(!output.contains(CURSOR_QUESTION), "{output}");
+        assert!(temp.path().join("made").exists());
     }
 
     #[test]
@@ -381,7 +460,6 @@ mod tests {
     }
 
     /// Reads until the shell has ended; returns the output and the exit code.
-    #[cfg(unix)]
     fn finish(events: &mpsc::Receiver<TerminalEvent>) -> (String, u32) {
         let mut output = String::new();
         loop {
