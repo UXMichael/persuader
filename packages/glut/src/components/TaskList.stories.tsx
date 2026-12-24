@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { Button } from "./Button.tsx";
+import { TrashIcon } from "./Icon.tsx";
 import { SidePanel } from "./SidePanel.tsx";
 import { TaskList, type TaskListGroup } from "./TaskList.tsx";
 
@@ -62,8 +63,8 @@ export const WithActions: Story = {
       items: group.items.map((item) => ({
         ...item,
         actions: (
-          <Button small variant="ghost" aria-label={`Close ${item.label}`}>
-            Close
+          <Button small variant="ghost" aria-label={`Delete ${item.label}`}>
+            <TrashIcon />
           </Button>
         ),
       })),

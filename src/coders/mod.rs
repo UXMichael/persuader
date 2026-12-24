@@ -587,14 +587,27 @@ impl Coder {
         let mut messages = vec![ChatMessage::new("system", system)];
         let examples = prompts::examples(&self.model.edit_format, &self.chat_mode, "```");
         if self.model.examples_as_sys_msg && !examples.is_empty() {
-            messages[0].content.push_str("\n\nExample conversation:\n");
+            messages[0].content.push_str("\n\n");
+            messages[0]
+                .content
+                .push_str(prompts::EXAMPLES_SYSTEM_PREFIX.text().trim_end());
+            messages[0].content.push('\n');
             for example in examples {
                 messages[0]
                     .content
                     .push_str(&format!("\n{}: {}", example.role, example.content));
             }
-        } else {
+        } else if !examples.is_empty() {
             messages.extend(examples);
+            // Else the model takes the examples for earlier requests of the user.
+            messages.push(ChatMessage::new(
+                "user",
+                prompts::EXAMPLES_END.text().trim_end(),
+            ));
+            messages.push(ChatMessage::new(
+                "assistant",
+                prompts::EXAMPLES_END_REPLY.text().trim_end(),
+            ));
         }
 
         let repo_map = self.repo_map_text();

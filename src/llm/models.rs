@@ -32,7 +32,7 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
         use_repo_map: true,
         lazy: false,
         overeager: false,
-        examples_as_sys_msg: false,
+        examples_as_sys_msg: true,
         reminder: "sys",
     },
     ModelDefaults {
@@ -41,7 +41,7 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
         use_repo_map: true,
         lazy: false,
         overeager: true,
-        examples_as_sys_msg: false,
+        examples_as_sys_msg: true,
         reminder: "sys",
     },
     ModelDefaults {
@@ -50,7 +50,7 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
         use_repo_map: true,
         lazy: false,
         overeager: false,
-        examples_as_sys_msg: false,
+        examples_as_sys_msg: true,
         reminder: "sys",
     },
     ModelDefaults {
@@ -59,7 +59,7 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
         use_repo_map: true,
         lazy: false,
         overeager: false,
-        examples_as_sys_msg: false,
+        examples_as_sys_msg: true,
         reminder: "sys",
     },
     ModelDefaults {
@@ -68,7 +68,7 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
         use_repo_map: true,
         lazy: false,
         overeager: false,
-        examples_as_sys_msg: false,
+        examples_as_sys_msg: true,
         reminder: "sys",
     },
     ModelDefaults {
@@ -221,7 +221,7 @@ const MODEL_DEFAULTS: &[ModelDefaults] = &[
         use_repo_map: true,
         lazy: false,
         overeager: false,
-        examples_as_sys_msg: false,
+        examples_as_sys_msg: true,
         reminder: "sys",
     },
     ModelDefaults {
@@ -424,6 +424,7 @@ mod tests {
         // The editor model stays on the CLI instead of switching to the API provider.
         assert_eq!(sonnet.editor_model, "claude-cli/sonnet");
         assert!(sonnet.context_window >= 200_000);
+        assert!(sonnet.examples_as_sys_msg);
         assert!(ModelSettings::from_name("claude-cli/opus", None).overeager);
         assert!(!ModelSettings::from_name("claude-cli", None).overeager);
         assert_eq!(

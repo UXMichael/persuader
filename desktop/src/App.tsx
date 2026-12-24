@@ -10,6 +10,7 @@ import {
   SideNav,
   SidePanel,
   TaskList,
+  TrashIcon,
 } from "@uxmichael/glut";
 import logo from "../app-icon.svg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -55,6 +56,7 @@ import {
   NEW,
   NewTask,
   stateOf,
+  STOP_FIRST,
   TaskView,
   type Report,
   type Task,
@@ -101,6 +103,9 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   const [finished, setFinished] = useState<ReadonlySet<string>>(new Set());
   /** The project a new task is described for. */
   const [describing, setDescribing] = useState<string | null>(null);
+  /** The task the user wants to delete, until it asks for that. */
+  const [removing, setRemoving] = useState<string | null>(null);
+  const onRemoving = useCallback(() => setRemoving(null), []);
   /** Counts changes of the config by project, "" for all: running agents use the old one. */
   const [revisions, setRevisions] = useState<Record<string, number>>({});
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -229,17 +234,29 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     return true;
   };
 
+  /** False if the user stays with the task in front. */
   const showTask = async (task: Task) => {
-    if (!(await leaveFor(folderOf(task)))) return;
+    if (!(await leaveFor(folderOf(task)))) return false;
     setDescribing(null);
     setActiveId(task.id);
     setFinished((current) => new Set([...current].filter((id) => id !== task.id)));
     if (task.project !== project) await change({ kind: "openProject", path: task.project });
+    return true;
+  };
+
+  /** The task asks in front, so that the user sees what is deleted and what goes wrong. */
+  const deleteTask = async (task: Task) => {
+    if (!(await showTask(task))) return;
+    setView("chat");
+    setRemoving(task.id);
   };
 
   const openProject = async (path: string) => {
     const open = tasks.find((task) => task.project === path);
-    if (open) return showTask(open);
+    if (open) {
+      await showTask(open);
+      return;
+    }
     if (!(await leaveFor(path))) return;
     const task = createTask(path);
     setTasks((current) => [...current, task]);
@@ -442,8 +459,19 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
                 label: title,
                 detail: task.worktree ? (task.worktree.branch ?? "no branch") : undefined,
                 state: stateOf(reportOf(task), finished.has(task.id)),
-                // One chat in the project folder stays; a worktree is removed in its task.
-                actions: task.worktree === null && chats.length > 1 && (
+                // One chat in the project folder stays.
+                actions: task.worktree ? (
+                  <Button
+                    small
+                    variant="ghost"
+                    aria-label={`Delete ${title}`}
+                    title={reportOf(task).busy ? STOP_FIRST : "Delete this task and its worktree, after a question"}
+                    disabled={reportOf(task).busy}
+                    onClick={() => void deleteTask(task)}
+                  >
+                    <TrashIcon />
+                  </Button>
+                ) : chats.length > 1 && (
                   <Button
                     small
                     variant="ghost"
@@ -556,6 +584,8 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
             if (settingUp) skipSetup(true);
             setView("chat");
           }}
+          removing={removing === task.id}
+          onRemoving={onRemoving}
           onRemoved={() => void removeTasks([task], true)}
         />
       ))}

@@ -27,3 +27,12 @@ export function StarIcon() {
     </Icon>
   );
 }
+
+/** A bin, for deleting. */
+export function TrashIcon() {
+  return (
+    <Icon>
+      <path d="M3.5 5.5h13M8 5.5V3.5h4v2M5 5.5l.8 11h8.4l.8-11M8.4 8.8v4.6M11.6 8.8v4.6" />
+    </Icon>
+  );
+}
