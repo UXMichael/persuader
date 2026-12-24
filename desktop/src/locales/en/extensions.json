@@ -1,0 +1,56 @@
+{
+  "title": "Extensions",
+  "intro": "Packages of tools (MCP servers), skills, commands, agent profiles, prompts and hooks that check tool calls. The terminal uses the same ones. Nothing in them works before you allow it, and their tools still ask before they do something.",
+  "unreadable": "The extensions could not be read",
+  "waiting_one": "An extension waits for your decision",
+  "waiting_other": "{{count}} extensions wait for your decision",
+  "waitingHint": "Look at what it contains before you allow it. When its files change, you are asked again.",
+  "leftOut": "A folder is left out",
+  "state": {
+    "new": "Not allowed yet",
+    "changed": "Files have changed",
+    "on": "On",
+    "off": "Off"
+  },
+  "installed": {
+    "title": "Installed",
+    "label": "Installed extensions",
+    "empty": "Nothing is installed yet. Choose something from the catalog below."
+  },
+  "action": {
+    "allow": "Allow",
+    "allowNamed": "Allow {{name}}",
+    "turnOn": "Turn on",
+    "turnOnNamed": "Turn on {{name}}",
+    "turnOff": "Turn off",
+    "turnOffNamed": "Turn off {{name}}",
+    "install": "Install",
+    "installNamed": "Install {{name}}"
+  },
+  "catalog": {
+    "title": "Catalog",
+    "subtitle": "They come with persuader and are installed for all projects.",
+    "needs": "{{description}} Needs: {{requires}}"
+  },
+  "contents": {
+    "title": "What it contains",
+    "needs": "Needs",
+    "servers": "Starts programs or sends data to these addresses",
+    "beforeTool": "Runs programs before tool calls, which can change or stop them",
+    "afterTool": "Runs programs after tool calls, which read the results and can change or withhold them",
+    "commands": "Commands",
+    "skills": "Skills",
+    "profiles": "Agent profiles",
+    "prompts": "Replaces these prompts of persuader",
+    "unknown": "Not supported by this version of persuader",
+    "folder": "Folder",
+    "homepage": "Homepage"
+  },
+  "elsewhere": {
+    "title": "Install from elsewhere",
+    "source": "Folder or address of a Git repository",
+    "hint": "For a folder in a repository add it behind a #: https://example.com/tools.git#extensions/kit",
+    "choose": "Choose folder",
+    "scope": "Install for"
+  }
+}

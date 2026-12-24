@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { classes } from "../classes.ts";
+import { useLabels } from "../labels.ts";
 
 export interface TypeaheadOption {
   value: string;
@@ -66,7 +67,7 @@ export interface TypeaheadProps {
  */
 export function Typeahead(props: TypeaheadProps) {
   const { id, options, value, placeholder, describedBy, onChange } = props;
-  const labels = { ...LABELS, ...props.labels };
+  const labels = useLabels("typeahead", LABELS, props.labels);
   // The typed text, null while the chosen value is shown.
   const [query, setQuery] = useState<string | null>(null);
   const [open, setOpen] = useState(false);

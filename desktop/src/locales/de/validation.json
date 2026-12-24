@@ -1,0 +1,41 @@
+{
+  "required": "Dies ist erforderlich.",
+  "wrongType": "Muss {{type}} sein.",
+  "oneOf": "Muss einer dieser Werte sein: {{values}}.",
+  "or": " oder ",
+  "type": {
+    "object": "ein Objekt",
+    "array": "eine Liste",
+    "string": "Text",
+    "boolean": "ein oder aus",
+    "number": "eine Zahl",
+    "integer": "eine ganze Zahl"
+  },
+  "format": "Hat das falsche Format.",
+  "minimum": "Muss mindestens {{limit}} sein.",
+  "greaterThan": "Muss größer als {{limit}} sein.",
+  "maximum": "Darf höchstens {{limit}} sein.",
+  "unknownKeys_one": "{{keys}} ist kein bekannter Schlüssel.",
+  "unknownKeys_other": "{{keys}} sind keine bekannten Schlüssel.",
+  "quoted": "„{{text}}“",
+  "enter": "Geben Sie {{keys}} an.",
+  "json": "Dies ist noch kein gültiges JSON.",
+  "chooseModel": "Wählen Sie ein Modell.",
+  "team": {
+    "lead": "Der Team-Modus braucht eine Teamleitung.",
+    "member": "Der Team-Modus braucht mindestens ein Mitglied.",
+    "nameTaken": "Diesen Namen hat bereits die Teamleitung."
+  },
+  "oauth": {
+    "header": "Verwenden Sie entweder OAuth oder einen Authorization-Header.",
+    "sse": "OAuth funktioniert nicht mit dem Transport sse.",
+    "together": "Zusammen mit {{other}} erforderlich.",
+    "clientId": "Erforderlich, wenn die Endpunkte gesetzt sind."
+  },
+  "sap": "Erforderlich, wenn SAP ADT eingeschaltet ist.",
+  "languageServer": {
+    "command": "Ein neuer Server braucht einen Befehl (command).",
+    "extensions": "Ein neuer Server braucht extensions oder file_names."
+  },
+  "profile": "Es gibt kein Agentenprofil „{{name}}“."
+}

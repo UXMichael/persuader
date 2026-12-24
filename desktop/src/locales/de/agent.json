@@ -1,0 +1,29 @@
+{
+  "label": "Agent",
+  "state": {
+    "stopped": "gestoppt",
+    "starting": "startet",
+    "running": "läuft",
+    "failed": "fehlgeschlagen"
+  },
+  "review": "Werkzeugaufruf prüfen",
+  "outdated": "Für die geänderten Einstellungen neu starten.",
+  "restart": "Agent neu starten",
+  "stop": "Agent stoppen",
+  "start": "Agent starten",
+  "startHint": "Startet auch die MCP- und Sprachserver aus der Konfiguration dieses Projekts",
+  "output": "Ausgabe des Agenten",
+  "note": {
+    "newSession": "Neue Sitzung. Der Agent kennt die Nachrichten darüber nicht.",
+    "stopped": "Gestoppt.",
+    "rejected": "Ablehnen",
+    "undone": "Rückgängig gemacht: {{files}}",
+    "undoneCommit": "Rückgängig gemacht (Commit {{commit}}): {{files}}"
+  },
+  "title": {
+    "edit": "{{what}} bearbeiten",
+    "toolCall": "Werkzeugaufruf: {{what}}",
+    "command": "Befehl ausführen: {{what}}",
+    "projectServer": "MCP-Server dieses Projekts starten (.mcp.json): {{what}}"
+  }
+}

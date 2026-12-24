@@ -1,0 +1,31 @@
+{
+  "add": "Add",
+  "back": "Back",
+  "cancel": "Cancel",
+  "close": "Close",
+  "delete": "Delete",
+  "deleteNamed": "Delete {{name}}",
+  "done": "Done",
+  "edit": "Edit",
+  "editNamed": "Edit {{name}}",
+  "failed": "That did not work",
+  "hide": "Hide",
+  "hideNamed": "Hide {{name}}",
+  "loading": "Loading…",
+  "next": "Next",
+  "open": "Open",
+  "openNamed": "Open {{name}}",
+  "reload": "Reload",
+  "remove": "Remove",
+  "removeNamed": "Remove {{name}}",
+  "save": "Save",
+  "search": "Search",
+  "show": "Show",
+  "showNamed": "Show {{name}}",
+  "off": "Off",
+  "on": "On",
+  "scope": {
+    "project": "This project",
+    "user": "All projects"
+  }
+}

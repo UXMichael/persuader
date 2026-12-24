@@ -1,0 +1,26 @@
+{
+  "openProject": "Open project folder",
+  "addFiles": "Add files to the chat",
+  "addDocuments": "Add documents",
+  "chooseExtension": "Choose the folder of an extension",
+  "keep": "Keep",
+  "delete": {
+    "title": "Delete?",
+    "text": "“{{name}}” will be deleted. This cannot be undone.",
+    "titleNamed": "Delete “{{name}}”?",
+    "confirmLoss": "Delete and lose this"
+  },
+  "discard": {
+    "title": "Discard changes?",
+    "text": "Unsaved changes will be lost.",
+    "confirm": "Discard",
+    "cancel": "Keep editing"
+  },
+  "stop": {
+    "title": "Stop working?",
+    "text_one": "An agent is still working. It stops in the middle of its answer.",
+    "text_other": "{{count}} agents are still working. They stop in the middle of their answers.",
+    "confirm": "Stop",
+    "cancel": "Keep working"
+  }
+}

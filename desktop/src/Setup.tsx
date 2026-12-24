@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Layer, LayerId, Snapshot } from "./api";
 import { isObject, schema, type JsonObject } from "./config";
 import { Field, Form } from "./fields";
+import { Trans, useTexts } from "./i18n";
 import { problemsOf, sameProblem } from "./validation";
 
 /**
@@ -21,45 +22,32 @@ export function projectState({ layers, repository }: Snapshot): ProjectState | n
 }
 
 interface Step {
-  title: string;
-  heading: string;
-  intro: string;
+  /** Its texts in locales/<language>/setup.json. */
+  id: "project" | "model" | "changes" | "context" | "review";
   /** The settings it asks for. */
   keys: string[];
 }
 
 const PROJECT: Step = {
-  title: "Project",
-  heading: "Set up this repository",
-  intro:
-    "This Git repository has no persuader config yet. The next steps create one. Everything you leave open follows your user config.",
+  id: "project",
   keys: [],
 };
 const REVIEW: Step = {
-  title: "Review",
-  heading: "Review and create",
-  intro:
-    "The file is created with these values. You can change them later under Settings, and commit the file to share it.",
+  id: "review",
   keys: [],
 };
 const STEPS: Step[] = [
   PROJECT,
   {
-    title: "Model",
-    heading: "Choose the model",
-    intro: "Which model works on this project, and how it starts.",
+    id: "model",
     keys: ["model", "api-base", "chat-mode"],
   },
   {
-    title: "Changes",
-    heading: "Commits and tests",
-    intro: "What happens after the model has changed files.",
+    id: "changes",
     keys: ["auto-commits", "auto-test", "test-cmd"],
   },
   {
-    title: "Context",
-    heading: "Language and context",
-    intro: "What the model knows about the project and how it answers.",
+    id: "context",
     keys: ["chat-language", "project-instructions", "memory", "rag"],
   },
   REVIEW,
@@ -67,11 +55,6 @@ const STEPS: Step[] = [
 
 /** Settings in `llm` that apply when the key itself is not set. */
 const IN_LLM: Record<string, string> = { model: "model", "api-base": "base_url" };
-
-const TARGETS: Partial<Record<LayerId, string>> = {
-  repository: "Whole repository",
-  project: "Only this folder",
-};
 
 export function Setup(props: {
   project: string;
@@ -82,6 +65,7 @@ export function Setup(props: {
   onCreate: (target: LayerId) => void;
   onSkip: () => void;
 }) {
+  const t = useTexts();
   const { project, snapshot, draft, saving, onChange, onCreate, onSkip } = props;
   const [index, setIndex] = useState(0);
   // Below the Git root there are two places for the file, the root comes first.
@@ -115,7 +99,7 @@ export function Setup(props: {
   return (
     <form
       className="setup"
-      aria-label="Set up project"
+      aria-label={t("setup:label")}
       onSubmit={(event) => {
         event.preventDefault();
         next();
@@ -123,29 +107,29 @@ export function Setup(props: {
     >
       <main>
         <Stepper
-          steps={STEPS.map(({ title }) => title)}
+          steps={STEPS.map(({ id }) => t(`setup:${id}.title`))}
           current={index}
           disabled={saving}
           onSelect={setIndex}
         />
         <h2 className="title-2" ref={heading} tabIndex={-1}>
-          {step.heading}
+          {t(`setup:${step.id}.heading`)}
         </h2>
-        <p className="page-description">{step.intro}</p>
+        <p className="page-description">{t(`setup:${step.id}.intro`)}</p>
         {step === PROJECT && (
           <>
             <Table>
               <tbody>
                 <tr>
-                  <th scope="row">Folder</th>
+                  <th scope="row">{t("setup:folder")}</th>
                   <td>{project}</td>
                 </tr>
                 <tr>
-                  <th scope="row">Git repository</th>
+                  <th scope="row">{t("setup:repository")}</th>
                   <td>{snapshot.repository}</td>
                 </tr>
                 <tr>
-                  <th scope="row">New config file</th>
+                  <th scope="row">{t("setup:file")}</th>
                   <td>{file?.path}</td>
                 </tr>
               </tbody>
@@ -167,7 +151,7 @@ export function Setup(props: {
                   node={schema.properties![key]!}
                   value={draft[key]}
                   lower={[
-                    { label: "User config", value: user[key] },
+                    { label: t("settings:file.user"), value: user[key] },
                     ...(inLlm && isObject(user.llm)
                       ? [{ label: `llm.${inLlm}`, value: user.llm[inLlm] }]
                       : []),
@@ -186,7 +170,7 @@ export function Setup(props: {
       </main>
       <footer>
         <Button variant="ghost" disabled={saving} onClick={onSkip}>
-          Skip setup
+          {t("setup:skip")}
         </Button>
         <div className="problems">
           <ErrorSummary
@@ -199,11 +183,11 @@ export function Setup(props: {
         </div>
         {index > 0 && (
           <Button disabled={saving} onClick={() => setIndex(index - 1)}>
-            Back
+            {t("back")}
           </Button>
         )}
         <Button type="submit" variant="primary" disabled={problems.length > 0 || saving}>
-          {step === REVIEW ? "Create project" : "Next"}
+          {step === REVIEW ? t("setup:create") : t("next")}
         </Button>
       </footer>
     </form>
@@ -215,9 +199,10 @@ function Places(props: {
   target: LayerId;
   onChange: (target: LayerId) => void;
 }) {
+  const t = useTexts();
   return (
     <fieldset className="targets">
-      <legend>The config applies to</legend>
+      <legend>{t("setup:target.label")}</legend>
       {props.places.map(({ id }) => (
         <Radio
           key={id}
@@ -225,7 +210,7 @@ function Places(props: {
           checked={id === props.target}
           onChange={() => props.onChange(id)}
         >
-          {TARGETS[id]}
+          {id !== "user" && t(`setup:target.${id}`)}
         </Radio>
       ))}
     </fieldset>
@@ -233,13 +218,14 @@ function Places(props: {
 }
 
 function Summary({ path, draft }: { path: string | undefined; draft: JsonObject }) {
+  const t = useTexts();
   // In the order of the steps, however the user went through them.
   const keys = STEPS.flatMap((step) => step.keys).filter((key) => Object.hasOwn(draft, key));
   return (
     <Table>
       <tbody>
         <tr>
-          <th scope="row">New config file</th>
+          <th scope="row">{t("setup:file")}</th>
           <td>{path}</td>
         </tr>
         {keys.map((key) => (
@@ -251,8 +237,8 @@ function Summary({ path, draft }: { path: string | undefined; draft: JsonObject 
           </tr>
         ))}
         <tr>
-          <th scope="row">{keys.length > 0 ? "Everything else" : "All settings"}</th>
-          <td>from your user config or the defaults</td>
+          <th scope="row">{keys.length > 0 ? t("setup:rest") : t("setup:all")}</th>
+          <td>{t("setup:inherited")}</td>
         </tr>
       </tbody>
     </Table>
@@ -261,17 +247,16 @@ function Summary({ path, draft }: { path: string | undefined; draft: JsonObject 
 
 /** A folder without config and Git. persuader works there, but commits nothing. */
 export function NoProject({ onContinue }: { onContinue: () => void }) {
+  const t = useTexts();
   return (
     <div className="setup">
       <main>
-        <h2 className="title-2">This folder is not a project yet</h2>
+        <h2 className="title-2">{t("setup:noProject.title")}</h2>
         <p className="page-description">
-          It has no .persuader.conf.json and is not in a Git repository. Run <code>git init</code>{" "}
-          in the folder and come back to this window to set it up. You can also work without a
-          project; the model's changes are then not committed.
+          <Trans t={t} i18nKey="setup:noProject.text" components={{ code: <code /> }} />
         </p>
         <div>
-          <Button onClick={onContinue}>Continue without project</Button>
+          <Button onClick={onContinue}>{t("setup:noProject.continue")}</Button>
         </div>
       </main>
     </div>

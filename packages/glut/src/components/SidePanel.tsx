@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { classes } from "../classes.ts";
+import { useLabels } from "../labels.ts";
 import { Button } from "./Button.tsx";
 import { Icon } from "./Icon.tsx";
 
@@ -35,7 +36,7 @@ export function SidePanel(props: SidePanelProps) {
   const { title, side = "right", collapsed, onToggle, labels, toolbar, children } = props;
   const left = side === "left";
   const id = useId();
-  const text = { ...LABELS, ...labels };
+  const text = useLabels("sidePanel", LABELS, labels);
   return (
     <aside
       className={classes(

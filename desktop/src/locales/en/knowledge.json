@@ -1,0 +1,40 @@
+{
+  "kind": "Kind",
+  "notes": "Notes",
+  "documents": "Documents",
+  "needsAgent": "Start the agent to see its notes and documents.",
+  "tooOld": "persuader {{version}} cannot show them here. Install a newer version.",
+  "busy": "They can be searched and changed after this answer.",
+  "search": {
+    "showAll": "Show all",
+    "nothing": "Nothing found.",
+    "found": "{{total}} found, best match first.",
+    "byMeaning": "Ranked by meaning.",
+    "byKeywords": "Ranked by keywords."
+  },
+  "note": {
+    "off": "Memory is switched off in the config (memory).",
+    "intro": "Facts for later sessions. The model can add notes, too.",
+    "new": "New note",
+    "empty": "No notes yet.",
+    "search": "Search notes",
+    "scope": "Where the note applies",
+    "description": "Description",
+    "descriptionHint": "One line. The model sees it in every chat.",
+    "text": "Text",
+    "textHint": "The model reads it when it needs the note.",
+    "save": "Save note"
+  },
+  "document": {
+    "off": "The semantic search is switched off in the config (rag).",
+    "intro": "Manuals, specifications and other texts. Matching excerpts are added to your messages.",
+    "scope": "Documents of",
+    "addFiles": "Add files…",
+    "addFolder": "Add folder…",
+    "copied": "Added files are copied and replace a document with the same name.",
+    "formats": "Formats: {{formats}}.",
+    "empty": "No documents yet.",
+    "search": "Search documents",
+    "searching": "Thinking. The first search may load a model."
+  }
+}

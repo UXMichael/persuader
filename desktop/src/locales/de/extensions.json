@@ -1,0 +1,56 @@
+{
+  "title": "Erweiterungen",
+  "intro": "Pakete aus Werkzeugen (MCP-Servern), Skills, Befehlen, Agentenprofilen, Prompts und Hooks, die Werkzeugaufrufe prüfen. Das Terminal verwendet dieselben. Nichts darin wirkt, bevor Sie es erlauben, und die Werkzeuge fragen auch dann nach, bevor sie etwas tun.",
+  "unreadable": "Die Erweiterungen konnten nicht gelesen werden",
+  "waiting_one": "Eine Erweiterung wartet auf Ihre Entscheidung",
+  "waiting_other": "{{count}} Erweiterungen warten auf Ihre Entscheidung",
+  "waitingHint": "Sehen Sie sich den Inhalt an, bevor Sie sie erlauben. Ändern sich ihre Dateien, werden Sie erneut gefragt.",
+  "leftOut": "Ein Ordner wird ausgelassen",
+  "state": {
+    "new": "Noch nicht erlaubt",
+    "changed": "Dateien geändert",
+    "on": "Ein",
+    "off": "Aus"
+  },
+  "installed": {
+    "title": "Installiert",
+    "label": "Installierte Erweiterungen",
+    "empty": "Noch nichts installiert. Wählen Sie etwas aus dem Katalog weiter unten."
+  },
+  "action": {
+    "allow": "Erlauben",
+    "allowNamed": "{{name}} erlauben",
+    "turnOn": "Einschalten",
+    "turnOnNamed": "{{name}} einschalten",
+    "turnOff": "Ausschalten",
+    "turnOffNamed": "{{name}} ausschalten",
+    "install": "Installieren",
+    "installNamed": "{{name}} installieren"
+  },
+  "catalog": {
+    "title": "Katalog",
+    "subtitle": "Sie werden mit persuader geliefert und für alle Projekte installiert.",
+    "needs": "{{description}} Benötigt: {{requires}}"
+  },
+  "contents": {
+    "title": "Inhalt",
+    "needs": "Benötigt",
+    "servers": "Startet Programme oder sendet Daten an diese Adressen",
+    "beforeTool": "Führt vor Werkzeugaufrufen Programme aus, die sie ändern oder stoppen können",
+    "afterTool": "Führt nach Werkzeugaufrufen Programme aus, die die Ergebnisse lesen und sie ändern oder zurückhalten können",
+    "commands": "Befehle",
+    "skills": "Skills",
+    "profiles": "Agentenprofile",
+    "prompts": "Ersetzt diese Prompts von persuader",
+    "unknown": "Von dieser Version von persuader nicht unterstützt",
+    "folder": "Ordner",
+    "homepage": "Website"
+  },
+  "elsewhere": {
+    "title": "Aus anderer Quelle installieren",
+    "source": "Ordner oder Adresse eines Git-Repositorys",
+    "hint": "Einen Ordner im Repository hinter einem # angeben: https://example.com/tools.git#extensions/kit",
+    "choose": "Ordner wählen",
+    "scope": "Installieren für"
+  }
+}

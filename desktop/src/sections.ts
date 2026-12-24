@@ -1,46 +1,48 @@
 // The pages of the settings, ordered by topic, and the parts of a page. A part
 // lists keys of the schema; `llm.max_retries` is a key of the object `llm`, so
 // that a large object can be spread over several pages. What no page names shows
-// up under "Other", so a new option is editable without a change here.
+// up under "Other", so a new option is editable without a change here. The texts
+// are in locales/<language>/pages.json, here are their keys.
 import { resolve, schema, type Schema } from "./config";
+import type { Key } from "./i18n";
 import { isWithin } from "./validation";
 
 export interface Part {
   /** Left out when the only field of the part has a heading itself. */
-  title?: string;
-  description?: string;
+  title?: Key<"pages">;
+  description?: Key<"pages">;
   keys: string[];
 }
 
 export interface Page {
   id: string;
-  title: string;
+  title: Key<"pages">;
   /** The topic that groups the pages in the navigation. */
-  group: string;
-  description: string;
+  group: Key<"pages">;
+  description: Key<"pages">;
   parts: Part[];
 }
 
 const named: Page[] = [
   {
     id: "model",
-    title: "Model",
-    group: "Models",
-    description: "Which model answers and how it writes its edits.",
+    title: "model.title",
+    group: "group.models",
+    description: "model.description",
     parts: [
-      { title: "Main model", keys: ["model", "api-key", "api-base", "timeout"] },
-      { title: "Architect mode", keys: ["editor-model", "editor-edit-format"] },
-      { title: "Edits", keys: ["edit-format", "lazy", "overeager", "model-metadata-file"] },
+      { title: "model.part.main", keys: ["model", "api-key", "api-base", "timeout"] },
+      { title: "model.part.architect", keys: ["editor-model", "editor-edit-format"] },
+      { title: "model.part.edits", keys: ["edit-format", "lazy", "overeager", "model-metadata-file"] },
     ],
   },
   {
     id: "provider",
-    title: "Provider",
-    group: "Models",
-    description: "The service or local server that runs the model. The options on the page “Model” win over these.",
+    title: "provider.title",
+    group: "group.models",
+    description: "provider.description",
     parts: [
       {
-        title: "Connection",
+        title: "provider.part.connection",
         keys: ["llm.model", "llm.api_key", "llm.base_url", "llm.model_hint", "llm.load_env"],
       },
       { keys: ["llm.providers"] },
@@ -49,29 +51,28 @@ const named: Page[] = [
   },
   {
     id: "requests",
-    title: "Requests",
-    group: "Models",
-    description: "What is sent to the model and how long persuader waits for it.",
+    title: "requests.title",
+    group: "group.models",
+    description: "requests.description",
     parts: [
-      { title: "Generation", keys: ["llm.temperature", "llm.max_tokens"] },
+      { title: "requests.part.generation", keys: ["llm.temperature", "llm.max_tokens"] },
       {
-        title: "Timeouts and retries",
+        title: "requests.part.timeouts",
         keys: ["llm.timeout_secs", "llm.connect_timeout_secs", "llm.max_retries"],
       },
-      { title: "Network", keys: ["llm.blocked_networks", "llm.max_response_bytes"] },
+      { title: "requests.part.network", keys: ["llm.blocked_networks", "llm.max_response_bytes"] },
       { keys: ["llm.headers"] },
       { keys: ["llm.extra_headers"] },
     ],
   },
   {
     id: "limits",
-    title: "Limits and cache",
-    group: "Models",
-    description:
-      "Costs, rate limits and the response cache of the LLM client. persuader is built without these functions at present, so the values have no effect.",
+    title: "limits.title",
+    group: "group.models",
+    description: "limits.description",
     parts: [
       {
-        title: "Monitoring",
+        title: "limits.part.monitoring",
         keys: ["llm.cost_tracking", "llm.tracing", "llm.cooldown_secs", "llm.health_check_secs"],
       },
       { keys: ["llm.budget"] },
@@ -82,131 +83,130 @@ const named: Page[] = [
   },
   {
     id: "conversation",
-    title: "Conversation",
-    group: "Chat",
-    description: "How a chat starts and how the model answers.",
+    title: "conversation.title",
+    group: "group.chat",
+    description: "conversation.description",
     parts: [
-      { title: "Answers", keys: ["chat-mode", "chat-language", "stream", "max-reflections"] },
-      { title: "In the chat from the start", keys: ["project-instructions", "claude-skills", "file", "read"] },
-      { title: "Prompts", keys: ["prompts-dir"] },
+      { title: "conversation.part.answers", keys: ["chat-mode", "chat-language", "stream", "max-reflections"] },
+      { title: "conversation.part.start", keys: ["project-instructions", "claude-skills", "file", "read"] },
+      { title: "conversation.part.prompts", keys: ["prompts-dir"] },
     ],
   },
   {
     id: "context",
-    title: "Context",
-    group: "Chat",
-    description: "How much of the context window each kind of content may use.",
+    title: "context.title",
+    group: "group.chat",
+    description: "context.description",
     parts: [
-      { title: "Repository map", keys: ["map-tokens"] },
+      { title: "context.part.map", keys: ["map-tokens"] },
       {
-        title: "History and tool output",
+        title: "context.part.history",
         keys: ["max-chat-history-tokens", "context-compaction-threshold", "tool-offload-tokens"],
       },
     ],
   },
   {
     id: "memory",
-    title: "Memory and search",
-    group: "Chat",
-    description: "What persuader remembers across chats and finds in code and documents.",
+    title: "memory.title",
+    group: "group.chat",
+    description: "memory.description",
     parts: [
-      { title: "Memory", keys: ["memory", "memory-embedding-model"] },
-      { title: "Semantic search", keys: ["rag", "rag-context-tokens"] },
+      { title: "memory.part.memory", keys: ["memory", "memory-embedding-model"] },
+      { title: "memory.part.search", keys: ["rag", "rag-context-tokens"] },
     ],
   },
   {
     id: "git",
-    title: "Git",
-    group: "Project",
-    description: "Whether and how changes are committed.",
+    title: "git.title",
+    group: "group.project",
+    description: "git.description",
     parts: [
-      { title: "Repository", keys: ["git", "auto-commits", "dirty-commits", "git-commit-verify"] },
-      { title: "Commit message", keys: ["attribute-commit-message-author", "commit-prompt"] },
+      { title: "git.part.repository", keys: ["git", "auto-commits", "dirty-commits", "git-commit-verify"] },
+      { title: "git.part.message", keys: ["attribute-commit-message-author", "commit-prompt"] },
     ],
   },
   {
     id: "testing",
-    title: "Testing",
-    group: "Project",
-    description: "How changes are checked.",
-    parts: [{ title: "Tests", keys: ["auto-test", "test-cmd", "dry-run"] }],
+    title: "testing.title",
+    group: "group.project",
+    description: "testing.description",
+    parts: [{ title: "testing.part.tests", keys: ["auto-test", "test-cmd", "dry-run"] }],
   },
   {
     id: "approvals",
-    title: "Tools and approvals",
-    group: "Agents and tools",
-    description: "What the agent may do on its own, what needs your consent and what is off limits.",
+    title: "approvals.title",
+    group: "group.agents",
+    description: "approvals.description",
     parts: [
-      { title: "General", keys: ["agent-tools", "max-tool-calls", "max-continuations"] },
+      { title: "approvals.part.general", keys: ["agent-tools", "max-tool-calls", "max-continuations"] },
       { keys: ["approvals.tools"] },
       {
-        title: "Commands",
+        title: "approvals.part.commands",
         keys: ["approvals.allow_commands", "approvals.deny_commands", "suggest-shell-commands"],
       },
       {
-        title: "Without questions",
-        description: "Both answer every question about tools with yes, except for commands and tools set to ask.",
+        title: "approvals.part.withoutQuestions",
+        description: "approvals.part.withoutQuestionsHint",
         keys: ["yes-always", "brave"],
       },
     ],
   },
   {
     id: "profiles",
-    title: "Agent profiles",
-    group: "Agents and tools",
-    description:
-      "A model, a chat mode, instructions and rules about tools under a name, to choose in the chat. The agent can hand tasks to a profile that is a subagent.",
-    parts: [{ title: "Start", keys: ["agent-profile"] }, { keys: ["profiles"] }],
+    title: "profiles.title",
+    group: "group.agents",
+    description: "profiles.description",
+    parts: [{ title: "profiles.part.start", keys: ["agent-profile"] }, { keys: ["profiles"] }],
   },
   {
     id: "team",
-    title: "Team",
-    group: "Agents and tools",
-    description: "Several agents work together: you talk to the lead, who hands tasks to the members.",
-    parts: [{ title: "Team mode", keys: ["team.enabled"] }, { keys: ["team.lead"] }],
+    title: "team.title",
+    group: "group.agents",
+    description: "team.description",
+    parts: [{ title: "team.part.mode", keys: ["team.enabled"] }, { keys: ["team.lead"] }],
   },
   {
     id: "members",
-    title: "Team members",
-    group: "Agents and tools",
-    description: "The agents the team lead can ask. They work only in team mode.",
+    title: "members.title",
+    group: "group.agents",
+    description: "members.description",
     parts: [{ keys: ["team.agents"] }],
   },
   {
     id: "mcp",
-    title: "MCP servers",
-    group: "Agents and tools",
-    description: "Servers that offer the model more tools.",
-    parts: [{ title: "Connection", keys: ["mcp", "claude-mcp", "extensions"] }, { keys: ["mcp_servers"] }],
+    title: "mcp.title",
+    group: "group.agents",
+    description: "mcp.description",
+    parts: [{ title: "mcp.part.connection", keys: ["mcp", "claude-mcp", "extensions"] }, { keys: ["mcp_servers"] }],
   },
   {
     id: "sap",
-    title: "SAP ADT",
-    group: "Agents and tools",
-    description: "The built-in server for ABAP development on an SAP system.",
+    title: "sap.title",
+    group: "group.agents",
+    description: "sap.description",
     parts: [
-      { title: "Server", keys: ["sap_adt.enabled", "sap_adt.edit"] },
+      { title: "sap.part.server", keys: ["sap_adt.enabled", "sap_adt.edit"] },
       {
-        title: "SAP system",
+        title: "sap.part.system",
         keys: ["sap_adt.url", "sap_adt.user", "sap_adt.client", "sap_adt.language", "sap_adt.insecure_tls"],
       },
     ],
   },
   {
     id: "lsp",
-    title: "Language servers",
-    group: "Agents and tools",
-    description: "They check every edit for errors.",
-    parts: [{ title: "Checks", keys: ["lsp", "lsp-timeout"] }, { keys: ["lsp_servers"] }],
+    title: "lsp.title",
+    group: "group.agents",
+    description: "lsp.description",
+    parts: [{ title: "lsp.part.checks", keys: ["lsp", "lsp-timeout"] }, { keys: ["lsp_servers"] }],
   },
   {
     id: "terminal",
-    title: "Terminal",
-    group: "Application",
-    description: "Output and history of persuader in the terminal. They do not change this app.",
+    title: "terminal.title",
+    group: "group.application",
+    description: "terminal.description",
     parts: [
-      { title: "Output", keys: ["pretty", "show-diffs", "verbose"] },
-      { title: "History files", keys: ["input-history-file", "chat-history-file"] },
+      { title: "terminal.part.output", keys: ["pretty", "show-diffs", "verbose"] },
+      { title: "terminal.part.history", keys: ["input-history-file", "chat-history-file"] },
     ],
   },
 ];
@@ -245,10 +245,10 @@ export const pages: Page[] = [
   ...named,
   {
     id: "other",
-    title: "Other",
-    group: "Application",
-    description: "Options that are rarely useful in a config file.",
-    parts: [{ title: "Options", keys: others() }],
+    title: "other.title",
+    group: "group.application",
+    description: "other.description",
+    parts: [{ title: "other.part.options", keys: others() }],
   },
 ];
 

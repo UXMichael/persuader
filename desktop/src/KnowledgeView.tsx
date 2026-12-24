@@ -38,12 +38,10 @@ import {
   type Scope,
 } from "./api";
 import { visible } from "./chat";
+import { formatNumber, t, useTexts } from "./i18n";
 
-const SCOPES: Record<Scope, string> = { project: "This project", user: "All projects" };
-const SCOPE_OPTIONS = (["project", "user"] as const).map((value) => ({
-  value,
-  label: SCOPES[value],
-}));
+const scopeOptions = () =>
+  (["project", "user"] as const).map((value) => ({ value, label: t(`scope.${value}`) }));
 
 /** Runs requests one at a time and keeps the reason when one fails. */
 function useRequests() {
@@ -72,6 +70,7 @@ function Search(props: {
   /** Set while results are shown. */
   onReset?: () => void;
 }) {
+  const t = useTexts();
   const [query, setQuery] = useState("");
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -87,7 +86,7 @@ function Search(props: {
         onChange={(event) => setQuery(event.target.value)}
       />
       <Button type="submit" disabled={props.disabled || query.trim() === ""}>
-        Search
+        {t("search")}
       </Button>
       {props.onReset && (
         <Button
@@ -97,7 +96,7 @@ function Search(props: {
             props.onReset!();
           }}
         >
-          Show all
+          {t("knowledge:search.showAll")}
         </Button>
       )}
     </form>
@@ -105,10 +104,11 @@ function Search(props: {
 }
 
 function Ranking({ found, count }: { found: Found; count: number }) {
+  const t = useTexts();
   return (
     <p className="origin" role="status">
-      {count === 0 ? "Nothing found." : `${count} found, best match first.`}{" "}
-      {found.semantic ? "Ranked by meaning." : "Ranked by keywords."}
+      {count === 0 ? t("knowledge:search.nothing") : t("knowledge:search.found", { total: count })}{" "}
+      {found.semantic ? t("knowledge:search.byMeaning") : t("knowledge:search.byKeywords")}
       {found.warning && ` ${visible(found.warning)}`}
     </p>
   );
@@ -121,6 +121,7 @@ function NoteForm(props: {
   onSave: (scope: Scope, text: NoteText) => void;
   onCancel: () => void;
 }) {
+  const t = useTexts();
   const { note } = props;
   const [scope, setScope] = useState<Scope>(note?.scope ?? "project");
   const [description, setDescription] = useState(note?.description ?? "");
@@ -128,14 +129,14 @@ function NoteForm(props: {
   return (
     <form
       className="note-form"
-      aria-label={note ? `Edit ${visible(note.name)}` : "New note"}
+      aria-label={note ? t("editNamed", { name: visible(note.name) }) : t("knowledge:note.new")}
       onSubmit={(event) => {
         event.preventDefault();
         props.onSave(scope, { description, text });
       }}
     >
-      {!note && <Segment options={SCOPE_OPTIONS} label="Where the note applies" value={scope} onChange={setScope} />}
-      <Field label="Description" hint="One line. The model sees it in every chat.">
+      {!note && <Segment options={scopeOptions()} label={t("knowledge:note.scope")} value={scope} onChange={setScope} />}
+      <Field label={t("knowledge:note.description")} hint={t("knowledge:note.descriptionHint")}>
         {(control) => (
           <Input
             {...control}
@@ -145,7 +146,7 @@ function NoteForm(props: {
           />
         )}
       </Field>
-      <Field label="Text" hint="The model reads it when it needs the note.">
+      <Field label={t("knowledge:note.text")} hint={t("knowledge:note.textHint")}>
         {(control) => (
           <Textarea
             {...control}
@@ -161,10 +162,10 @@ function NoteForm(props: {
           variant="primary"
           disabled={props.disabled || description.trim() === "" || text.trim() === ""}
         >
-          Save note
+          {t("knowledge:note.save")}
         </Button>
         <Button variant="ghost" onClick={props.onCancel}>
-          Cancel
+          {t("cancel")}
         </Button>
       </div>
     </form>
@@ -178,6 +179,7 @@ function NoteEntry(props: {
   onEdit: (note: Note & NoteText) => void;
   onDelete: (note: Note) => void;
 }) {
+  const t = useTexts();
   const { task, note, disabled } = props;
   const [content, setContent] = useState<NoteText | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -186,7 +188,7 @@ function NoteEntry(props: {
     <Disclosure
       summary={
         <>
-          {visible(note.description)} <Badge>{SCOPES[note.scope]}</Badge>
+          {visible(note.description)} <Badge>{t(`scope.${note.scope}`)}</Badge>
         </>
       }
       onToggle={(event) => {
@@ -201,20 +203,20 @@ function NoteEntry(props: {
       <div className="row">
         <Button
           small
-          aria-label={`Edit ${name}`}
+          aria-label={t("editNamed", { name })}
           disabled={disabled || !content}
           onClick={() => content && props.onEdit({ ...note, ...content })}
         >
-          Edit
+          {t("edit")}
         </Button>
         <Button
           small
           variant="ghost"
-          aria-label={`Delete ${name}`}
+          aria-label={t("deleteNamed", { name })}
           disabled={disabled}
           onClick={() => props.onDelete(note)}
         >
-          Delete
+          {t("delete")}
         </Button>
       </div>
     </Disclosure>
@@ -229,6 +231,7 @@ interface ListProps {
 }
 
 function Notes({ task, active, busy }: ListProps) {
+  const t = useTexts();
   const [notes, setNotes] = useState<Note[] | null | undefined>(undefined);
   const [found, setFound] = useState<(Found & { notes: Note[] }) | null>(null);
   const [form, setForm] = useState<"new" | (Note & NoteText) | null>(null);
@@ -243,15 +246,15 @@ function Notes({ task, active, busy }: ListProps) {
     if (active && !busy) void run(load);
   }, [active, busy, load, run]);
 
-  if (notes === null) return <p>Memory is switched off in the config (memory).</p>;
+  if (notes === null) return <p>{t("knowledge:note.off")}</p>;
   const shown = found?.notes ?? notes ?? [];
   return (
     <>
       <p className="description">
-        Facts for later sessions. The model can add notes, too.
+        {t("knowledge:note.intro")}
       </p>
       {error && (
-        <Notice kind="danger" title="That did not work">
+        <Notice kind="danger" title={t("failed")}>
           {error}
         </Notice>
       )}
@@ -272,17 +275,17 @@ function Notes({ task, active, busy }: ListProps) {
         />
       ) : (
         <Button variant="primary" onClick={() => setForm("new")}>
-          New note
+          {t("knowledge:note.new")}
         </Button>
       )}
       <Search
-        label="Search notes"
+        label={t("knowledge:note.search")}
         disabled={disabled}
         onSearch={(query) => void run(async () => setFound(await searchNotes(task, query)))}
         onReset={found ? () => setFound(null) : undefined}
       />
       {found && <Ranking found={found} count={found.notes.length} />}
-      {notes?.length === 0 && <p className="origin">No notes yet.</p>}
+      {notes?.length === 0 && <p className="origin">{t("knowledge:note.empty")}</p>}
       <div className="entries">
         {shown.map((note) => (
           <NoteEntry
@@ -305,9 +308,10 @@ function Notes({ task, active, busy }: ListProps) {
   );
 }
 
-const size = (bytes: number) => `${Math.ceil(bytes / 1024).toLocaleString("en")} KB`;
+const size = (bytes: number) => `${formatNumber(Math.ceil(bytes / 1024))} KB`;
 
 function DocumentList({ task, active, busy }: ListProps) {
+  const t = useTexts();
   const [list, setList] = useState<Documents | undefined>(undefined);
   const [found, setFound] = useState<(Found & { excerpts: Excerpt[] }) | null>(null);
   const [scope, setScope] = useState<Scope>("project");
@@ -319,7 +323,7 @@ function DocumentList({ task, active, busy }: ListProps) {
     if (active && !busy) void run(load);
   }, [active, busy, load, run]);
 
-  if (list?.documents === null) return <p>The semantic search is switched off in the config (rag).</p>;
+  if (list?.documents === null) return <p>{t("knowledge:document.off")}</p>;
   const documents = (list?.documents ?? []).filter((document) => document.scope === scope);
 
   const add = async (folder: boolean) => {
@@ -361,19 +365,19 @@ function DocumentList({ task, active, busy }: ListProps) {
     entries = (
       <>
         <div className="row documents-head">
-          <Segment options={SCOPE_OPTIONS} label="Documents of" value={scope} onChange={setScope} />
+          <Segment options={scopeOptions()} label={t("knowledge:document.scope")} value={scope} onChange={setScope} />
           <Button small disabled={disabled} onClick={() => void add(false)}>
-            Add files…
+            {t("knowledge:document.addFiles")}
           </Button>
           <Button small disabled={disabled} onClick={() => void add(true)}>
-            Add folder…
+            {t("knowledge:document.addFolder")}
           </Button>
         </div>
         <p className="origin">
-          Added files are copied and replace a document with the same name.
-          {list?.formats && ` Formats: ${list.formats}.`}
+          {t("knowledge:document.copied")}
+          {list?.formats && ` ${t("knowledge:document.formats", { formats: list.formats })}`}
         </p>
-        {list && documents.length === 0 && <p className="origin">No documents yet.</p>}
+        {list && documents.length === 0 && <p className="origin">{t("knowledge:document.empty")}</p>}
         <FileList>
           {documents.map((document) => {
             const name = visible(document.name);
@@ -386,7 +390,7 @@ function DocumentList({ task, active, busy }: ListProps) {
                   <Button
                     small
                     variant="ghost"
-                    aria-label={`Delete ${name}`}
+                    aria-label={t("deleteNamed", { name })}
                     disabled={disabled}
                     onClick={async () => {
                       if (!(await confirmDelete(name))) return;
@@ -396,7 +400,7 @@ function DocumentList({ task, active, busy }: ListProps) {
                       });
                     }}
                   >
-                    Delete
+                    {t("delete")}
                   </Button>
                 </FileActions>
               </li>
@@ -410,21 +414,21 @@ function DocumentList({ task, active, busy }: ListProps) {
   return (
     <>
       <p className="description">
-        Manuals, specifications and other texts. Matching excerpts are added to your messages.
+        {t("knowledge:document.intro")}
       </p>
       {error && (
-        <Notice kind="danger" title="That did not work">
+        <Notice kind="danger" title={t("failed")}>
           {error}
         </Notice>
       )}
       <Search
-        label="Search documents"
+        label={t("knowledge:document.search")}
         disabled={disabled}
         onSearch={(query) => void run(async () => setFound(await searchDocuments(task, query)))}
         onReset={found ? () => setFound(null) : undefined}
       />
       {running && (
-        <Thinking symbol={<ForgeSymbol />}>Thinking. The first search may load a model.</Thinking>
+        <Thinking symbol={<ForgeSymbol />}>{t("knowledge:document.searching")}</Thinking>
       )}
       {entries}
     </>
@@ -433,38 +437,39 @@ function DocumentList({ task, active, busy }: ListProps) {
 
 /** Stays mounted while hidden, so that a half-written note is not lost. */
 export function KnowledgeView({ agent, hidden }: { agent: Agent; hidden: boolean }) {
+  const t = useTexts();
   const { task, status, busy } = agent;
   const [tab, setTab] = useState<"notes" | "documents">("notes");
   if (status.state !== "ready") {
     return (
       <main hidden={hidden}>
-        <p>Start the agent to see its notes and documents.</p>
+        <p>{t("knowledge:needsAgent")}</p>
       </main>
     );
   }
   if (!status.memory || !status.docs) {
     return (
       <main hidden={hidden}>
-        <p>persuader {status.version} cannot show them here. Install a newer version.</p>
+        <p>{t("knowledge:tooOld", { version: status.version })}</p>
       </main>
     );
   }
   return (
     <main className="knowledge" hidden={hidden}>
       <Segment
-        label="Kind"
+        label={t("knowledge:kind")}
         options={[
-          { value: "notes", label: "Notes" },
-          { value: "documents", label: "Documents" },
+          { value: "notes", label: t("knowledge:notes") },
+          { value: "documents", label: t("knowledge:documents") },
         ]}
         value={tab}
         onChange={setTab}
       />
-      {busy && <p className="origin">They can be searched and changed after this answer.</p>}
-      <section aria-label="Notes" hidden={tab !== "notes"}>
+      {busy && <p className="origin">{t("knowledge:busy")}</p>}
+      <section aria-label={t("knowledge:notes")} hidden={tab !== "notes"}>
         <Notes task={task} active={!hidden && tab === "notes"} busy={busy} />
       </section>
-      <section aria-label="Documents" hidden={tab !== "documents"}>
+      <section aria-label={t("knowledge:documents")} hidden={tab !== "documents"}>
         <DocumentList task={task} active={!hidden && tab === "documents"} busy={busy} />
       </section>
     </main>

@@ -1,0 +1,48 @@
+{
+  "title": "Projekt",
+  "tab": {
+    "files": "Dateien",
+    "changes": "Änderungen",
+    "chats": "Chats"
+  },
+  "files": {
+    "tooOld": "persuader {{version}} kann sie hier nicht verwalten. Installieren Sie eine neuere Version.",
+    "empty": "Noch keine. Das Modell bearbeitet am besten, was es vollständig sieht.",
+    "total": "Etwa {{tokens}} Tokens pro Anfrage.",
+    "busy": "Sie lassen sich nach dieser Antwort ändern.",
+    "add": "Dateien hinzufügen",
+    "notReadable": "nicht lesbar",
+    "tokens": "{{tokens}} Tokens",
+    "readOnly": "Nur lesen",
+    "readOnlyNamed": "{{name}} ist nur lesbar"
+  },
+  "picker": {
+    "label": "Projektdateien",
+    "noMatch": "Keine passende Datei.",
+    "limited": "Die ersten {{shown}} von {{total}} Dateien. Enter fügt den ersten Treffer hinzu.",
+    "enter": "Enter fügt den ersten Treffer hinzu.",
+    "placeholder": "Teil des Pfads",
+    "matches": "Passende Dateien",
+    "addNamed": "{{name}} hinzufügen",
+    "browse": "Durchsuchen…"
+  },
+  "changes": {
+    "empty": "In dieser Sitzung gibt es keine Änderung zum Rückgängigmachen.",
+    "last_one": "Die letzte Änderung, in 1 Datei.",
+    "last_other": "Die letzte Änderung, in {{count}} Dateien.",
+    "undo": "Änderung rückgängig machen",
+    "undoHint": "Stellt die Dateien wieder her und entfernt den Commit",
+    "busy": "Sie lässt sich nach dieser Antwort rückgängig machen."
+  },
+  "chats": {
+    "empty": "Hier erscheinen frühere Chats dieses Projekts.",
+    "open": "Zum Fortsetzen einen Chat öffnen.",
+    "busy": "Das ist nach dieser Antwort möglich.",
+    "untitled": "Chat ohne Titel",
+    "elsewhere": "In einer anderen Aufgabe geöffnet",
+    "delete": "Chat {{name}} löschen",
+    "new": "Neuer Chat",
+    "fewer": "Weniger anzeigen",
+    "all": "Alle {{total}} anzeigen"
+  }
+}

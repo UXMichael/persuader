@@ -1,0 +1,77 @@
+{
+  "list": {
+    "title": "Aufgaben",
+    "toggle": "Aufgabenliste",
+    "expand": "Aufgabenliste ausklappen",
+    "collapse": "Aufgabenliste einklappen",
+    "new": "Neue Aufgabe",
+    "newIn": "Neue Aufgabe in {{project}}",
+    "noBranch": "kein Branch",
+    "deleteHint": "Löscht diese Aufgabe und ihren Worktree nach einer Rückfrage",
+    "close": "{{title}} schließen",
+    "closeHint": "Schließt diese Aufgabe. Ihr Chat bleibt unter „Chats“.",
+    "untitled": "Neuer Chat"
+  },
+  "state": {
+    "failed": "Fehlgeschlagen",
+    "waiting": "Entscheidung nötig",
+    "starting": "Startet",
+    "working": "Arbeitet",
+    "done": "Fertig",
+    "ready": "Bereit",
+    "stopped": "Gestoppt"
+  },
+  "stopFirst": "Der Agent arbeitet. Stoppen Sie ihn zuerst.",
+  "worktree": {
+    "label": "Worktree",
+    "nothingNew": "nichts Neues für {{target}}",
+    "ahead_one": "{{count}} neuer Commit für {{target}}",
+    "ahead_other": "{{count}} neue Commits für {{target}}",
+    "uncommitted_one": "{{count}} Datei nicht committet",
+    "uncommitted_other": "{{count}} Dateien nicht committet",
+    "theProject": "das Projekt",
+    "merge": "In {{target}} mergen",
+    "mergeHint": "Übernimmt die Commits in den Projektordner",
+    "merged_one": "{{count}} Commit in {{target}} gemergt.",
+    "merged_other": "{{count}} Commits in {{target}} gemergt.",
+    "delete": "Aufgabe löschen",
+    "deleteHint": "Löscht den Worktree nach einer Rückfrage",
+    "blocked": {
+      "nothing": "Es gibt noch nichts zu mergen.",
+      "branch": "Beide Seiten brauchen einen Branch.",
+      "uncommitted": "Committen Sie zuerst die Änderungen, zum Beispiel mit /commit.",
+      "busy": "Im Projektordner arbeitet gerade ein Agent."
+    }
+  },
+  "removal": {
+    "uncommitted_one": "{{count}} Datei mit nicht committeten Änderungen geht verloren:\n{{files}}",
+    "uncommitted_other": "{{count}} Dateien mit nicht committeten Änderungen gehen verloren:\n{{files}}",
+    "loose_one": "{{count}} Commit ohne Branch geht verloren.",
+    "loose_other": "{{count}} Commits ohne Branch gehen verloren.",
+    "clean": "Im Worktree ist alles committet.",
+    "branch_one": "Der Branch {{branch}} bleibt bestehen, mit {{count}} Commit, den es in {{target}} nicht gibt.",
+    "branch_other": "Der Branch {{branch}} bleibt bestehen, mit {{count}} Commits, die es in {{target}} nicht gibt.",
+    "projectFolder": "dem Projektordner",
+    "ignored": "Auch von Git ignorierte Dateien werden gelöscht:\n{{files}}",
+    "more": "und {{more}} weitere",
+    "terminal": "Das Terminal wird geschlossen, mit allem, was darin läuft."
+  },
+  "new": {
+    "title": "Neue Aufgabe",
+    "subtitle": "Sie erhält einen eigenen Agenten und einen eigenen Chat in {{project}}.",
+    "description": "Was soll der Agent tun?",
+    "startsAtOnce": "Er beginnt sofort damit.",
+    "startsOrEmpty": "Er beginnt sofort damit. Ohne Beschreibung wird nur ein Chat geöffnet.",
+    "descriptionExample": "Der Export-Button reagiert in Safari nicht. Finde die Ursache und behebe sie, mit einem Test.",
+    "place": "Arbeitsort",
+    "inWorktree": "In einem eigenen Git-Worktree",
+    "inWorktreeHint": "Eine zweite Kopie des Projekts auf einem neuen Branch, damit sich Aufgaben nicht in die Quere kommen. Sie beginnt beim letzten Commit: Nicht committete Änderungen und ignorierte Dateien wie installierte Pakete sind nicht enthalten.",
+    "inFolder": "Im Projektordner",
+    "inFolderHint": "Zusammen mit den anderen Aufgaben dort. Gut für Fragen; zwei Agenten, die dieselben Dateien ändern, kommen sich in die Quere.",
+    "name": "Name (optional)",
+    "nameHint": "Benennt auch den Branch. Ohne Namen wird der Anfang der Beschreibung verwendet.",
+    "nameExample": "Safari-Export reparieren",
+    "failed": "Die Aufgabe konnte nicht angelegt werden",
+    "create": "Anlegen und starten"
+  }
+}

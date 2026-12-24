@@ -1,0 +1,46 @@
+{
+  "label": "Set up project",
+  "project": {
+    "title": "Project",
+    "heading": "Set up this repository",
+    "intro": "This Git repository has no persuader config yet. The next steps create one. Everything you leave open follows your user config."
+  },
+  "model": {
+    "title": "Model",
+    "heading": "Choose the model",
+    "intro": "Which model works on this project, and how it starts."
+  },
+  "changes": {
+    "title": "Changes",
+    "heading": "Commits and tests",
+    "intro": "What happens after the model has changed files."
+  },
+  "context": {
+    "title": "Context",
+    "heading": "Language and context",
+    "intro": "What the model knows about the project and how it answers."
+  },
+  "review": {
+    "title": "Review",
+    "heading": "Review and create",
+    "intro": "The file is created with these values. You can change them later under Settings, and commit the file to share it."
+  },
+  "folder": "Folder",
+  "repository": "Git repository",
+  "file": "New config file",
+  "target": {
+    "label": "The config applies to",
+    "repository": "Whole repository",
+    "project": "Only this folder"
+  },
+  "rest": "Everything else",
+  "all": "All settings",
+  "inherited": "from your user config or the defaults",
+  "skip": "Skip setup",
+  "create": "Create project",
+  "noProject": {
+    "title": "This folder is not a project yet",
+    "text": "It has no .persuader.conf.json and is not in a Git repository. Run <code>git init</code> in the folder and come back to this window to set it up. You can also work without a project; the model's changes are then not committed.",
+    "continue": "Continue without project"
+  }
+}

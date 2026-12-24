@@ -1,0 +1,146 @@
+{
+  "group": {
+    "models": "Models",
+    "chat": "Chat",
+    "project": "Project",
+    "agents": "Agents and tools",
+    "application": "Application"
+  },
+  "model": {
+    "title": "Model",
+    "description": "Which model answers and how it writes its edits.",
+    "part": {
+      "main": "Main model",
+      "architect": "Architect mode",
+      "edits": "Edits"
+    }
+  },
+  "provider": {
+    "title": "Provider",
+    "description": "The service or local server that runs the model. The options on the page “Model” win over these.",
+    "part": {
+      "connection": "Connection"
+    }
+  },
+  "requests": {
+    "title": "Requests",
+    "description": "What is sent to the model and how long persuader waits for it.",
+    "part": {
+      "generation": "Generation",
+      "timeouts": "Timeouts and retries",
+      "network": "Network"
+    }
+  },
+  "limits": {
+    "title": "Limits and cache",
+    "description": "Costs, rate limits and the response cache of the LLM client. persuader is built without these functions at present, so the values have no effect.",
+    "part": {
+      "monitoring": "Monitoring"
+    }
+  },
+  "conversation": {
+    "title": "Conversation",
+    "description": "How a chat starts and how the model answers.",
+    "part": {
+      "answers": "Answers",
+      "start": "In the chat from the start",
+      "prompts": "Prompts"
+    }
+  },
+  "context": {
+    "title": "Context",
+    "description": "How much of the context window each kind of content may use.",
+    "part": {
+      "map": "Repository map",
+      "history": "History and tool output"
+    }
+  },
+  "memory": {
+    "title": "Memory and search",
+    "description": "What persuader remembers across chats and finds in code and documents.",
+    "part": {
+      "memory": "Memory",
+      "search": "Semantic search"
+    }
+  },
+  "git": {
+    "title": "Git",
+    "description": "Whether and how changes are committed.",
+    "part": {
+      "repository": "Repository",
+      "message": "Commit message"
+    }
+  },
+  "testing": {
+    "title": "Testing",
+    "description": "How changes are checked.",
+    "part": {
+      "tests": "Tests"
+    }
+  },
+  "approvals": {
+    "title": "Tools and approvals",
+    "description": "What the agent may do on its own, what needs your consent and what is off limits.",
+    "part": {
+      "general": "General",
+      "commands": "Commands",
+      "withoutQuestions": "Without questions",
+      "withoutQuestionsHint": "Both answer every question about tools with yes, except for commands and tools set to ask."
+    }
+  },
+  "profiles": {
+    "title": "Agent profiles",
+    "description": "A model, a chat mode, instructions and rules about tools under a name, to choose in the chat. The agent can hand tasks to a profile that is a subagent.",
+    "part": {
+      "start": "Start"
+    }
+  },
+  "team": {
+    "title": "Team",
+    "description": "Several agents work together: you talk to the lead, who hands tasks to the members.",
+    "part": {
+      "mode": "Team mode"
+    }
+  },
+  "members": {
+    "title": "Team members",
+    "description": "The agents the team lead can ask. They work only in team mode."
+  },
+  "mcp": {
+    "title": "MCP servers",
+    "description": "Servers that offer the model more tools.",
+    "part": {
+      "connection": "Connection"
+    }
+  },
+  "sap": {
+    "title": "SAP ADT",
+    "description": "The built-in server for ABAP development on an SAP system.",
+    "part": {
+      "server": "Server",
+      "system": "SAP system"
+    }
+  },
+  "lsp": {
+    "title": "Language servers",
+    "description": "They check every edit for errors.",
+    "part": {
+      "checks": "Checks"
+    }
+  },
+  "terminal": {
+    "title": "Terminal",
+    "description": "Output and history of persuader in the terminal. They do not change this app.",
+    "part": {
+      "output": "Output",
+      "history": "History files"
+    }
+  },
+  "other": {
+    "title": "Other",
+    "description": "Options that are rarely useful in a config file.",
+    "part": {
+      "options": "Options"
+    }
+  }
+}

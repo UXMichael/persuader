@@ -66,17 +66,28 @@ body {
 
 /* Header */
 
+/* The project gets a row of its own when it does not fit next to the pages. That
+   depends on the language, so there is no fixed width for it. */
 .g-nav {
   flex: none;
-  gap: var(--space-5);
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  height: auto;
+  min-height: 56px;
+}
+
+.g-nav__links {
+  height: 56px;
 }
 
 .project {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
   min-width: 0;
-  margin-left: auto;
+  min-height: 48px;
 }
 
 /* Cut off at the start: the end of the path names the project. */
@@ -92,28 +103,6 @@ body {
 .project > .g-badge {
   flex: none;
   white-space: nowrap;
-}
-
-/* The project gets a row of its own before the pages and it get too narrow. */
-@media (max-width: 1080px) {
-  .g-nav {
-    flex-wrap: wrap;
-    row-gap: 0;
-    height: auto;
-  }
-
-  .g-nav__links {
-    height: 56px;
-  }
-
-  .project {
-    flex: 1 1 100%;
-    padding: var(--space-2) 0;
-  }
-
-  .project-path {
-    margin-right: auto;
-  }
 }
 
 .agent {
@@ -534,6 +523,14 @@ body {
 
 .app-settings > .g-panel + .g-panel {
   margin-top: var(--space-4);
+}
+
+.app-settings .g-segment + .g-field {
+  margin-top: var(--space-4);
+}
+
+.app-settings .g-select.language {
+  max-width: 320px;
 }
 
 .app-settings .g-files__name {

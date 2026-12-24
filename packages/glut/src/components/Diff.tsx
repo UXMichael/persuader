@@ -1,6 +1,7 @@
 import { structuredPatch, type StructuredPatch } from "diff";
 import { Fragment, useMemo, useState, type KeyboardEvent } from "react";
 import { classes } from "../classes.ts";
+import { useLabels } from "../labels.ts";
 import { Button } from "./Button.tsx";
 import { Textarea } from "./Field.tsx";
 import { Icon } from "./Icon.tsx";
@@ -169,7 +170,7 @@ export function Diff(props: DiffProps) {
   const [writing, setWriting] = useState<string | null>(null);
   /** The line that the tab key reaches. */
   const [stop, setStop] = useState("0-0");
-  const text = { ...LABELS, ...labels };
+  const text = useLabels("diff", LABELS, labels);
   const diff = useMemo(() => compare({ oldText, newText }), [oldText, newText]);
   const lines = diff?.hunks.reduce((sum, hunk) => sum + hunk.length, 0) ?? 0;
   return (

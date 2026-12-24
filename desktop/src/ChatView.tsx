@@ -26,10 +26,11 @@ import {
 } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { Agent } from "./agent";
+import { agentTitle, type Agent } from "./agent";
 import { openLink, reviewMessage, type ApprovalRules, type Command, type Permission } from "./api";
 import { visible, visibleFile, type Item, type ToolItem } from "./chat";
 import { isObject, type Json } from "./config";
+import { fromSource, t, useTexts } from "./i18n";
 import { ModelPicker, type LibraryState } from "./library";
 import { ReviewContext, ReviewedDiff, ReviewSummary, useReview } from "./review";
 import { AnswerUsage, SessionUsage } from "./usage";
@@ -51,10 +52,10 @@ const components: Components = {
       </a>
     );
   },
-  img: ({ alt, src }) => <span className="origin">[image: {alt || String(src ?? "")}]</span>,
+  img: ({ alt, src }) => <span className="origin">{t("chat:image", { name: alt || String(src ?? "") })}</span>,
 };
 
-const TOOL_STATUS: Record<string, string> = {
+const TOOL_STATUS: Record<string, "running" | "done" | "failed"> = {
   pending: "running",
   in_progress: "running",
   completed: "done",
@@ -73,12 +74,14 @@ const showInput = (input: Json) =>
   visible(typeof input === "string" ? input : JSON.stringify(input, null, 2));
 
 function ToolCall({ item }: { item: ToolItem }) {
-  const { title, status, input, output, diffs } = item;
+  const t = useTexts();
+  const { status, input, output, diffs } = item;
+  const title = agentTitle(item.title);
   // A failed edit did not change the file.
   if (diffs.length > 0 && status !== "failed") {
     return diffs.map((diff) => <ReviewedDiff key={diff.path} title={visible(title)} diff={diff} />);
   }
-  const state = <Badge tone={TOOL_TONE[status]}>{TOOL_STATUS[status] ?? status}</Badge>;
+  const state = <Badge tone={TOOL_TONE[status]}>{TOOL_STATUS[status] ? t(`chat:tool.status.${TOOL_STATUS[status]}`) : status}</Badge>;
   const hasInput = input !== undefined && input !== null;
   if (!hasInput && output === "") {
     return (
@@ -98,13 +101,13 @@ function ToolCall({ item }: { item: ToolItem }) {
     >
       {hasInput && (
         <>
-          <h4>Arguments</h4>
+          <h4>{t("chat:tool.arguments")}</h4>
           <CodeBlock wrap>{showInput(input)}</CodeBlock>
         </>
       )}
       {output !== "" && (
         <>
-          <h4>Output</h4>
+          <h4>{t("chat:tool.output")}</h4>
           <CodeBlock wrap>{output}</CodeBlock>
         </>
       )}
@@ -114,10 +117,11 @@ function ToolCall({ item }: { item: ToolItem }) {
 
 /** Memoized, so a growing answer does not render the older ones again. */
 const Message = memo(function Message({ item }: { item: Item }) {
+  const t = useTexts();
   switch (item.kind) {
     case "user":
       return (
-        <MessageFrame own aria-label="You">
+        <MessageFrame own aria-label={t("chat:you")}>
           {item.text}
         </MessageFrame>
       );
@@ -131,7 +135,7 @@ const Message = memo(function Message({ item }: { item: Item }) {
       );
     case "thought":
       return (
-        <Disclosure className="thought" summary="Thoughts">
+        <Disclosure className="thought" summary={t("chat:thoughts")}>
           {item.text}
         </Disclosure>
       );
@@ -144,12 +148,14 @@ const Message = memo(function Message({ item }: { item: Item }) {
   }
 });
 
-const KINDS: Record<string, { label: string; tone: BadgeProps["tone"] }> = {
-  edit: { label: "Edit", tone: "info" },
-  execute: { label: "Command", tone: "warn" },
-  fetch: { label: "Web", tone: "info" },
-  read: { label: "Private file", tone: "warn" },
-};
+const KINDS = {
+  edit: { label: "edit", tone: "info" },
+  execute: { label: "command", tone: "warn" },
+  fetch: { label: "web", tone: "info" },
+  read: { label: "privateFile", tone: "warn" },
+} as const;
+const isKind = (kind: string | null | undefined): kind is keyof typeof KINDS =>
+  typeof kind === "string" && Object.hasOwn(KINDS, kind);
 
 /** The command, if that is all the agent wants to run. */
 function commandOf({ kind, input }: Permission): string | null {
@@ -164,38 +170,41 @@ function Question(props: {
   onDecide: Agent["decide"];
   onAddRule: (rule: ApprovalRules) => void;
 }) {
+  const t = useTexts();
   const { permission, onDecide, onAddRule } = props;
-  const { title, input, options, content, rule } = permission;
-  const kind = KINDS[permission.kind ?? ""];
+  const { input, options, content, rule } = permission;
+  const kind = isKind(permission.kind) ? KINDS[permission.kind] : undefined;
   const reject = options.filter((option) => option.kind.startsWith("reject"));
   const allow = options.filter((option) => option.kind.startsWith("allow"));
   const always = allow.find((option) => option.kind === "allow_always");
   // Asked by persuader itself, about an MCP server or an extension of the project.
   const lasting = options.some((option) => option.kind === "reject_always");
   // The first line is the question, the others say what it is about.
-  const [question = "", ...about] = title.split("\n");
+  const [first = "", ...about] = permission.title.split("\n");
+  const question = agentTitle(first);
+  const nameOf = (name: string) => fromSource("agent", name);
   const diffs = (content ?? []).filter((part) => part.type === "diff");
   const command = commandOf(permission);
   return (
     <Approval
       className="approval"
-      label="Approval needed"
-      title={command === null ? visible(question) : "Run this command?"}
-      kind={lasting ? "New" : (kind?.label ?? "Tool")}
+      label={t("chat:approval.label")}
+      title={command === null ? visible(question) : t("chat:approval.runCommand")}
+      kind={t(`chat:approval.kind.${lasting ? "new" : (kind?.label ?? "tool")}`)}
       tone={kind?.tone}
       note={
         always &&
         (lasting
-          ? `“${always.name}” also holds for later chats, until something about it changes.`
+          ? t("chat:approval.alwaysLasting", { option: nameOf(always.name) })
           : diffs.length > 0
-          ? `“${always.name}” covers every later edit by a tool until the agent stops, except of private files and of files that steer the agent.`
-          : `“${always.name}” covers every later “${visible(title)}”, with any arguments, until the agent stops.`)
+          ? t("chat:approval.alwaysEdits", { option: nameOf(always.name) })
+          : t("chat:approval.alwaysTool", { option: nameOf(always.name), tool: visible(question) }))
       }
       actions={[
-        ...allow.map(({ optionId, name }) => ({ id: optionId, label: name })),
+        ...allow.map(({ optionId, name }) => ({ id: optionId, label: nameOf(name) })),
         ...(reject.length > 0
-          ? reject.map(({ optionId, name }) => ({ id: optionId, label: name }))
-          : [{ id: "", label: "Reject" }]),
+          ? reject.map(({ optionId, name }) => ({ id: optionId, label: nameOf(name) }))
+          : [{ id: "", label: t("chat:approval.reject") }]),
       ]}
       onDecide={(id) =>
         void onDecide(permission, options.find(({ optionId }) => optionId === id) ?? null)
@@ -204,10 +213,10 @@ function Question(props: {
         rule && (
           <Button
             variant="ghost"
-            title="Opens the settings with a rule that allows this from the next start of the agent on"
+            title={t("chat:approval.addRuleHint")}
             onClick={() => onAddRule(rule)}
           >
-            Add a rule…
+            {t("chat:approval.addRule")}
           </Button>
         )
       }
@@ -216,24 +225,24 @@ function Question(props: {
         diffs.map(({ path, oldText, newText }) => (
           <Diff
             key={path}
-            title={visible(title)}
+            title={visible(question)}
             path={path}
             oldText={oldText == null ? oldText : visibleFile(oldText)}
             newText={visibleFile(newText)}
           />
         ))
       ) : about.length > 0 ? (
-        <CodeBlock wrap tabIndex={0} aria-label="Details">
+        <CodeBlock wrap tabIndex={0} aria-label={t("chat:approval.details")}>
           {visibleFile(about.join("\n"))}
         </CodeBlock>
       ) : command !== null ? (
-        <CodeBlock wrap tabIndex={0} aria-label="Command">
+        <CodeBlock wrap tabIndex={0} aria-label={t("chat:approval.command")}>
           {visible(command)}
         </CodeBlock>
       ) : (
         input !== null &&
         input !== undefined && (
-          <CodeBlock wrap tabIndex={0} aria-label="Arguments">
+          <CodeBlock wrap tabIndex={0} aria-label={t("chat:approval.arguments")}>
             {showInput(input)}
           </CodeBlock>
         )
@@ -261,6 +270,7 @@ export function ChatView(props: {
   /** Offers a rule for a question to the user, in the settings. */
   onAddRule: (rule: ApprovalRules) => void;
 }) {
+  const t = useTexts();
   const { agent, library, project, prompt, hidden, openElsewhere, onAddRule } = props;
   // Other tasks have a list, too.
   const list = `commands-${agent.task}`;
@@ -323,7 +333,7 @@ export function ChatView(props: {
   const open = agent.todos.filter(({ status }) => status !== "completed").length;
   const goOn = () => {
     following.current = true;
-    void send("Continue with the open steps.");
+    void send(t("chat:steps.continueMessage"));
   };
 
   const edit = (next: string) => {
@@ -364,7 +374,7 @@ export function ChatView(props: {
         className="messages"
         ref={log}
         role="log"
-        aria-label="Conversation"
+        aria-label={t("chat:conversation")}
         aria-busy={busy}
         tabIndex={0}
         onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
@@ -375,24 +385,24 @@ export function ChatView(props: {
         {items.length === 0 && prompt !== null && (
           <Panel
             small
-            title="Task"
+            title={t("chat:task.title")}
             subtitle={
               agent.chats.length > 0
-                ? "It has earlier chats: open one under “Chats” to go on there."
-                : "Start it, or write to the agent first."
+                ? t("chat:task.earlierChats")
+                : t("chat:task.startOrWrite")
             }
           >
             <p className="task-prompt">{visibleFile(prompt)}</p>
             <Button variant="primary" disabled={busy || status.state === "starting"} onClick={props.onBegin}>
-              {status.state === "starting" ? "Starting the agent" : "Start implementation"}
+              {status.state === "starting" ? t("chat:task.starting") : t("chat:task.start")}
             </Button>
           </Panel>
         )}
         {items.length === 0 && prompt === null && (
           <p className="origin">
             {ready
-              ? "Describe a change or ask about the code."
-              : "Start the agent to chat about this project."}
+              ? t("chat:empty.ready")
+              : t("chat:empty.stopped")}
           </p>
         )}
         <ReviewContext value={review}>
@@ -403,7 +413,7 @@ export function ChatView(props: {
         </ReviewContext>
         {busy &&
           (permissions.length > 0 ? (
-            <p className="origin">Waiting for your decision</p>
+            <p className="origin">{t("chat:waiting")}</p>
           ) : (
             <Thinking symbol={<ForgeSymbol />} />
           ))}
@@ -419,16 +429,16 @@ export function ChatView(props: {
       {agent.todos.length > 0 && (
         <div className="todos">
           <TodoList
-            title="Steps"
+            title={t("chat:steps.title")}
             items={agent.todos.map(({ content, status }) => ({
               text: visible(content),
               status: TODO_STATUS[status] ?? "pending",
             }))}
           />
           {ready && !busy && open > 0 && (
-            <Notice kind="warn" title={`The agent has stopped with ${open} ${open === 1 ? "step" : "steps"} open.`}>
+            <Notice kind="warn" title={t("chat:steps.open", { count: open })}>
               <Button small onClick={goOn}>
-                Continue
+                {t("chat:steps.continue")}
               </Button>
             </Notice>
           )}
@@ -442,7 +452,7 @@ export function ChatView(props: {
         }}
       >
         {matches.length > 0 && (
-          <ul className="matches" id={list} role="listbox" aria-label="Commands">
+          <ul className="matches" id={list} role="listbox" aria-label={t("chat:composer.commands")}>
             {matches.map((command, index) => (
               <li
                 key={command.name}
@@ -458,7 +468,7 @@ export function ChatView(props: {
                 <span className="command-name">
                   /{command.name} {command.input?.hint}
                 </span>
-                <span className="origin">{command.description}</span>
+                <span className="origin">{fromSource("agent", command.description)}</span>
               </li>
             ))}
           </ul>
@@ -469,8 +479,10 @@ export function ChatView(props: {
           aria-autocomplete="list"
           aria-controls={matches.length > 0 ? list : undefined}
           aria-activedescendant={matches[marked] && optionId(matches[marked].name)}
-          aria-label="Message"
-          placeholder={`Message (Enter sends, Shift+Enter starts a new line${commands.length > 0 ? ", / shows the commands" : ""})`}
+          aria-label={t("chat:composer.label")}
+          placeholder={
+            commands.length > 0 ? t("chat:composer.placeholderCommands") : t("chat:composer.placeholder")
+          }
           rows={Math.min(10, Math.max(3, text.split("\n").length))}
           value={text}
           onChange={(event) => edit(event.target.value)}
@@ -479,16 +491,19 @@ export function ChatView(props: {
         <div className="row">
           {ready && profiles?.options && (
             <label className="row mode">
-              Profile
+              {t("chat:composer.profile")}
               <Select
                 value={String(profiles.currentValue)}
-                title={profiles.options.find(({ value }) => value === profiles.currentValue)?.description}
+                title={fromSource(
+                  "agent",
+                  profiles.options.find(({ value }) => value === profiles.currentValue)?.description ?? "",
+                )}
                 disabled={busy}
                 onChange={(event) => void changeProfile(event.target.value)}
               >
                 {profiles.options.map(({ value, name, description }) => (
-                  <option key={value} value={value} title={description}>
-                    {name}
+                  <option key={value} value={value} title={fromSource("agent", description ?? "")}>
+                    {value === "none" ? fromSource("agent", name) : name}
                   </option>
                 ))}
               </Select>
@@ -496,15 +511,15 @@ export function ChatView(props: {
           )}
           {ready && (
             <label className="row mode">
-              Mode
+              {t("chat:composer.mode")}
               <Select
                 value={status.modes.currentModeId}
                 disabled={busy}
                 onChange={(event) => void changeMode(event.target.value)}
               >
                 {status.modes.availableModes.map((mode) => (
-                  <option key={mode.id} value={mode.id} title={mode.description}>
-                    {mode.name}
+                  <option key={mode.id} value={mode.id} title={fromSource("agent", mode.description ?? "")}>
+                    {fromSource("agent", mode.name)}
                   </option>
                 ))}
               </Select>
@@ -520,11 +535,11 @@ export function ChatView(props: {
           )}
           {busy ? (
             <Button className="send" onClick={cancel}>
-              Stop
+              {t("chat:composer.stop")}
             </Button>
           ) : (
             <Button type="submit" variant="primary" className="send" disabled={!ready || nothing}>
-              Send
+              {t("chat:composer.send")}
             </Button>
           )}
         </div>

@@ -11,6 +11,7 @@ import {
   type Settings,
   type SourceModels,
 } from "./api";
+import { t, useTexts } from "./i18n";
 import { useSettings } from "./settings";
 
 export interface LibraryState {
@@ -103,9 +104,9 @@ export function choices(
   rows: Row[],
   settings: Settings,
   current: string,
-  currentDetail = "In use",
+  currentDetail = t("chat:model.inUse"),
 ): TypeaheadOption[] {
-  const favorites = settings.favoriteModels.map((id) => ({ value: id, label: id, detail: "Favorite" }));
+  const favorites = settings.favoriteModels.map((id) => ({ value: id, label: id, detail: t("chat:model.favorite") }));
   const others = rows
     .filter((row) => !row.favorite && !row.hidden)
     .map(({ id, source }) => ({ value: id, label: id, detail: source.name }));
@@ -123,12 +124,13 @@ export function LibraryModelInput(
     "id" | "value" | "placeholder" | "describedBy" | "invalid" | "onChange"
   >,
 ) {
+  const t = useTexts();
   const { library, ...input } = props;
   const { settings } = useSettings();
   const options = useMemo(() => {
     const rows = rowsOf(library, settings);
-    return rows.length > 0 ? choices(rows, settings, input.value, "Set here") : null;
-  }, [library.library, library.models, settings, input.value]);
+    return rows.length > 0 ? choices(rows, settings, input.value, t("chat:model.setHere")) : null;
+  }, [library.library, library.models, settings, input.value, t]);
   return <Typeahead {...input} options={options} onFocus={library.loadOnce} />;
 }
 
@@ -139,16 +141,17 @@ export function ModelPicker(props: {
   disabled: boolean;
   onChange: (model: string) => void;
 }) {
+  const t = useTexts();
   const { library, value, disabled, onChange } = props;
   const { settings } = useSettings();
   const id = useId();
   const options = useMemo(
     () => choices(rowsOf(library, settings), settings, value),
-    [library.library, library.models, settings, value],
+    [library.library, library.models, settings, value, t],
   );
   return (
     <div className="row model-picker">
-      <label htmlFor={id}>Model</label>
+      <label htmlFor={id}>{t("chat:composer.model")}</label>
       <Typeahead
         above
         id={id}

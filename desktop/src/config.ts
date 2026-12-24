@@ -1,6 +1,7 @@
 // Config logic without UI: the schema, where a value comes from and the
 // changes between two versions of a config file. Validation is in validation.ts.
 import rawSchema from "../../config/persuader.conf.schema.json";
+import { fromSource } from "./i18n";
 
 export type Json = null | boolean | number | string | Json[] | JsonObject;
 export type JsonObject = { [key: string]: Json };
@@ -114,9 +115,12 @@ export function environmentVariable(node: Schema): string | undefined {
   return / \/ (PERSUADER_[A-Z_]+)/.exec(node.description ?? "")?.[1];
 }
 
-/** The description without the trailing `--option / PERSUADER_OPTION`. */
-export function describe(node: Schema): string {
+/** The English description without the trailing `--option / PERSUADER_OPTION`. */
+export function englishDescription(node: Schema): string {
   return (node.description ?? "")
     .replace(/\s*--[a-z-]+(?: \/ PERSUADER_[A-Z_]+)?\.\s*$/, "")
     .trim();
 }
+
+/** The description in the language of the app. */
+export const describe = (node: Schema): string => fromSource("config", englishDescription(node));

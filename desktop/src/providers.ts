@@ -2,6 +2,7 @@
 // `<provider>/<model>`, as liter-llm reads it.
 import { isObject, type Json, type JsonObject } from "./config";
 import type { Provider } from "./api";
+import { t } from "./i18n";
 
 export interface ProviderChoice {
   name: string;
@@ -51,7 +52,7 @@ function customProviders(llm: JsonObject): ProviderChoice[] {
       start: prefix || (claims[0] ?? ""),
       lists: true,
       custom: true,
-      problem: claims.length === 0 ? "needs model_prefixes" : undefined,
+      problem: claims.length === 0 ? t("settings:model.needsPrefixes") : undefined,
     };
   });
 }

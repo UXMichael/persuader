@@ -23,11 +23,22 @@ pub enum Theme {
     Dark,
 }
 
+/// The language of the app's texts; the frontend has them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    System,
+    En,
+    De,
+}
+
 /// The keys are the same in the file and in the frontend.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
+    pub language: Language,
     /// The project in front when the app opens.
     pub project: Option<String>,
     /// All projects that open with the app; `project` is one of them.
@@ -56,6 +67,9 @@ pub struct Loaded {
 pub enum Request {
     Theme {
         theme: Theme,
+    },
+    Language {
+        language: Language,
     },
     /// Opens a project or brings it to the front.
     OpenProject {
@@ -182,6 +196,7 @@ impl Settings {
     fn apply(&mut self, change: Request) {
         match change {
             Request::Theme { theme } => self.theme = theme,
+            Request::Language { language } => self.language = language,
             Request::OpenProject { path } => {
                 self.projects.retain(|known| *known != path);
                 self.projects.insert(0, path.clone());
@@ -247,10 +262,16 @@ mod tests {
         .unwrap();
         let settings = change(&path, json!({"kind": "collapseSidePanel", "on": true}));
         assert_eq!(settings.theme, Theme::Dark);
+        assert_eq!(settings.language, Language::System);
+        let settings = change(&path, json!({"kind": "language", "language": "de"}));
+        assert_eq!(settings.language, Language::De);
         assert_eq!(read(&path).unwrap(), settings);
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("// at night") && text.contains("\"later\": 1"));
-        assert!(!text.contains("projects"), "{text}");
+        assert!(
+            text.contains("\"language\": \"de\"") && !text.contains("projects"),
+            "{text}"
+        );
     }
 
     #[test]

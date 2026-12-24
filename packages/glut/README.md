@@ -38,7 +38,8 @@ export const App = () => (
 ```
 
 - `g-root` around the content sets the font and the box model.
-- Texts inside a component are English; the `labels` property replaces them.
+- Texts inside a component are English. `LabelsProvider` replaces them for everything inside it, for
+  example with the texts of an i18n library; the `labels` property does it for one component.
 - Controls have two heights: `--control-md` (40 px) in forms and dialogs, `--control-sm` (32 px, the
   property `small`) in toolbars, tables and lists. Use one of them per row. The width follows the text.
 - Own styles use the tokens (`var(--space-4)`, `var(--ink-muted)`), never fixed values.

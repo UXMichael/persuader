@@ -1,0 +1,12 @@
+{
+  "Reviews changes for bugs, with a command and a reviewer the agent can ask itself.": "Prüft Änderungen auf Fehler, mit einem Befehl und einem Prüfer, den der Agent selbst fragen kann.",
+  "Looks up current documentation of libraries and frameworks (Context7 by Upstash).": "Schlägt aktuelle Dokumentation von Bibliotheken und Frameworks nach (Context7 von Upstash).",
+  "Node.js 20.18 or later. The first start downloads the server from npm. Questions go to context7.com.": "Node.js ab 20.18. Der erste Start lädt den Server von npm herunter. Fragen gehen an context7.com.",
+  "Lets the agent open web pages in a browser, click, type and take screenshots (Playwright MCP by Microsoft).": "Lässt den Agenten in einem Browser Webseiten öffnen, klicken, tippen und Screenshots aufnehmen (Playwright MCP von Microsoft).",
+  "Node.js 20 or later and an installed Chrome. The first start downloads the server from npm.": "Node.js ab 20 und ein installiertes Chrome. Der erste Start lädt den Server von npm herunter.",
+  "Keeps the agent from changing certain files, such as .env files and keys. Add your own in protected-paths.txt, one pattern per line, in .persuader/ of a project or in the data folder of this extension. Commands you approve can still change them.": "Hält den Agenten davon ab, bestimmte Dateien zu ändern, etwa .env-Dateien und Schlüssel. Eigene ergänzen Sie in protected-paths.txt, ein Muster pro Zeile, in .persuader/ eines Projekts oder im Datenordner dieser Erweiterung. Befehle, die Sie freigeben, können sie trotzdem ändern.",
+  "Node.js 18 or later": "Node.js ab 18",
+  "Replaces keys, tokens and passwords in the results of tools before the model sees them. It knows common forms, not every secret, and does not look at the files you add to the chat.": "Ersetzt Schlüssel, Tokens und Passwörter in den Ergebnissen von Werkzeugen, bevor das Modell sie sieht. Es kennt gängige Formen, nicht jedes Geheimnis, und prüft nicht die Dateien, die Sie zum Chat hinzufügen.",
+  "Writes changelogs and descriptions of pull requests from the Git history.": "Schreibt Changelogs und Beschreibungen von Pull Requests aus dem Git-Verlauf.",
+  "Writes tests that fit the project, with a command and a skill about good test cases.": "Schreibt Tests, die zum Projekt passen, mit einem Befehl und einem Skill über gute Testfälle."
+}

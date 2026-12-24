@@ -14,6 +14,7 @@ import {
   type TerminalSize,
 } from "./api";
 import { visible } from "./chat";
+import { t as translate, useTexts } from "./i18n";
 
 export function TerminalPanel(props: {
   task: string;
@@ -22,6 +23,7 @@ export function TerminalPanel(props: {
   onHide: () => void;
   onClose: () => void;
 }) {
+  const t = useTexts();
   const { task, folder, hidden, onHide, onClose } = props;
   const screen = useRef<TerminalHandle>(null);
   const size = useRef<TerminalSize | null>(null);
@@ -39,7 +41,7 @@ export function TerminalPanel(props: {
         return;
       }
       shell.current = null;
-      screen.current?.write(`\r\nThe shell has ended (exit code ${event.code}).\r\n`);
+      screen.current?.write(`\r\n${translate("chat:terminal.ended", { code: event.code })}\r\n`);
       setEnded(true);
     });
     shell.current = mine;
@@ -66,9 +68,9 @@ export function TerminalPanel(props: {
   return (
     <BottomPanel
       className="terminal"
-      title="Terminal"
+      title={t("chat:terminal.title")}
       detail={<bdi title={folder}>{folder}</bdi>}
-      resizeLabel="Height of the terminal"
+      resizeLabel={t("chat:terminal.height")}
       hidden={hidden}
       actions={
         <>
@@ -81,21 +83,21 @@ export function TerminalPanel(props: {
                 screen.current?.focus();
               }}
             >
-              Start again
+              {t("chat:terminal.restart")}
             </Button>
           )}
-          <Button small variant="ghost" title="What runs in it goes on" onClick={onHide}>
-            Hide
+          <Button small variant="ghost" title={t("chat:terminal.hideHint")} onClick={onHide}>
+            {t("hide")}
           </Button>
-          <Button small variant="ghost" title="Ends what runs in it" onClick={onClose}>
-            Close
+          <Button small variant="ghost" title={t("chat:terminal.closeHint")} onClick={onClose}>
+            {t("close")}
           </Button>
         </>
       }
     >
       <Terminal
         ref={screen}
-        label="Terminal"
+        label={t("chat:terminal.title")}
         onInput={(text) => void shell.current?.then((id) => writeTerminal(task, id, text)).catch(() => {})}
         onResize={(next) => {
           const first = size.current === null;

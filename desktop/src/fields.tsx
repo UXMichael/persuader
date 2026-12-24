@@ -15,6 +15,7 @@ import {
   type JsonObject,
   type Schema,
 } from "./config";
+import { t, useTexts } from "./i18n";
 import { LibraryModelInput, type LibraryState } from "./library";
 import { ModelFields } from "./model";
 import { isWithin, nameProblem, type Problem } from "./validation";
@@ -87,12 +88,16 @@ const mayBeSecret = (name: string) => /key|token|secret|password|authorization|c
 
 function show(value: Json | undefined): string {
   if (value === undefined || value === null) return "";
-  if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value === "boolean") return value ? t("settings:field.on") : t("settings:field.off");
   if (Array.isArray(value) && value.every((item) => typeof item !== "object")) {
     return value.join(", ");
   }
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
+
+/** The choice to set nothing, with the value that applies then. */
+const unset = (fallback: Json | undefined) =>
+  fallback === undefined ? t("settings:field.unset") : t("settings:field.unsetWith", { value: show(fallback) });
 
 type Kind = "boolean" | "enum" | "number" | "string" | "list" | "strings" | "map" | "items" | "object" | "oauth" | "json";
 
@@ -146,6 +151,7 @@ interface FrameProps extends Pick<FieldProps, "name" | "path" | "value" | "lower
 
 /** The label, origin and description around a control. */
 export function Frame(props: FrameProps) {
+  const t = useTexts();
   const { id, name, path, node, kind, value, lower, upper, onReset, children } = props;
   const { environment, problems } = useContext(Form);
   const [visited, setVisited] = useState(false);
@@ -167,10 +173,10 @@ export function Frame(props: FrameProps) {
     : value !== undefined
       ? null
       : inherited
-        ? `from ${inherited.label}`
+        ? t("settings:field.from", { source: inherited.label })
         : node.default !== undefined
-          ? "default"
-          : "not set";
+          ? t("settings:field.default")
+          : t("settings:field.notSet");
 
   return (
     <div
@@ -191,10 +197,10 @@ export function Frame(props: FrameProps) {
         )}
         {origin && <span className="origin">{origin}</span>}
         {!nested && overriding && (
-          <span className="overridden">overridden by {overriding}</span>
+          <span className="overridden">{t("settings:field.overridden", { source: overriding })}</span>
         )}
         {!nested && value !== undefined && onReset && (
-          <Button aria-label={`Reset ${name}`} variant="ghost" small onClick={onReset}>Reset</Button>
+          <Button aria-label={t("settings:field.resetNamed", { name })} variant="ghost" small onClick={onReset}>{t("settings:field.reset")}</Button>
         )}
       </div>
       <p className="description" id={`${id}-description`}>
@@ -232,14 +238,16 @@ export function Problems({ path, within }: { path: string; within?: boolean }) {
 
 /** The number of problems in an entry, for its closed state. */
 function ProblemCount({ path }: { path: string }) {
+  const t = useTexts();
   const { problems } = useContext(Form);
   const count = problems.filter((problem) => !problem.quiet && isWithin(problem.path, path)).length;
   if (count === 0) return null;
-  return <Badge tone="danger">{count === 1 ? "1 error" : `${count} errors`}</Badge>;
+  return <Badge tone="danger">{t("settings:field.errors", { count })}</Badge>;
 }
 
 /** An object inside of another one: closed, so that it does not hide what follows it. */
 function NestedObject(props: FieldProps & { node: Schema }) {
+  const t = useTexts();
   const { name, path, node, value, lower } = props;
   const inherited = firstSet(lower);
   return (
@@ -250,7 +258,11 @@ function NestedObject(props: FieldProps & { node: Schema }) {
           <>
             <strong>{name}</strong>{" "}
             <span className="origin">
-              {value !== undefined ? "set here" : inherited ? `from ${inherited.label}` : "not set"}
+              {value !== undefined
+                ? t("settings:field.setHere")
+                : inherited
+                  ? t("settings:field.from", { source: inherited.label })
+                  : t("settings:field.notSet")}
             </span>{" "}
             <ProblemCount path={path} />
           </>
@@ -268,6 +280,7 @@ function NestedObject(props: FieldProps & { node: Schema }) {
 
 /** One key with its label, description, origin and control. */
 export function Field(props: FieldProps) {
+  const t = useTexts();
   const { name, value, lower, onChange } = props;
   const node = resolve(props.node);
   const kind = kindOf(node);
@@ -297,13 +310,12 @@ export function Field(props: FieldProps) {
       />
       {shared && ruleKey === "allow_commands" && (
         <p className="warning">
-          It has no effect in this file, which may come from someone else. Use the user config.
+          {t("settings:field.allowCommandsShared")}
         </p>
       )}
       {secret && shared && value !== undefined && (
         <p className="warning">
-          This file belongs to the project and may be committed. Prefer an environment variable or
-          the user config for secrets.
+          {t("settings:field.secretShared")}
         </p>
       )}
     </Frame>
@@ -318,6 +330,7 @@ interface ControlProps extends FieldProps {
 }
 
 function Control(props: ControlProps) {
+  const t = useTexts();
   const { id, kind, name, node, path, value, fallback, onChange, secret } = props;
   const { library } = useContext(Form);
   const attributes = useAttributes();
@@ -325,10 +338,10 @@ function Control(props: ControlProps) {
   const hint =
     fallback !== undefined
       ? secret
-        ? "set"
+        ? t("settings:field.secretSet")
         : show(fallback)
       : example !== undefined && !Array.isArray(example)
-        ? `e.g. ${show(example)}`
+        ? t("settings:field.example", { value: show(example) })
         : "";
   switch (kind) {
     case "boolean":
@@ -338,8 +351,8 @@ function Control(props: ControlProps) {
           value={value}
           fallback={fallback}
           options={[
-            [true, "On"],
-            [false, "Off"],
+            [true, t("on")],
+            [false, t("off")],
           ]}
           onChange={onChange}
         />
@@ -363,7 +376,7 @@ function Control(props: ControlProps) {
             id={id}
             library={library}
             value={show(value)}
-            placeholder={hint || "As in the chat"}
+            placeholder={hint || t("settings:field.asInChat")}
             describedBy={attributes["aria-describedby"]}
             invalid={attributes["aria-invalid"]}
             onChange={(model) => onChange(model || undefined)}
@@ -396,10 +409,11 @@ function Choice(props: {
   options: [Json, string][];
   onChange: (value: Json | undefined) => void;
 }) {
+  const t = useTexts();
   const { id, value, fallback, options, onChange } = props;
   const attributes = useAttributes();
   const selected = options.findIndex(([option]) => option === value);
-  const inherited = fallback === undefined ? "Not set" : `Not set (${show(fallback)})`;
+  const inherited = unset(fallback);
   return (
     <Select
       id={id}
@@ -416,7 +430,7 @@ function Choice(props: {
           {label}
         </option>
       ))}
-      {value !== undefined && selected < 0 && <option value={-1}>{show(value)} (invalid)</option>}
+      {value !== undefined && selected < 0 && <option value={-1}>{t("settings:field.invalid", { value: show(value) })}</option>}
     </Select>
   );
 }
@@ -469,6 +483,7 @@ function useSyncedText(
 }
 
 function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & { hint: string }) {
+  const t = useTexts();
   const attributes = useAttributes();
   const [revealed, setRevealed] = useState(false);
   const text = show(value);
@@ -498,7 +513,7 @@ function TextInput({ id, name, value, secret, hint, onChange }: ControlProps & {
       />
       {secret && (
         <Button onClick={() => setRevealed(!revealed)}>
-          {revealed ? "Hide" : "Show"}
+          {revealed ? t("hide") : t("show")}
         </Button>
       )}
     </div>
@@ -511,6 +526,7 @@ function ListInput(props: {
   hint: string;
   onChange: (value: Json | undefined) => void;
 }) {
+  const t = useTexts();
   const { id, value, hint, onChange } = props;
   const attributes = useAttributes();
   const parse = (text: string): Json | undefined => {
@@ -525,7 +541,7 @@ function ListInput(props: {
       id={id}
       {...attributes}
       rows={Math.min(8, Math.max(2, text.split("\n").length))}
-      placeholder={hint || "One entry per line"}
+      placeholder={hint || t("settings:field.listHint")}
       spellCheck={false}
       value={text}
       onChange={(event) => {
@@ -538,17 +554,19 @@ function ListInput(props: {
 
 /** Any JSON, for values the schema does not describe further. */
 function JsonInput({ id, path, value, fallback, onChange }: ControlProps) {
+  const t = useTexts();
   const attributes = useAttributes();
   const { reportInvalid } = useContext(Form);
   const format = (value: Json | undefined) =>
     value === undefined ? "" : JSON.stringify(value, null, 2);
   const [text, setText] = useState(() => format(value));
-  const [error, setError] = useState<string | null>(null);
+  const [broken, setBroken] = useState(false);
+  const error = broken ? t("validation:json") : null;
   const [last, setLast] = useState(value);
   if (!equal(last, value)) {
     setLast(value);
     setText(format(value));
-    setError(null);
+    setBroken(false);
   }
   useEffect(() => {
     reportInvalid(path, error);
@@ -568,11 +586,11 @@ function JsonInput({ id, path, value, fallback, onChange }: ControlProps) {
         setText(text);
         try {
           const parsed = text.trim() === "" ? undefined : (JSON.parse(text) as Json);
-          setError(null);
+          setBroken(false);
           setLast(parsed);
           onChange(parsed);
         } catch {
-          setError("This is not valid JSON yet.");
+          setBroken(true);
         }
       }}
     />
@@ -640,12 +658,13 @@ function AddEntry(props: {
   check?: (name: string) => string | null;
   onAdd: (name: string) => void;
 }) {
+  const t = useTexts();
   const { taken, label, check, onAdd } = props;
   const id = useId();
   const [name, setName] = useState("");
   const trimmed = name.trim();
   const error =
-    trimmed === "" ? null : taken.includes(trimmed) ? `${trimmed} already exists.` : (check?.(trimmed) ?? null);
+    trimmed === "" ? null : taken.includes(trimmed) ? t("settings:entry.exists", { name: trimmed }) : (check?.(trimmed) ?? null);
   const add = () => {
     if (trimmed === "" || error) return;
     onAdd(trimmed);
@@ -664,7 +683,7 @@ function AddEntry(props: {
         onKeyDown={(event) => event.key === "Enter" && add()}
       />
       <Button disabled={trimmed === "" || error !== null} onClick={add}>
-        Add
+        {t("add")}
       </Button>
       {error && <FieldError id={id} role="status">{error}</FieldError>}
     </div>
@@ -680,6 +699,7 @@ function EntryName(props: {
   check: (name: string) => string | null;
   onRename: (name: string) => void;
 }) {
+  const t = useTexts();
   const { name, path, taken, description, check, onRename } = props;
   const id = useId();
   const [text, setText] = useState(name);
@@ -690,9 +710,9 @@ function EntryName(props: {
   const error = !changed
     ? null
     : trimmed === ""
-      ? "This is required."
+      ? t("validation:required")
       : taken.includes(trimmed)
-        ? `${trimmed} already exists.`
+        ? t("settings:entry.exists", { name: trimmed })
         : check(trimmed);
   useEffect(() => {
     reportInvalid(path, error);
@@ -708,7 +728,7 @@ function EntryName(props: {
   return (
     <Form.Provider value={{ ...form, problems: shown }}>
       <Frame
-        {...{ id, path, description, shallow: true, name: "name", node: {}, kind: "string" }}
+        {...{ id, path, description, shallow: true, name: t("settings:entry.name"), node: {}, kind: "string" }}
         value={name}
         lower={[]}
         upper={[]}
@@ -745,6 +765,7 @@ function Inherited(props: {
   names: [string, string][];
   onOverride?: (name: string) => void;
 }) {
+  const t = useTexts();
   const { path, names, onOverride } = props;
   if (names.length === 0) return null;
   return (
@@ -752,11 +773,11 @@ function Inherited(props: {
       {names.map(([name, label]) => (
         <li key={name} data-path={`${path}.${name}`}>
           <span>
-            <strong>{name}</strong> from {label}
+            <strong>{name}</strong> {t("settings:field.from", { source: label })}
             <Problems within path={`${path}.${name}`} />
           </span>
           {onOverride && (
-            <Button aria-label={`Override ${name}`} onClick={() => onOverride(name)}>Override</Button>
+            <Button aria-label={t("settings:entry.overrideNamed", { name })} onClick={() => onOverride(name)}>{t("settings:entry.override")}</Button>
           )}
         </li>
       ))}
@@ -778,6 +799,7 @@ function inheritedNames(lower: Source[], own: JsonObject): [string, string][] {
 
 /** Named objects, such as MCP servers. */
 function ObjectMap({ path, node, value, lower, upper, onChange }: ControlProps) {
+  const t = useTexts();
   const entries = isObject(value) ? value : {};
   const entry = node.additionalProperties as Schema;
   // Identifies the entries, so that one keeps its fields when it is renamed.
@@ -841,17 +863,18 @@ function ObjectMap({ path, node, value, lower, upper, onChange }: ControlProps) 
             variant="danger"
             onClick={() => onChange(orUnset(setKey(value, name, undefined)))}
           >
-            Remove {name}
+            {t("removeNamed", { name })}
           </Button>
         </Disclosure>
       ))}
-      <AddEntry label="New name" taken={Object.keys(entries)} check={check} onAdd={add} />
+      <AddEntry label={t("settings:entry.new")} taken={Object.keys(entries)} check={check} onAdd={add} />
     </div>
   );
 }
 
 /** A list of objects. Unlike maps, the list replaces that of lower layers. */
 function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
+  const t = useTexts();
   const items = Array.isArray(value) ? value : [];
   const inherited = firstSet(lower);
   const update = (next: Json[]) => onChange(next.length > 0 ? next : undefined);
@@ -859,7 +882,10 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
     <div className="entries">
       {items.length === 0 && inherited && (
         <p className="origin">
-          {Array.isArray(inherited.value) ? inherited.value.length : 0} from {inherited.label}
+          {t("settings:entry.inherited", {
+            total: Array.isArray(inherited.value) ? inherited.value.length : 0,
+            source: inherited.label,
+          })}
         </p>
       )}
       {items.map((item, index) => (
@@ -870,7 +896,7 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
           open
           summary={
             <>
-              <strong>{(isObject(item) && show(item.name)) || `Entry ${index + 1}`}</strong>{" "}
+              <strong>{(isObject(item) && show(item.name)) || t("settings:entry.numbered", { number: index + 1 })}</strong>{" "}
               <ProblemCount path={`${path}[${index + 1}]`} />
             </>
           }
@@ -890,12 +916,12 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
             variant="danger"
             onClick={() => update(items.toSpliced(index, 1))}
           >
-            Remove entry {index + 1}
+            {t("settings:entry.removeNumbered", { number: index + 1 })}
           </Button>
         </Disclosure>
       ))}
       <Button onClick={() => update([...items, {}])}>
-        Add entry
+        {t("settings:entry.add")}
       </Button>
     </div>
   );
@@ -903,6 +929,7 @@ function ObjectList({ path, node, value, lower, onChange }: ControlProps) {
 
 /** Names with text values: headers, environment variables. */
 function StringMap({ path, value, lower, onChange }: ControlProps) {
+  const t = useTexts();
   const entries = isObject(value) ? value : {};
   return (
     <div className="entries">
@@ -918,12 +945,12 @@ function StringMap({ path, value, lower, onChange }: ControlProps) {
             value={show(item)}
             onChange={(event) => onChange(setKey(value, name, event.target.value))}
           />
-          <Button aria-label={`Remove ${name}`} onClick={() => onChange(orUnset(setKey(value, name, undefined)))}>Remove</Button>
+          <Button aria-label={t("removeNamed", { name })} onClick={() => onChange(orUnset(setKey(value, name, undefined)))}>{t("remove")}</Button>
           <Problems path={`${path}.${name}`} />
         </div>
       ))}
       <AddEntry
-        label="New name"
+        label={t("settings:entry.new")}
         taken={Object.keys(entries)}
         onAdd={(name) => onChange(setKey(value, name, ""))}
       />
@@ -931,14 +958,13 @@ function StringMap({ path, value, lower, onChange }: ControlProps) {
   );
 }
 
-const RULES: Record<string, string> = {
-  always: "Always run",
-  ask: "Ask",
-  never: "Never allow",
-};
+/** The name of a rule; null for a value that is none. */
+const ruleName = (rule: string) =>
+  rule === "always" || rule === "ask" || rule === "never" ? t(`settings:rule.${rule}`) : null;
 
 /** What happens when the model calls a tool, `approvals.tools`. */
 function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) {
+  const t = useTexts();
   const { shared } = useContext(Form);
   const entries = isObject(value) ? value : {};
   const known = node.properties ?? {};
@@ -951,7 +977,7 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
   const set = (name: string, rule: Json | undefined) => onChange(orUnset(setKey(value, name, rule)));
   return (
     <>
-      <RuleList aria-label="Tools">
+      <RuleList aria-label={t("settings:rule.label")}>
         {names.map((name) => {
           const tool = resolve(known[name] ?? (node.additionalProperties as Schema));
           const own = entries[name];
@@ -962,7 +988,6 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
           const fallback =
             below?.value ??
             (all !== undefined && tool.enum?.includes(show(all)) ? all : inProfile(path) ? undefined : tool.default);
-          const unset = inProfile(path) ? "As without the profile" : "Not set";
           // A file of the project can only make the rules stricter.
           const rules = (tool.enum ?? []).filter((rule) => !shared || rule !== "always");
           return (
@@ -970,11 +995,11 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
               key={name}
               data-path={`${path}.${name}`}
               name={name}
-              description={tool.description}
+              description={describe(tool)}
               origin={
                 above
-                  ? `also in ${above.label}, the stricter rule counts`
-                  : below && own === undefined && `from ${below.label}`
+                  ? t("settings:rule.stricter", { source: above.label })
+                  : below && own === undefined && t("settings:field.from", { source: below.label })
               }
             >
               <Problems path={`${path}.${name}`} />
@@ -985,23 +1010,31 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
               >
                 {(own === undefined || Object.hasOwn(known, name) || below) && (
                   <option value="">
-                    {fallback === undefined ? unset : `Not set (${RULES[show(fallback)]?.toLowerCase() ?? show(fallback)})`}
+                    {fallback !== undefined
+                      ? t("settings:field.unsetWith", {
+                          value: ruleName(show(fallback))?.toLowerCase() ?? show(fallback),
+                        })
+                      : inProfile(path)
+                        ? t("settings:rule.withoutProfile")
+                        : t("settings:field.unset")}
                   </option>
                 )}
                 {rules.map((rule) => (
                   <option key={rule} value={rule}>
-                    {RULES[rule] ?? rule}
+                    {ruleName(rule) ?? rule}
                   </option>
                 ))}
                 {own !== undefined && !rules.includes(show(own)) && (
                   <option value={show(own)}>
-                    {RULES[show(own)] ?? show(own)} ({shared ? "no effect here" : "invalid"})
+                    {t(shared ? "settings:field.noEffect" : "settings:field.invalid", {
+                      value: ruleName(show(own)) ?? show(own),
+                    })}
                   </option>
                 )}
               </Select>
               {own !== undefined && !Object.hasOwn(known, name) && (
-                <Button aria-label={`Remove ${name}`} onClick={() => set(name, undefined)}>
-                  Remove
+                <Button aria-label={t("removeNamed", { name })} onClick={() => set(name, undefined)}>
+                  {t("remove")}
                 </Button>
               )}
             </Rule>
@@ -1009,7 +1042,7 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
         })}
       </RuleList>
       <AddEntry
-        label="Other tool, e.g. server/*"
+        label={t("settings:rule.other")}
         taken={names}
         check={(name) => nameProblem(node, name)}
         onAdd={(name) => set(name, "ask")}
@@ -1020,11 +1053,12 @@ function ToolRules({ path, node, value, lower, upper, onChange }: ControlProps) 
 
 /** `oauth`: on, off or an object with details. */
 function BooleanOrObject(props: ControlProps) {
+  const t = useTexts();
   const { id, node, value, fallback, lower, upper, onChange } = props;
   const attributes = useAttributes();
   const details = (node.anyOf ?? []).map(resolve).find((option) => option.properties);
   const custom = isObject(value);
-  const inherited: ReactNode = fallback === undefined ? "Not set" : `Not set (${show(fallback)})`;
+  const inherited = unset(fallback);
   return (
     <>
       <Select
@@ -1037,9 +1071,9 @@ function BooleanOrObject(props: ControlProps) {
         }}
       >
         <option value="">{inherited}</option>
-        <option value="true">On</option>
-        <option value="false">Off</option>
-        <option value="custom">Custom</option>
+        <option value="true">{t("on")}</option>
+        <option value="false">{t("off")}</option>
+        <option value="custom">{t("settings:field.custom")}</option>
       </Select>
       {custom && details && (
         <Properties

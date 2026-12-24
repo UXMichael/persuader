@@ -1,0 +1,146 @@
+{
+  "group": {
+    "models": "Modelle",
+    "chat": "Chat",
+    "project": "Projekt",
+    "agents": "Agenten und Werkzeuge",
+    "application": "Anwendung"
+  },
+  "model": {
+    "title": "Modell",
+    "description": "Welches Modell antwortet und wie es seine Änderungen schreibt.",
+    "part": {
+      "main": "Hauptmodell",
+      "architect": "Architekt-Modus",
+      "edits": "Änderungen"
+    }
+  },
+  "provider": {
+    "title": "Anbieter",
+    "description": "Der Dienst oder lokale Server, der das Modell ausführt. Die Optionen auf der Seite „Modell“ haben Vorrang.",
+    "part": {
+      "connection": "Verbindung"
+    }
+  },
+  "requests": {
+    "title": "Anfragen",
+    "description": "Was an das Modell gesendet wird und wie lange persuader darauf wartet.",
+    "part": {
+      "generation": "Generierung",
+      "timeouts": "Zeitlimits und Wiederholungen",
+      "network": "Netzwerk"
+    }
+  },
+  "limits": {
+    "title": "Limits und Cache",
+    "description": "Kosten, Ratenlimits und der Antwort-Cache des LLM-Clients. persuader wird derzeit ohne diese Funktionen gebaut, die Werte haben daher keine Wirkung.",
+    "part": {
+      "monitoring": "Überwachung"
+    }
+  },
+  "conversation": {
+    "title": "Unterhaltung",
+    "description": "Wie ein Chat beginnt und wie das Modell antwortet.",
+    "part": {
+      "answers": "Antworten",
+      "start": "Von Anfang an im Chat",
+      "prompts": "Prompts"
+    }
+  },
+  "context": {
+    "title": "Kontext",
+    "description": "Wie viel vom Kontextfenster die einzelnen Inhalte belegen dürfen.",
+    "part": {
+      "map": "Repository-Übersicht",
+      "history": "Verlauf und Werkzeugausgaben"
+    }
+  },
+  "memory": {
+    "title": "Gedächtnis und Suche",
+    "description": "Was persuader sich über Chats hinweg merkt und in Code und Dokumenten findet.",
+    "part": {
+      "memory": "Gedächtnis",
+      "search": "Semantische Suche"
+    }
+  },
+  "git": {
+    "title": "Git",
+    "description": "Ob und wie Änderungen committet werden.",
+    "part": {
+      "repository": "Repository",
+      "message": "Commit-Nachricht"
+    }
+  },
+  "testing": {
+    "title": "Tests",
+    "description": "Wie Änderungen geprüft werden.",
+    "part": {
+      "tests": "Tests"
+    }
+  },
+  "approvals": {
+    "title": "Werkzeuge und Freigaben",
+    "description": "Was der Agent selbst tun darf, was Ihre Zustimmung braucht und was tabu ist.",
+    "part": {
+      "general": "Allgemein",
+      "commands": "Befehle",
+      "withoutQuestions": "Ohne Rückfragen",
+      "withoutQuestionsHint": "Beide beantworten jede Frage zu Werkzeugen mit Ja, außer bei Befehlen und Werkzeugen, die auf „Nachfragen“ stehen."
+    }
+  },
+  "profiles": {
+    "title": "Agentenprofile",
+    "description": "Ein Modell, ein Chat-Modus, Anweisungen und Regeln für Werkzeuge unter einem Namen, auswählbar im Chat. An ein Profil, das ein Subagent ist, kann der Agent Aufgaben übergeben.",
+    "part": {
+      "start": "Start"
+    }
+  },
+  "team": {
+    "title": "Team",
+    "description": "Mehrere Agenten arbeiten zusammen: Sie sprechen mit der Leitung, die Aufgaben an die Mitglieder verteilt.",
+    "part": {
+      "mode": "Team-Modus"
+    }
+  },
+  "members": {
+    "title": "Teammitglieder",
+    "description": "Die Agenten, die die Teamleitung fragen kann. Sie arbeiten nur im Team-Modus."
+  },
+  "mcp": {
+    "title": "MCP-Server",
+    "description": "Server, die dem Modell weitere Werkzeuge anbieten.",
+    "part": {
+      "connection": "Verbindung"
+    }
+  },
+  "sap": {
+    "title": "SAP ADT",
+    "description": "Der integrierte Server für die ABAP-Entwicklung auf einem SAP-System.",
+    "part": {
+      "server": "Server",
+      "system": "SAP-System"
+    }
+  },
+  "lsp": {
+    "title": "Sprachserver",
+    "description": "Sie prüfen jede Änderung auf Fehler.",
+    "part": {
+      "checks": "Prüfungen"
+    }
+  },
+  "terminal": {
+    "title": "Terminal",
+    "description": "Ausgabe und Verlauf von persuader im Terminal. Diese App ändern sie nicht.",
+    "part": {
+      "output": "Ausgabe",
+      "history": "Verlaufsdateien"
+    }
+  },
+  "other": {
+    "title": "Weitere",
+    "description": "Optionen, die in einer Konfigurationsdatei selten sinnvoll sind.",
+    "part": {
+      "options": "Optionen"
+    }
+  }
+}

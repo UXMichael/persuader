@@ -29,6 +29,7 @@ import {
   type ExtensionScope,
 } from "./api";
 import { visible, visibleFile } from "./chat";
+import { fromSource, useTexts } from "./i18n";
 
 export interface ExtensionsState {
   /** Null until it is read. */
@@ -80,11 +81,11 @@ export const extensionProfiles = ({ overview }: ExtensionsState) =>
     .filter(({ state }) => state === "on")
     .flatMap(({ profiles }) => Object.keys(profiles));
 
-const STATES = {
-  new: { label: "Not allowed yet", tone: "warn" },
-  changed: { label: "Files have changed", tone: "warn" },
-  on: { label: "On", tone: "ok" },
-  off: { label: "Off", tone: undefined },
+const TONES = {
+  new: "warn",
+  changed: "warn",
+  on: "ok",
+  off: undefined,
 } as const;
 
 export function ExtensionsView(props: {
@@ -93,6 +94,7 @@ export function ExtensionsView(props: {
   /** The agents that run use the old state. */
   onChanged: (scope: ExtensionScope) => void;
 }) {
+  const t = useTexts();
   const { project, state, onChanged } = props;
   const { overview, error, show } = state;
   const [failure, setFailure] = useState<string | null>(null);
@@ -121,41 +123,40 @@ export function ExtensionsView(props: {
 
   return (
     <main className="extensions">
-      <h2 className="title-2">Extensions</h2>
+      <h2 className="title-2">{t("extensions:title")}</h2>
       <p className="page-description">
-        Packages of tools (MCP servers), skills, commands, agent profiles, prompts and hooks that check tool calls.
-        The terminal uses the same ones. Nothing in them works before you allow it, and their tools still ask before they do something.
+        {t("extensions:intro")}
       </p>
       {error && (
-        <Notice kind="danger" title="The extensions could not be read">
+        <Notice kind="danger" title={t("extensions:unreadable")}>
           {error}
         </Notice>
       )}
       {failure && (
-        <Notice kind="danger" title="That did not work">
+        <Notice kind="danger" title={t("failed")}>
           {visible(failure)}
         </Notice>
       )}
       {waiting > 0 && (
         <Notice
           kind="warn"
-          title={waiting === 1 ? "An extension waits for your decision" : `${waiting} extensions wait for your decision`}
+          title={t("extensions:waiting", { count: waiting })}
         >
-          Look at what it contains before you allow it. When its files change, you are asked again.
+          {t("extensions:waitingHint")}
         </Notice>
       )}
       {overview?.problems.map((problem) => (
-        <Notice key={problem} kind="warn" title="A folder is left out">
+        <Notice key={problem} kind="warn" title={t("extensions:leftOut")}>
           {visible(problem)}
         </Notice>
       ))}
-      <Panel small title="Installed">
+      <Panel small title={t("extensions:installed.title")}>
         {installed.length === 0 ? (
           <p className="origin">
-            {overview ? "Nothing is installed yet. Choose something from the catalog below." : "Loading…"}
+            {overview ? t("extensions:installed.empty") : t("loading")}
           </p>
         ) : (
-          <EntryList aria-label="Installed extensions">
+          <EntryList aria-label={t("extensions:installed.label")}>
             {installed.map((extension) => (
               <Installed
                 // Opens the details again when there is something new to decide.
@@ -176,24 +177,31 @@ export function ExtensionsView(props: {
           </EntryList>
         )}
       </Panel>
-      <Panel small title="Catalog" subtitle="They come with persuader and are installed for all projects.">
-        <EntryList aria-label="Catalog">
+      <Panel small title={t("extensions:catalog.title")} subtitle={t("extensions:catalog.subtitle")}>
+        <EntryList aria-label={t("extensions:catalog.title")}>
           {(overview?.catalog ?? []).map((entry) => (
             <Entry
               key={entry.name}
               title={entry.name}
               meta={entry.version}
-              description={entry.requires ? `${entry.description} Needs: ${entry.requires}` : entry.description}
-              badges={installed.some(({ name }) => name === entry.name) && <Badge>Installed</Badge>}
+              description={
+                entry.requires
+                  ? t("extensions:catalog.needs", {
+                      description: fromSource("catalog", entry.description),
+                      requires: fromSource("catalog", entry.requires),
+                    })
+                  : fromSource("catalog", entry.description)
+              }
+              badges={installed.some(({ name }) => name === entry.name) && <Badge>{t("extensions:installed.title")}</Badge>}
               actions={
                 !installed.some(({ name }) => name === entry.name) && (
                   <Button
                     small
-                    aria-label={`Install ${entry.name}`}
+                    aria-label={t("extensions:action.installNamed", { name: entry.name })}
                     disabled={busy}
                     onClick={() => void run(installExtension(project, entry.name, "user"))}
                   >
-                    Install
+                    {t("extensions:action.install")}
                   </Button>
                 )
               }
@@ -217,9 +225,9 @@ function Installed(props: {
   onTurnOff: () => void;
   onRemove: () => void;
 }) {
+  const t = useTexts();
   const { extension, disabled } = props;
   const { name, state } = extension;
-  const { label, tone } = STATES[state];
   const [open, setOpen] = useState(isOpen(extension));
   return (
     <Entry
@@ -227,43 +235,43 @@ function Installed(props: {
       meta={visible(extension.version)}
       badges={
         <>
-          <Badge tone={tone}>{label}</Badge>
-          {extension.scope === "project" && <Badge>This project</Badge>}
+          <Badge tone={TONES[state]}>{t(`extensions:state.${state}`)}</Badge>
+          {extension.scope === "project" && <Badge>{t("scope.project")}</Badge>}
         </>
       }
-      description={visible(extension.description)}
+      description={visible(fromSource("catalog", extension.description))}
       actions={
         <>
           {state !== "on" && (
             <Button
               small
               variant={isOpen(extension) ? "primary" : undefined}
-              aria-label={`${state === "off" ? "Turn on" : "Allow"} ${name}`}
+              aria-label={t(`extensions:action.${state === "off" ? "turnOnNamed" : "allowNamed"}`, { name })}
               disabled={disabled}
               onClick={props.onAllow}
             >
-              {state === "off" ? "Turn on" : "Allow"}
+              {t(`extensions:action.${state === "off" ? "turnOn" : "allow"}`)}
             </Button>
           )}
           {state !== "off" && (
-            <Button small aria-label={`Turn off ${name}`} disabled={disabled} onClick={props.onTurnOff}>
-              Turn off
+            <Button small aria-label={t("extensions:action.turnOffNamed", { name })} disabled={disabled} onClick={props.onTurnOff}>
+              {t("extensions:action.turnOff")}
             </Button>
           )}
           <Button
             small
             variant="ghost"
-            aria-label={`Remove ${name}`}
+            aria-label={t("removeNamed", { name })}
             disabled={disabled}
             onClick={props.onRemove}
           >
-            Remove
+            {t("remove")}
           </Button>
         </>
       }
     >
       <Disclosure
-        summary="What it contains"
+        summary={t("extensions:contents.title")}
         open={open}
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
@@ -275,6 +283,7 @@ function Installed(props: {
 
 /** Everything the user agrees to, with hidden characters made visible. */
 function Contents({ extension }: { extension: Extension }) {
+  const t = useTexts();
   const { mcp_servers: servers, profiles, hooks, homepage } = extension;
   const definitions = (values: object) => (
     <CodeBlock wrap tabIndex={0}>
@@ -284,36 +293,36 @@ function Contents({ extension }: { extension: Extension }) {
   const list = (names: string[]) => names.map(visible).join(", ");
   return (
     <dl className="extension-contents">
-      {extension.requires && <Part name="Needs">{visible(extension.requires)}</Part>}
+      {extension.requires && <Part name={t("extensions:contents.needs")}>{visible(fromSource("catalog", extension.requires))}</Part>}
       {Object.keys(servers).length > 0 && (
-        <Part name="Starts programs or sends data to these addresses">{definitions(servers)}</Part>
+        <Part name={t("extensions:contents.servers")}>{definitions(servers)}</Part>
       )}
       {hooks.before_tool.length > 0 && (
-        <Part name="Runs programs before tool calls, which can change or stop them">
+        <Part name={t("extensions:contents.beforeTool")}>
           {definitions(hooks.before_tool)}
         </Part>
       )}
       {hooks.after_tool.length > 0 && (
-        <Part name="Runs programs after tool calls, which read the results and can change or withhold them">
+        <Part name={t("extensions:contents.afterTool")}>
           {definitions(hooks.after_tool)}
         </Part>
       )}
       {extension.commands.length > 0 && (
-        <Part name="Commands">{list(extension.commands.map((command) => `/${command}`))}</Part>
+        <Part name={t("extensions:contents.commands")}>{list(extension.commands.map((command) => `/${command}`))}</Part>
       )}
-      {extension.skills.length > 0 && <Part name="Skills">{list(extension.skills)}</Part>}
-      {Object.keys(profiles).length > 0 && <Part name="Agent profiles">{definitions(profiles)}</Part>}
+      {extension.skills.length > 0 && <Part name={t("extensions:contents.skills")}>{list(extension.skills)}</Part>}
+      {Object.keys(profiles).length > 0 && <Part name={t("extensions:contents.profiles")}>{definitions(profiles)}</Part>}
       {extension.prompts.length > 0 && (
-        <Part name="Replaces these prompts of persuader">{list(extension.prompts)}</Part>
+        <Part name={t("extensions:contents.prompts")}>{list(extension.prompts)}</Part>
       )}
       {extension.unknown.length > 0 && (
-        <Part name="Not supported by this version of persuader">{list(extension.unknown)}</Part>
+        <Part name={t("extensions:contents.unknown")}>{list(extension.unknown)}</Part>
       )}
-      <Part name="Folder">
+      <Part name={t("extensions:contents.folder")}>
         <code>{visible(extension.dir)}</code>
       </Part>
       {homepage && (
-        <Part name="Homepage">
+        <Part name={t("extensions:contents.homepage")}>
           <Button small variant="ghost" onClick={() => void openLink(homepage)}>
             {visible(homepage)}
           </Button>
@@ -335,6 +344,7 @@ function InstallForm(props: {
   busy: boolean;
   onInstall: (source: string, scope: ExtensionScope) => Promise<boolean>;
 }) {
+  const t = useTexts();
   const [source, setSource] = useState("");
   const [chosen, setScope] = useState<ExtensionScope>("user");
   const scope = props.project === null ? "user" : chosen;
@@ -343,11 +353,11 @@ function InstallForm(props: {
     if (source.trim() !== "" && (await props.onInstall(source.trim(), scope))) setSource("");
   };
   return (
-    <Panel small title="Install from elsewhere">
-      <form className="library-form" aria-label="Install from elsewhere" onSubmit={(event) => void submit(event)}>
+    <Panel small title={t("extensions:elsewhere.title")}>
+      <form className="library-form" aria-label={t("extensions:elsewhere.title")} onSubmit={(event) => void submit(event)}>
         <Field
-          label="Folder or address of a Git repository"
-          hint="For a folder in a repository add it behind a #: https://example.com/tools.git#extensions/kit"
+          label={t("extensions:elsewhere.source")}
+          hint={t("extensions:elsewhere.hint")}
         >
           {(control) => (
             <div className="row extension-source">
@@ -364,7 +374,7 @@ function InstallForm(props: {
                   if (folder) setSource(folder);
                 }}
               >
-                Choose folder
+                {t("extensions:elsewhere.choose")}
               </Button>
             </div>
           )}
@@ -372,17 +382,17 @@ function InstallForm(props: {
         <div className="row">
           {props.project !== null && (
             <Segment
-              label="Install for"
+              label={t("extensions:elsewhere.scope")}
               options={[
-                { value: "user", label: "All projects" },
-                { value: "project", label: "This project" },
+                { value: "user", label: t("scope.user") },
+                { value: "project", label: t("scope.project") },
               ]}
               value={scope}
               onChange={setScope}
             />
           )}
           <Button type="submit" disabled={props.busy || source.trim() === ""}>
-            Install
+            {t("extensions:action.install")}
           </Button>
         </div>
       </form>

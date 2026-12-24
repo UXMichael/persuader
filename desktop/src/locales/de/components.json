@@ -1,0 +1,36 @@
+{
+  "diff": {
+    "newFile": "neue Datei",
+    "tooLarge": "Zu viele Änderungen für einen Vergleich.",
+    "unchanged": "Keine Änderungen im Text.",
+    "changes": "Änderungen: {{title}}",
+    "commentLine": "Zeile {{line}} kommentieren",
+    "commentRemovedLine": "Entfernte Zeile {{line}} kommentieren",
+    "commentText": "Kommentar",
+    "addComment": "Kommentar hinzufügen",
+    "cancelComment": "Abbrechen",
+    "removeComment": "Kommentar entfernen"
+  },
+  "errorSummary": {
+    "title_one": "1 Feld prüfen:",
+    "title_other": "{{count}} Felder prüfen:",
+    "more": "und {{more}} weitere"
+  },
+  "errors_one": "{{count}} Fehler",
+  "errors_other": "{{count}} Fehler",
+  "sidePanel": {
+    "toggle": "Seitenleiste",
+    "expand": "Seitenleiste ausklappen",
+    "collapse": "Seitenleiste einklappen"
+  },
+  "todoList": {
+    "pending": "Offen",
+    "active": "In Arbeit",
+    "done": "Erledigt",
+    "progress": "{{done}} von {{total}} erledigt"
+  },
+  "typeahead": {
+    "noMatch": "Kein Treffer",
+    "more": "{{more}} weitere, zum Eingrenzen tippen"
+  }
+}

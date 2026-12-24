@@ -4,6 +4,7 @@ import { Button, Diff, FileName, type DiffComment } from "@uxmichael/glut";
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import type { FileDiff, ReviewComment } from "./api";
 import { visible } from "./chat";
+import { useTexts } from "./i18n";
 
 interface Draft extends ReviewComment {
   id: number;
@@ -63,21 +64,23 @@ export function ReviewedDiff({ title, diff }: { title: string; diff: FileDiff })
 
 /** What goes with the next message, above the message field. */
 export function ReviewSummary({ review }: { review: Review }) {
+  const t = useTexts();
   const { drafts, remove } = review;
   if (drafts.length === 0) return null;
   return (
-    <section className="review" aria-label="Comments on changes">
+    <section className="review" aria-label={t("chat:review.label")}>
       <p className="origin">
-        {drafts.length === 1 ? "1 comment goes" : `${drafts.length} comments go`} with your next message.
+        {t("chat:review.pending", { count: drafts.length })}
       </p>
       <ul>
         {drafts.map(({ id, path, line, removed, text }) => {
-          const place = `${visible(path.split(/[\\/]/).at(-1)!)}, ${removed ? "removed line" : "line"} ${line}`;
+          const at = { file: visible(path.split(/[\\/]/).at(-1)!), line };
+          const place = removed ? t("chat:review.removedLine", at) : t("chat:review.line", at);
           return (
             <li key={id} className="row">
               <FileName name={text} detail={place} />
-              <Button small variant="ghost" aria-label={`Remove comment on ${place}`} onClick={() => remove(id)}>
-                Remove
+              <Button small variant="ghost" aria-label={t("chat:review.remove", { place })} onClick={() => remove(id)}>
+                {t("remove")}
               </Button>
             </li>
           );

@@ -1,0 +1,31 @@
+{
+  "add": "Hinzufügen",
+  "back": "Zurück",
+  "cancel": "Abbrechen",
+  "close": "Schließen",
+  "delete": "Löschen",
+  "deleteNamed": "{{name}} löschen",
+  "done": "Fertig",
+  "edit": "Bearbeiten",
+  "editNamed": "{{name}} bearbeiten",
+  "failed": "Das hat nicht funktioniert",
+  "hide": "Ausblenden",
+  "hideNamed": "{{name}} ausblenden",
+  "loading": "Wird geladen…",
+  "next": "Weiter",
+  "open": "Öffnen",
+  "openNamed": "{{name}} öffnen",
+  "reload": "Neu laden",
+  "remove": "Entfernen",
+  "removeNamed": "{{name}} entfernen",
+  "save": "Speichern",
+  "search": "Suchen",
+  "show": "Anzeigen",
+  "showNamed": "{{name}} anzeigen",
+  "off": "Aus",
+  "on": "Ein",
+  "scope": {
+    "project": "Dieses Projekt",
+    "user": "Alle Projekte"
+  }
+}

@@ -6,6 +6,7 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Theme } from "@uxmichael/glut";
 import type { Change as ConfigChange, Json, JsonObject } from "./config";
+import { t, type LanguageChoice } from "./i18n";
 
 export type LayerId = "user" | "repository" | "project";
 
@@ -48,6 +49,7 @@ export const listModels = (config: JsonObject, main: boolean) =>
 /** The app's own settings, `gui.json`; see src-tauri/src/settings.rs. */
 export interface Settings {
   theme: Theme;
+  language: LanguageChoice;
   /** The one in front. */
   project: string | null;
   openProjects: string[];
@@ -68,6 +70,7 @@ export interface LoadedSettings {
 
 export type SettingsChange =
   | { kind: "theme"; theme: Theme }
+  | { kind: "language"; language: LanguageChoice }
   | { kind: "openProject"; path: string }
   | { kind: "closeProject"; path: string }
   | { kind: "forgetProject"; path: string }
@@ -567,45 +570,45 @@ export const usageOverview = (period: UsagePeriod, project: string | null) =>
 /** Opens a link in the browser. */
 export const openLink = (url: string) => openUrl(url);
 
-export const chooseFolder = () => open({ directory: true, title: "Open project folder" });
+export const chooseFolder = () => open({ directory: true, title: t("dialogs:openProject") });
 
 export const chooseFiles = (project: string) =>
-  open({ multiple: true, defaultPath: project, title: "Add files to the chat" });
+  open({ multiple: true, defaultPath: project, title: t("dialogs:addFiles") });
 
 export const chooseDocuments = (folder: boolean) =>
-  open({ multiple: true, directory: folder, title: "Add documents" });
+  open({ multiple: true, directory: folder, title: t("dialogs:addDocuments") });
 
 export const confirmDelete = (name: string) =>
-  ask(`“${name}” will be deleted. This cannot be undone.`, {
-    title: "Delete?",
+  ask(t("dialogs:delete.text", { name }), {
+    title: t("dialogs:delete.title"),
     kind: "warning",
-    okLabel: "Delete",
-    cancelLabel: "Keep",
+    okLabel: t("delete"),
+    cancelLabel: t("dialogs:keep"),
   });
 
 export const confirmDiscard = () =>
-  ask("Unsaved changes will be lost.", {
-    title: "Discard changes?",
+  ask(t("dialogs:discard.text"), {
+    title: t("dialogs:discard.title"),
     kind: "warning",
-    okLabel: "Discard",
-    cancelLabel: "Keep editing",
+    okLabel: t("dialogs:discard.confirm"),
+    cancelLabel: t("dialogs:discard.cancel"),
   });
 
 export const confirmStop = (count: number) =>
-  ask(
-    count === 1
-      ? "An agent is still working. It stops in the middle of its answer."
-      : `${count} agents are still working. They stop in the middle of their answers.`,
-    { title: "Stop working?", kind: "warning", okLabel: "Stop", cancelLabel: "Keep working" },
-  );
+  ask(t("dialogs:stop.text", { count }), {
+    title: t("dialogs:stop.title"),
+    kind: "warning",
+    okLabel: t("dialogs:stop.confirm"),
+    cancelLabel: t("dialogs:stop.cancel"),
+  });
 
 /** `loses`: something is gone for good. */
 export const confirmRemove = (title: string, text: string, loses: boolean) =>
   ask(text, {
-    title: `Delete “${title}”?`,
+    title: t("dialogs:delete.titleNamed", { name: title }),
     kind: "warning",
-    okLabel: loses ? "Delete and lose this" : "Delete",
-    cancelLabel: "Keep",
+    okLabel: loses ? t("dialogs:delete.confirmLoss") : t("delete"),
+    cancelLabel: t("dialogs:keep"),
   });
 
 /** Asks before the window closes over unsaved changes or working agents. */
@@ -680,4 +683,4 @@ export const turnOffExtension = (project: string | null, dir: string) =>
 export const removeExtension = (project: string | null, dir: string) =>
   invoke<ExtensionOverview>("remove_extension", { project, dir });
 
-export const chooseExtension = () => open({ directory: true, title: "Choose the folder of an extension" });
+export const chooseExtension = () => open({ directory: true, title: t("dialogs:chooseExtension") });

@@ -15,34 +15,20 @@ import {
 import { useEffect, useState } from "react";
 import { usageOverview, type Usage, type UsageOverview, type UsagePeriod, type UsageShare } from "./api";
 import { visible } from "./chat";
-import { dollars, exact, short } from "./usage";
+import { formatDate, t, useTexts } from "./i18n";
+import { costs, dollars, exact, requestCount, short } from "./usage";
 
-const PERIODS = [
-  { value: "week", label: "7 days" },
-  { value: "month", label: "30 days" },
-  { value: "year", label: "12 months" },
-] as const;
-
-const MEASURES = [
-  { value: "cost", label: "Costs" },
-  { value: "tokens", label: "Tokens" },
-] as const;
-type Measure = (typeof MEASURES)[number]["value"];
+const PERIODS = ["week", "month", "year"] as const;
+type Measure = "costs" | "tokens";
+const MEASURES: Measure[] = ["costs", "tokens"];
 
 const tokens = ({ promptTokens, completionTokens }: Usage) => promptTokens + completionTokens;
-const requests = (count: number) => `${exact.format(count)} ${count === 1 ? "request" : "requests"}`;
-
-/** "at least" when some requests have no price; a dash when none has one. */
-function costs({ cost, unpriced }: Usage): string {
-  if (cost === null) return "–";
-  return `${unpriced > 0 ? "at least " : ""}${dollars(cost)}`;
-}
+/** A dash when no request has a price. */
+const costsOrDash = (usage: Usage) => costs(usage) ?? "–";
 
 /** Dates without a time zone: the text names the day itself. */
-const date = (options: Intl.DateTimeFormatOptions) => {
-  const format = new Intl.DateTimeFormat("en", { timeZone: "UTC", ...options });
-  return (start: string) => format.format(new Date(`${start}T00:00:00Z`));
-};
+const date = (options: Intl.DateTimeFormatOptions) => (start: string) =>
+  formatDate(new Date(`${start}T00:00:00Z`), { timeZone: "UTC", ...options });
 const shortDay = date({ month: "short", day: "numeric" });
 const weekday = date({ weekday: "short" });
 const longDay = date({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
@@ -50,13 +36,14 @@ const shortMonth = date({ month: "short" });
 const longMonth = date({ month: "long", year: "numeric" });
 
 const numbers = <Row extends { usage: Usage }>(): Column<Row>[] => [
-  { key: "requests", header: "Requests", numeric: true, cell: ({ usage }) => exact.format(usage.requests) },
-  { key: "in", header: "Tokens in", numeric: true, cell: ({ usage }) => exact.format(usage.promptTokens) },
-  { key: "out", header: "Tokens out", numeric: true, cell: ({ usage }) => exact.format(usage.completionTokens) },
-  { key: "cost", header: "Costs", numeric: true, cell: ({ usage }) => costs(usage) },
+  { key: "requests", header: t("usage:requests"), numeric: true, cell: ({ usage }) => exact(usage.requests) },
+  { key: "in", header: t("usage:tokensIn"), numeric: true, cell: ({ usage }) => exact(usage.promptTokens) },
+  { key: "out", header: t("usage:tokensOut"), numeric: true, cell: ({ usage }) => exact(usage.completionTokens) },
+  { key: "cost", header: t("usage:costs"), numeric: true, cell: ({ usage }) => costsOrDash(usage) },
 ];
 
 function Shares({ title, header, shares }: { title: string; header: string; shares: UsageShare[] }) {
+  const t = useTexts();
   return (
     <Panel small title={title}>
       <div className="usage-table">
@@ -68,7 +55,7 @@ function Shares({ title, header, shares }: { title: string; header: string; shar
           ]}
           rows={shares}
           rowKey={({ name }) => name}
-          empty="Nothing in this period."
+          empty={t("usage:empty")}
         />
       </div>
     </Panel>
@@ -77,6 +64,7 @@ function Shares({ title, header, shares }: { title: string; header: string; shar
 
 /** `revision` changes when an answer has ended, which adds to the log. */
 export function UsageView({ revision }: { revision: number }) {
+  const t = useTexts();
   const [period, setPeriod] = useState<UsagePeriod>("month");
   const [project, setProject] = useState<string | null>(null);
   const [chosen, setChosen] = useState<Measure | null>(null);
@@ -108,26 +96,30 @@ export function UsageView({ revision }: { revision: number }) {
   const overview = shown?.overview;
   const total = overview?.total;
   const byMonth = shown?.period === "year";
+  const by = byMonth ? "month" : "day";
   const name = byMonth ? longMonth : longDay;
   const tick = byMonth ? shortMonth : shown?.period === "week" ? weekday : shortDay;
   // Without any price the tokens say more.
-  const measure = chosen ?? (total && total.cost === null && total.requests > 0 ? "tokens" : "cost");
+  const measure = chosen ?? (total && total.cost === null && total.requests > 0 ? "tokens" : "costs");
   const projects = overview?.projects ?? [];
   const known = project === null || projects.some((other) => other.name === project);
 
   return (
     <main className="usage-view">
-      <h2 className="title-2">Usage</h2>
+      <h2 className="title-2">{t("usage:title")}</h2>
       <p className="page-description">
-        All requests of the app and the terminal on this computer. Costs are estimated from the prices on
-        the page “Models”.
+        {t("usage:intro")}
       </p>
       <div className="row usage-filters">
-        <Segment label="Period" options={PERIODS} value={period} onChange={setPeriod} />
+        <Segment label={t("usage:filter.period")}
+          options={PERIODS.map((value) => ({ value, label: t(`usage:filter.${value}`) }))}
+          value={period}
+          onChange={setPeriod}
+        />
         <label className="row">
-          Project
+          {t("usage:filter.project")}
           <Select value={project ?? ""} onChange={(event) => setProject(event.target.value || null)}>
-            <option value="">All projects</option>
+            <option value="">{t("usage:filter.allProjects")}</option>
             {!known && <option value={project!}>{visible(project!)}</option>}
             {projects.map((other) => (
               <option key={other.name} value={other.name}>
@@ -138,7 +130,7 @@ export function UsageView({ revision }: { revision: number }) {
         </label>
       </div>
       {error && (
-        <Notice kind="danger" title="Could not read the usage">
+        <Notice kind="danger" title={t("usage:unreadable")}>
           {error}
         </Notice>
       )}
@@ -146,68 +138,78 @@ export function UsageView({ revision }: { revision: number }) {
         <>
           <Panel
             small
-            title={`${measure === "cost" ? "Costs" : "Tokens"} by ${byMonth ? "month" : "day"}`}
+            title={t(`usage:chart.${measure}.${by}`)}
             actions={
-              <Segment label="Measure" small options={MEASURES} value={measure} onChange={setChosen} />
+              <Segment
+                label={t("usage:filter.measure")}
+                small
+                options={MEASURES.map((value) => ({ value, label: t(`usage:${value}`) }))}
+                value={measure}
+                onChange={setChosen}
+              />
             }
           >
             <StatGroup>
               <Stat
                 small
-                label="Costs"
-                value={costs(total)}
-                note={total.unpriced > 0 ? `${requests(total.unpriced)} without a known price` : undefined}
+                label={t("usage:costs")}
+                value={costsOrDash(total)}
+                note={
+                  total.unpriced > 0
+                    ? t("usage:withoutPrice", { requests: requestCount(total.unpriced) })
+                    : undefined
+                }
               />
               <Stat
                 small
-                label="Tokens in"
-                value={short.format(total.promptTokens)}
-                note={total.cachedTokens > 0 ? `${short.format(total.cachedTokens)} from the cache` : undefined}
+                label={t("usage:tokensIn")}
+                value={short(total.promptTokens)}
+                note={total.cachedTokens > 0 ? t("usage:cached", { tokens: short(total.cachedTokens) }) : undefined}
               />
-              <Stat small label="Tokens out" value={short.format(total.completionTokens)} />
+              <Stat small label={t("usage:tokensOut")} value={short(total.completionTokens)} />
               <Stat
                 small
-                label="Requests"
-                value={exact.format(total.requests)}
-                note={total.estimated > 0 ? `${exact.format(total.estimated)} with estimated tokens` : undefined}
+                label={t("usage:requests")}
+                value={exact(total.requests)}
+                note={total.estimated > 0 ? t("usage:estimated", { number: exact(total.estimated) }) : undefined}
               />
             </StatGroup>
             <BarChart
-              label={`${measure === "cost" ? "Costs in US dollars" : "Tokens"} by ${byMonth ? "month" : "day"}`}
-              format={measure === "cost" ? dollars : (value) => short.format(value)}
+              label={t(`usage:chart.${measure === "costs" ? "costsInDollars" : "tokens"}.${by}`)}
+              format={measure === "costs" ? dollars : short}
               empty={
                 total.requests === 0
-                  ? "No requests in this period."
-                  : "No costs are known for this period."
+                  ? t("usage:noRequests")
+                  : t("usage:noCosts")
               }
               bars={overview.slots.map(({ start, usage }) => ({
                 key: start,
                 tick: tick(start),
                 label: name(start),
-                value: measure === "cost" ? (usage.cost ?? 0) : tokens(usage),
-                details: [requests(usage.requests)],
+                value: measure === "costs" ? (usage.cost ?? 0) : tokens(usage),
+                details: [requestCount(usage.requests)],
               }))}
             />
-            <Disclosure summary={`Numbers by ${byMonth ? "month" : "day"}`}>
+            <Disclosure summary={t(`usage:chart.numbers.${by}`)}>
               <div className="usage-table">
                 <DataTable
-                  label={`Usage by ${byMonth ? "month" : "day"}`}
+                  label={t(`usage:chart.usage.${by}`)}
                   columns={[
-                    { key: "start", header: byMonth ? "Month" : "Day", cell: ({ start }) => name(start) },
+                    { key: "start", header: t(`usage:${by}`), cell: ({ start }) => name(start) },
                     ...numbers<UsageOverview["slots"][number]>(),
                   ]}
                   rows={overview.slots.filter(({ usage }) => usage.requests > 0).reverse()}
                   rowKey={({ start }) => start}
-                  empty="Nothing in this period."
+                  empty={t("usage:empty")}
                 />
               </div>
             </Disclosure>
           </Panel>
-          <Shares title="Models" header="Model" shares={overview.models} />
-          <Shares title="Projects" header="Folder" shares={projects} />
+          <Shares title={t("usage:models")} header={t("usage:model")} shares={overview.models} />
+          <Shares title={t("usage:projects")} header={t("usage:folder")} shares={projects} />
           {overview.damaged > 0 && (
             <p className="origin">
-              {overview.damaged === 1 ? "1 line" : `${overview.damaged} lines`} of the log could not be read.
+              {t("usage:damaged", { count: overview.damaged })}
             </p>
           )}
         </>
