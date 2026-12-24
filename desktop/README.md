@@ -42,6 +42,10 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Offers the agent profiles of the config next to the mode and the model. The choice holds for the chat of
   one task and can bring another mode and model. The page "Agent profiles" of the settings edits them.
 
+- The page "Team" draws the team of the config (`src/TeamView.tsx`, `TeamChart` of the component library): who
+  leads it, and the prompt, model, MCP tools and documents of each agent. Choosing an agent shows everything
+  it knows and manages its own documents; "Edit" opens it in the settings.
+
 - "Merge into <branch>" takes the commits of a worktree over into the branch of the project folder. It
   needs both sides committed, and takes a merge with conflicts back.
 
@@ -116,7 +120,7 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 
 The texts are in `src/locales/<language>/` (i18next with react-i18next), a file for each area: `chat`,
 `tasks`, `sidebar`, `settings` (the form), `pages` (titles of the settings pages), `validation`, `models`,
-`knowledge`, `extensions`, `usage`, `setup`, `dialogs`, `agent` (the bar with the agent and its notes), `app`
+`knowledge`, `team`, `extensions`, `usage`, `setup`, `dialogs`, `agent` (the bar with the agent and its notes), `app`
 (header), `components` (texts of the component library) and `common` (words that every area uses, such as "Save").
 
 - A component gets its texts with `const t = useTexts()` and `t("chat:composer.send")`, other code with `t` from

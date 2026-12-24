@@ -21,6 +21,7 @@ import { t, useTexts } from "./i18n";
 import { KnowledgeView } from "./KnowledgeView";
 import type { LibraryState } from "./library";
 import type { ShowChat } from "./SidePanel";
+import { TeamView } from "./TeamView";
 import { TerminalPanel } from "./TerminalPanel";
 
 export interface Task {
@@ -109,6 +110,8 @@ export function TaskView(props: {
   onAddRule: (rule: ApprovalRules) => void;
   onReport: (id: string, report: Report) => void;
   onReview: () => void;
+  /** Opens the settings of the team, or of one agent in it. */
+  onTeamSettings: (agent?: { name: string; lead: boolean }) => void;
   /** The user wants to delete it, from the list of tasks. */
   removing: boolean;
   /** The question for that is on its way. */
@@ -201,6 +204,7 @@ export function TaskView(props: {
         />
       )}
       <KnowledgeView agent={agent} hidden={!active || area !== "knowledge"} />
+      <TeamView agent={agent} hidden={!active || area !== "team"} onSettings={props.onTeamSettings} />
     </div>
   );
 }

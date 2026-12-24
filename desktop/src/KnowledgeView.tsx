@@ -310,7 +310,14 @@ function Notes({ task, active, busy }: ListProps) {
 
 const size = (bytes: number) => `${formatNumber(Math.ceil(bytes / 1024))} KB`;
 
-function DocumentList({ task, active, busy }: ListProps) {
+/** With `member` the documents that only this agent of the team has. */
+export function DocumentList({
+  task,
+  active,
+  busy,
+  member,
+  onChanged,
+}: ListProps & { member?: string; onChanged?: () => Promise<void> }) {
   const t = useTexts();
   const [list, setList] = useState<Documents | undefined>(undefined);
   const [found, setFound] = useState<(Found & { excerpts: Excerpt[] }) | null>(null);
@@ -318,7 +325,7 @@ function DocumentList({ task, active, busy }: ListProps) {
   const { running, error, run } = useRequests();
   const disabled = busy || running;
 
-  const load = useCallback(async () => setList(await listDocuments(task)), [task]);
+  const load = useCallback(async () => setList(await listDocuments(task, member)), [task, member]);
   useEffect(() => {
     if (active && !busy) void run(load);
   }, [active, busy, load, run]);
@@ -331,10 +338,11 @@ function DocumentList({ task, active, busy }: ListProps) {
     if (!paths) return;
     await run(async () => {
       try {
-        await addDocuments(task, scope, paths);
+        await addDocuments(task, scope, paths, member);
       } finally {
         // Some may be copied before one fails.
         await load();
+        await onChanged?.();
       }
     });
   };
@@ -395,8 +403,9 @@ function DocumentList({ task, active, busy }: ListProps) {
                     onClick={async () => {
                       if (!(await confirmDelete(name))) return;
                       await run(async () => {
-                        await deleteDocument(task, document);
+                        await deleteDocument(task, document, member);
                         await load();
+                        await onChanged?.();
                       });
                     }}
                   >
@@ -414,20 +423,22 @@ function DocumentList({ task, active, busy }: ListProps) {
   return (
     <>
       <p className="description">
-        {t("knowledge:document.intro")}
+        {member === undefined ? t("knowledge:document.intro") : t("team:documents.intro")}
       </p>
       {error && (
         <Notice kind="danger" title={t("failed")}>
           {error}
         </Notice>
       )}
-      <Search
-        label={t("knowledge:document.search")}
-        disabled={disabled}
-        onSearch={(query) => void run(async () => setFound(await searchDocuments(task, query)))}
-        onReset={found ? () => setFound(null) : undefined}
-      />
-      {running && (
+      {member === undefined && (
+        <Search
+          label={t("knowledge:document.search")}
+          disabled={disabled}
+          onSearch={(query) => void run(async () => setFound(await searchDocuments(task, query)))}
+          onReset={found ? () => setFound(null) : undefined}
+        />
+      )}
+      {running && member === undefined && (
         <Thinking symbol={<ForgeSymbol />}>{t("knowledge:document.searching")}</Thinking>
       )}
       {entries}

@@ -1,0 +1,54 @@
+{
+  "needsAgent": "Starten Sie den Agenten, um das Team zu sehen.",
+  "tooOld": "persuader {{version}} kann das Team nicht anzeigen. Installieren Sie eine neuere Version.",
+  "busy": "Das Team wird nach dieser Antwort angezeigt.",
+  "intro": "Sie sprechen mit der Leitung, die Aufgaben an die Mitglieder verteilt. Wählen Sie einen Agenten, um alles zu sehen, was er kennt und nutzen kann.",
+  "chart": "Team",
+  "settings": "Team-Einstellungen",
+  "lead": "Leitet das Team",
+  "prompt": "Prompt",
+  "own": "Eigen",
+  "sharedBadge": "Gemeinsam",
+  "shared": "Gemeinsam: {{what}}",
+  "mode": {
+    "code": "Bearbeitet Dateien",
+    "ask": "Antwortet nur",
+    "architect": "Plant zuerst"
+  },
+  "none": {
+    "title": "Noch kein Team",
+    "text": "In einem Team arbeiten mehrere Agenten an Ihrer Anfrage, jeder mit eigenem Prompt, eigenen Werkzeugen und Dokumenten. Legen Sie die Leitung und die Mitglieder in den Einstellungen fest."
+  },
+  "off": {
+    "title": "Der Team-Modus ist ausgeschaltet",
+    "text": "Dies ist das Team aus der Konfiguration. Bis Sie den Team-Modus einschalten und den Agenten neu starten, arbeitet nur der Agent des Chats."
+  },
+  "waiting": {
+    "title": "Das Team startet mit Ihrer ersten Nachricht",
+    "text": "persuader muss Sie zuerst nach Servern oder Erweiterungen dieses Projekts fragen. Danach starten die Server der Agenten."
+  },
+  "servers": {
+    "title": "MCP-Werkzeuge",
+    "none": "Keine MCP-Server.",
+    "failed": "nicht verbunden",
+    "failedHint": "Der Server konnte nicht gestartet werden. Der Grund steht im Chat.",
+    "notStarted": "noch nicht gestartet",
+    "noTools": "Keine Werkzeuge vorhanden.",
+    "onlyOwn": "Nur eigene",
+    "onlyOwnHint": "Dieser Agent nutzt die gemeinsamen Server nicht.",
+    "noneShared": "Keine gemeinsamen Server",
+    "tools_one": "{{count}} Werkzeug",
+    "tools_other": "{{count}} Werkzeuge"
+  },
+  "documents": {
+    "title": "Wissensbasis",
+    "intro": "Dokumente, die nur dieser Agent durchsucht.",
+    "count_one": "{{count}} Dokument",
+    "count_other": "{{count}} Dokumente",
+    "more": "+{{count}} weitere",
+    "onlyOwn": "Nur eigene",
+    "onlyOwnHint": "Dieser Agent findet die gemeinsamen Dokumente nicht, wohl aber die Dateien des Repositorys.",
+    "noneShared": "Keine gemeinsamen Dokumente",
+    "sharedHint": "Dieser Agent findet auch die gemeinsamen Dokumente der Seite „Wissen“."
+  }
+}

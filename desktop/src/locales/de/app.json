@@ -3,6 +3,7 @@
     "label": "Hauptnavigation",
     "chat": "Chat",
     "knowledge": "Wissen",
+    "team": "Team",
     "models": "Modelle",
     "extensions": "Erweiterungen",
     "extensionsNew": "Erweiterungen ({{count}} neu)",
