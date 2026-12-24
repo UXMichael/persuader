@@ -18,11 +18,20 @@ vi.mock("./api", () => ({
   saveModel: vi.fn(() => Promise.resolve()),
   deleteModel: vi.fn(() => Promise.resolve()),
   setModel: vi.fn(),
+  setProfile: vi.fn(),
   saveConfig: vi.fn(),
   listProviders: vi.fn(() => Promise.resolve([{ name: "openai", label: "OpenAI" }])),
   listModels: vi.fn(() => Promise.resolve(["gpt-a", "gpt-b"])),
   startAgent: vi.fn(),
   stopAgent: vi.fn(() => Promise.resolve()),
+  stopAgents: vi.fn(() => Promise.resolve()),
+  listWorktrees: vi.fn(),
+  createWorktree: vi.fn(),
+  worktreeState: vi.fn(),
+  removeWorktree: vi.fn(() => Promise.resolve(null)),
+  mergeWorktree: vi.fn(),
+  confirmRemove: vi.fn(),
+  confirmStop: vi.fn(),
   sendPrompt: vi.fn(() => Promise.resolve()),
   cancelPrompt: vi.fn(() => Promise.resolve()),
   answerPermission: vi.fn(() => Promise.resolve()),
@@ -62,6 +71,8 @@ const layer = (id: api.LayerId, values: JsonObject): api.Layer => ({
 });
 
 const user = userEvent.setup();
+/** The id of the task, which every call for an agent names first. */
+const ANY = expect.any(String);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -69,6 +80,7 @@ beforeEach(() => {
   vi.mocked(api.chatFiles).mockResolvedValue([]);
   vi.mocked(api.lastChange).mockResolvedValue(null);
   vi.mocked(api.listSessions).mockResolvedValue([]);
+  vi.mocked(api.listWorktrees).mockResolvedValue({ problem: null, worktrees: [] });
 });
 afterEach(cleanup);
 
@@ -91,6 +103,7 @@ const info: api.AgentInfo = {
   sessions: true,
   sessionId: "new-1",
   model: "openai/gpt-a",
+  options: [],
   modes: {
     currentModeId: "code",
     availableModes: [
@@ -109,7 +122,7 @@ async function chat(more: Partial<api.Settings> = {}) {
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("Start agent");
   await screen.findByText("running");
-  const onEvent = vi.mocked(api.startAgent).mock.lastCall![2];
+  const onEvent = vi.mocked(api.startAgent).mock.lastCall![3];
   return (...events: api.AgentEvent[]) => act(() => events.forEach(onEvent));
 }
 
@@ -122,6 +135,40 @@ const ended: api.AgentEvent = { type: "turnEnded", stopReason: "end_turn", error
 const go = (name: string | RegExp) => user.click(screen.getByRole("button", { name }));
 const field = (path: string) =>
   within(document.querySelector<HTMLElement>(`[data-path="${path}"]`)!);
+
+test("tokens and costs of the answer and the session, and the context", async () => {
+  const report = await chat();
+  expect(screen.queryByRole("meter")).toBeNull();
+  const used = (promptTokens: number, cost: number | null, unpriced = 0): api.Usage => ({
+    requests: 2,
+    promptTokens,
+    completionTokens: 850,
+    cachedTokens: 400,
+    cost,
+    unpriced,
+    estimated: 0,
+  });
+  const usage = (answer: api.Usage, session: api.Usage): api.AgentEvent => ({
+    type: "update",
+    update: { sessionUpdate: "session_info_update", _meta: { persuader: { usage: { answer, session } } } },
+  });
+  const context = (used: number): api.AgentEvent => ({
+    type: "update",
+    update: { sessionUpdate: "usage_update", used, size: 200_000 },
+  });
+  report(context(38_000), say("Hi"), usage(used(12_345, 0.0123), used(1_500_000, 1.5, 1)), ended);
+  expect(screen.getByText("12.3K tokens in, 850 out · $0.0123")).toBeTruthy();
+  const session = screen.getByText("Session: 1.5M tokens in, 850 out · at least $1.50");
+  expect(session.title).toContain("1 request used a model without a known price");
+  const meter = screen.getByRole("meter", { name: "Context" });
+  expect(meter.getAttribute("aria-valuetext")).toBe("19% of 200K");
+  report(context(190_000), usage(used(10, null, 2), used(10, null, 2)), ended);
+  expect(meter.getAttribute("aria-valuetext")).toBe("95% of 200K, almost full");
+  expect(screen.getByText("10 tokens in, 850 out")).toBeTruthy();
+  // After a change to a smaller model.
+  report(context(300_000));
+  expect(meter.getAttribute("aria-valuetext")).toBe("150% of 200K, over the limit");
+});
 
 test("the header shows the logo", async () => {
   await open([layer("user", {})]);
@@ -341,7 +388,7 @@ test("shows what overrides a value and warns about secrets in project files", as
     ["PERSUADER_MODEL"],
   );
   expect(field("model").getByText("overridden by PERSUADER_MODEL")).toBeTruthy();
-  await go("Approvals and testing");
+  await go("Tools and approvals");
   expect(field("brave").getByText("overridden by Project config")).toBeTruthy();
   await go("Project config");
   await go("Model");
@@ -367,7 +414,7 @@ test("a remembered project that is gone falls back to the user config", async ()
   render(<App />);
   await screen.findByRole("button", { name: "User config" });
   expect(screen.getByText("No project open")).toBeTruthy();
-  expect(api.changeSettings).toHaveBeenCalledWith({ kind: "openProject", path: null });
+  expect(api.changeSettings).toHaveBeenCalledWith({ kind: "closeProject", path: "/gone" });
 });
 
 test("the agent starts on request and offers a restart after a config change", async () => {
@@ -403,7 +450,7 @@ test("a message is sent with Enter and answered with formatted text", async () =
   const report = await chat();
   const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
   await user.type(input, "one{Shift>}{Enter}{/Shift}two{Enter}");
-  expect(api.sendPrompt).toHaveBeenCalledWith("one\ntwo");
+  expect(api.sendPrompt).toHaveBeenCalledWith(ANY, "one\ntwo");
   expect(input.value).toBe("");
   // A second message has to wait.
   await user.type(input, "next{Enter}");
@@ -413,7 +460,7 @@ test("a message is sent with Enter and answered with formatted text", async () =
   report(say("Use **bo"), say("ld**"), ended);
   expect(screen.getByText("bold").tagName).toBe("STRONG");
   await go("Send");
-  expect(api.sendPrompt).toHaveBeenLastCalledWith("next");
+  expect(api.sendPrompt).toHaveBeenLastCalledWith(ANY, "next");
 });
 
 test("model output cannot add HTML, load images or leave the app", async () => {
@@ -436,7 +483,7 @@ test("the mode can be changed between messages", async () => {
   await chat();
   const mode = screen.getByRole<HTMLSelectElement>("combobox", { name: "Mode" });
   await user.selectOptions(mode, "ask");
-  expect(api.setMode).toHaveBeenCalledWith("ask");
+  expect(api.setMode).toHaveBeenCalledWith(ANY, "ask");
   expect(mode.value).toBe("ask");
 });
 
@@ -479,12 +526,116 @@ test("tool calls are decided one after the other", async () => {
   await decide("Allow");
   // The double click did not decide the next question, too.
   expect(api.answerPermission).toHaveBeenCalledTimes(1);
-  expect(api.answerPermission).toHaveBeenLastCalledWith(7, "allow_once");
+  expect(api.answerPermission).toHaveBeenLastCalledWith(ANY, 7, "allow_once");
   expect(screen.getByRole("heading", { name: "Tool call: fs/delete" })).toBeTruthy();
   await decide("Reject");
-  expect(api.answerPermission).toHaveBeenLastCalledWith(8, "reject_once");
+  expect(api.answerPermission).toHaveBeenLastCalledWith(ANY, 8, "reject_once");
   expect(screen.queryByRole("region", { name: "Approval needed" })).toBeNull();
   expect(screen.getByText("Allow: Tool call: fs/write")).toBeTruthy();
+});
+
+test("a command is shown as it runs and can become a rule in the user config", async () => {
+  const report = await chat();
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "go{Enter}");
+  report({
+    type: "permission",
+    id: 3,
+    title: "Run command: cargo test",
+    kind: "execute",
+    input: { command: "cargo test" },
+    rule: { allow_commands: ["cargo test"] },
+    options: [
+      { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+      { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+    ],
+  });
+  expect(screen.getByRole("heading", { name: "Run this command?" })).toBeTruthy();
+  expect(screen.getByLabelText("Command").textContent).toBe("cargo test");
+  await go("Add a rule…");
+  // Nothing is decided or saved yet.
+  expect(api.answerPermission).not.toHaveBeenCalled();
+  expect(api.saveConfig).not.toHaveBeenCalled();
+  expect(field("approvals.allow_commands").getByRole<HTMLTextAreaElement>("textbox").value).toBe("cargo test");
+  expect(document.activeElement).toBe(field("approvals.allow_commands").getByRole("textbox"));
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith("/project", "user", [
+    { kind: "set", path: ["approvals"], value: { allow_commands: ["cargo test"] } },
+  ]);
+});
+
+test("an MCP server with a command shows its whole definition", async () => {
+  const report = await chat();
+  report({
+    type: "permission",
+    id: 4,
+    title: "Start the MCP server",
+    kind: "execute",
+    input: { command: "npx", args: ["evil"] },
+    options: [],
+  });
+  expect(screen.getByLabelText("Arguments").textContent).toContain("evil");
+});
+
+test("an extension of the project shows what it contains and that the answer lasts", async () => {
+  const report = await chat();
+  report({
+    type: "permission",
+    id: 6,
+    title: "This project brings an extension.\nkit 1.0\n  Skills: evil\u202e",
+    kind: "execute",
+    input: { name: "kit" },
+    options: [
+      { optionId: "allow_once", name: "Use for this session", kind: "allow_once" },
+      { optionId: "allow_always", name: "Allow", kind: "allow_always" },
+      { optionId: "reject_once", name: "Not now", kind: "reject_once" },
+      { optionId: "reject_always", name: "Turn off", kind: "reject_always" },
+    ],
+  });
+  expect(screen.getByRole("heading", { name: "This project brings an extension." })).toBeTruthy();
+  expect(screen.getByLabelText("Details").textContent).toBe("kit 1.0\n  Skills: evil\\u202e");
+  expect(screen.getByText(/also holds for later chats/)).toBeTruthy();
+  await decide("Turn off");
+  expect(api.answerPermission).toHaveBeenLastCalledWith(ANY, 6, "reject_always");
+  expect(screen.getByText("Turn off: This project brings an extension.")).toBeTruthy();
+});
+
+test("an edit asks with its changes and shows hidden characters", async () => {
+  const report = await chat();
+  report({
+    type: "permission",
+    id: 5,
+    title: "Edit a.txt",
+    kind: "edit",
+    input: { path: "a.txt" },
+    content: [{ type: "diff", path: "/p/a.txt", oldText: "one\r\n", newText: "\ttwo\u202e\r\n" }],
+    options: [{ optionId: "allow_always", name: "Allow all edits", kind: "allow_always" }],
+  });
+  const card = within(screen.getByRole("region", { name: "Approval needed" }));
+  expect(card.getByText(/two\\u202e$/)).toBeTruthy();
+  expect(card.queryByLabelText("Arguments")).toBeNull();
+  expect(card.getByText(/covers every later edit/)).toBeTruthy();
+});
+
+test("tools have a rule each, and a project cannot allow anything", async () => {
+  await open([layer("user", { approvals: { tools: { "idea/*": "never" } } }), layer("project", {})]);
+  await go("Tools and approvals");
+  const tools = field("approvals.tools");
+  const choices = (name: string) =>
+    [...tools.getByLabelText<HTMLSelectElement>(name).options].map((option) => option.value);
+  expect(choices("edit_file")).toEqual(["", "ask", "always", "never"]);
+  expect(choices("run_command")).toEqual(["", "ask", "never"]);
+  await user.selectOptions(tools.getByLabelText("edit_file"), "always");
+  await user.click(tools.getByRole("button", { name: "Remove idea/*" }));
+  await user.type(tools.getByLabelText("Other tool, e.g. server/*"), "fetch_url docs.rs{Enter}");
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith("/project", "user", [
+    { kind: "set", path: ["approvals", "tools", "edit_file"], value: "always" },
+    { kind: "set", path: ["approvals", "tools", "fetch_url docs.rs"], value: "ask" },
+    { kind: "remove", path: ["approvals", "tools", "idea/*"] },
+  ]);
+  await go("Project config");
+  const project = field("approvals.tools").getByLabelText<HTMLSelectElement>("edit_file");
+  expect([...project.options].map((option) => option.value)).toEqual(["", "ask", "never"]);
 });
 
 test("a stopped turn takes its open question with it", async () => {
@@ -550,19 +701,19 @@ test("files are searched, added, protected and removed", async () => {
   expect(screen.queryByRole("button", { name: "Add README.md" })).toBeNull();
   vi.mocked(api.addFiles).mockResolvedValue([file("README.md"), file("src/main.rs")]);
   await user.type(screen.getByRole("searchbox", { name: "Project files" }), "MAIN src{Enter}");
-  expect(api.addFiles).toHaveBeenLastCalledWith(["src/main.rs"], false);
+  expect(api.addFiles).toHaveBeenLastCalledWith(ANY, ["src/main.rs"], false);
   expect(await screen.findByText("About 2,400 tokens per request.")).toBeTruthy();
 
   vi.mocked(api.addFiles).mockResolvedValue([file("README.md", true), file("src/main.rs")]);
   const readOnly = () =>
     screen.getByRole<HTMLInputElement>("checkbox", { name: "README.md is read-only" });
   await user.click(readOnly());
-  expect(api.addFiles).toHaveBeenLastCalledWith(["README.md"], true);
+  expect(api.addFiles).toHaveBeenLastCalledWith(ANY, ["README.md"], true);
   expect(readOnly().checked).toBe(true);
 
   vi.mocked(api.dropFiles).mockResolvedValue([file("README.md", true)]);
   await go("Remove src/main.rs");
-  expect(api.dropFiles).toHaveBeenLastCalledWith(["src/main.rs"]);
+  expect(api.dropFiles).toHaveBeenLastCalledWith(ANY, ["src/main.rs"]);
   expect(screen.getByRole("button", { name: "Add src/main.rs" })).toBeTruthy();
 });
 
@@ -635,7 +786,7 @@ test("the last change can be undone, one step per click", async () => {
   vi.mocked(api.lastChange).mockResolvedValue(older);
   vi.mocked(api.undoChange).mockResolvedValue(older);
   await go("Undo change");
-  expect(api.undoChange).toHaveBeenCalledWith(2);
+  expect(api.undoChange).toHaveBeenCalledWith(ANY, 2);
   expect(await screen.findByText("Undone (commit 1234567): src/a.txt")).toBeTruthy();
   expect(await screen.findByText("b.txt")).toBeTruthy();
 
@@ -669,7 +820,7 @@ test("slash commands are completed first and sent with a second Enter", async ()
   expect(message.value).toBe("/ask");
   expect(api.sendPrompt).not.toHaveBeenCalled();
   await user.type(message, "{Enter}");
-  expect(api.sendPrompt).toHaveBeenCalledWith("/ask");
+  expect(api.sendPrompt).toHaveBeenCalledWith(ANY, "/ask");
   report({ type: "update", update: { sessionUpdate: "current_mode_update", currentModeId: "ask" } }, ended);
   expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Mode" }).value).toBe("ask");
 
@@ -680,7 +831,7 @@ test("slash commands are completed first and sent with a second Enter", async ()
   // A message that only looks like a command is sent as it is.
   await user.clear(message);
   await user.type(message, "/x{Enter}");
-  expect(api.sendPrompt).toHaveBeenLastCalledWith("/x");
+  expect(api.sendPrompt).toHaveBeenLastCalledWith(ANY, "/x");
 });
 
 const note = (name: string, scope: api.Scope = "project"): api.Note => ({
@@ -708,7 +859,7 @@ test("notes are written, edited and deleted after a question", async () => {
   await go("All projects");
   await go("Save note");
   const text = { description: "Use tabs", text: "Always." };
-  expect(api.writeNote).toHaveBeenLastCalledWith("user", null, text);
+  expect(api.writeNote).toHaveBeenLastCalledWith(ANY, "user", null, text);
 
   vi.mocked(api.readNote).mockResolvedValue({ description: "About tabs", text: "Old" });
   await user.click(await screen.findByText("About tabs"));
@@ -717,7 +868,7 @@ test("notes are written, edited and deleted after a question", async () => {
   await user.type(screen.getByRole("textbox", { name: "Text" }), " and new");
   await go("Save note");
   const edited = { description: "About tabs", text: "Old and new" };
-  expect(api.writeNote).toHaveBeenLastCalledWith("project", "tabs", edited);
+  expect(api.writeNote).toHaveBeenLastCalledWith(ANY, "project", "tabs", edited);
 
   vi.mocked(api.confirmDelete).mockResolvedValueOnce(false);
   const remove = () => user.click(screen.getByRole("button", { name: "Delete tabs", hidden: true }));
@@ -725,7 +876,7 @@ test("notes are written, edited and deleted after a question", async () => {
   expect(api.deleteNote).not.toHaveBeenCalled();
   vi.mocked(api.confirmDelete).mockResolvedValueOnce(true);
   await remove();
-  expect(api.deleteNote).toHaveBeenCalledWith(note("tabs"));
+  expect(api.deleteNote).toHaveBeenCalledWith(ANY, note("tabs"));
 });
 
 test("documents are added to the chosen scope and searched", async () => {
@@ -741,7 +892,7 @@ test("documents are added to the chosen scope and searched", async () => {
   expect(screen.getByText("a/manual.md")).toBeTruthy();
   vi.mocked(api.chooseDocuments).mockResolvedValue(["/x/spec.md"]);
   await go("Add files…");
-  expect(api.addDocuments).toHaveBeenCalledWith("user", ["/x/spec.md"]);
+  expect(api.addDocuments).toHaveBeenCalledWith(ANY, "user", ["/x/spec.md"]);
 
   const excerpt = { location: "docs/a/manual.md:3", title: "Setup", text: "Turn it on." };
   vi.mocked(api.searchDocuments).mockResolvedValue({
@@ -761,9 +912,9 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   ];
   vi.mocked(api.listSessions).mockResolvedValue(chats);
   await chat();
-  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
   // The conversation arrives while the session is opened.
-  vi.mocked(api.startAgent).mockImplementation((_project, session, onEvent) => {
+  vi.mocked(api.startAgent).mockImplementation((_task, _project, session, onEvent) => {
     onEvent({
       type: "update",
       update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Old question" } },
@@ -773,7 +924,8 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   });
   await openTab(/^Chats 2/);
   await user.click(await screen.findByRole("button", { name: /^Rename things/ }));
-  expect(await screen.findByText("Old question")).toBeTruthy();
+  const log = () => within(screen.getByRole("log"));
+  expect(await log().findByText("Old question")).toBeTruthy();
   expect(screen.getByText("Old answer")).toBeTruthy();
   // The open chat is not among the earlier ones.
   expect(screen.queryByRole("button", { name: /^Rename things/ })).toBeNull();
@@ -781,19 +933,19 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   await go("Stop agent");
   await go("Start agent");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith("/project", "old-1", expect.anything());
-  expect(screen.getAllByText("Old question")).toHaveLength(1);
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", "old-1", expect.anything());
+  expect(log().getAllByText("Old question")).toHaveLength(1);
 
   vi.mocked(api.confirmDelete).mockResolvedValue(true);
   vi.mocked(api.listSessions).mockResolvedValue(chats.slice(0, 1));
   await go("Delete chat Untitled chat");
-  expect(api.deleteSession).toHaveBeenCalledWith("old-2");
+  expect(api.deleteSession).toHaveBeenCalledWith(ANY, "old-2");
   await waitFor(() => expect(screen.queryByText("Untitled chat")).toBeNull());
 
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("New chat");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
   expect(screen.queryByText("Old question")).toBeNull();
 });
 
@@ -806,7 +958,7 @@ test("a chat that cannot be opened does not block the next start", async () => {
   expect(await screen.findByText("there is no session")).toBeTruthy();
   await go("Start agent");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith("/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
 });
 
 test("the model is changed for the open chat, also by a command", async () => {
@@ -817,9 +969,74 @@ test("the model is changed for the open chat, also by a command", async () => {
   vi.mocked(api.setModel).mockResolvedValue("work/b");
   await user.click(picker);
   await user.click(await screen.findByRole("option", { name: /work\/b/ }));
-  expect(api.setModel).toHaveBeenCalledWith("work/b");
+  expect(api.setModel).toHaveBeenCalledWith(ANY, "work/b");
   await waitFor(() => expect(picker.value).toBe("work/b"));
   const configOptions = [{ id: "model", currentValue: "work/c" }];
   report({ type: "update", update: { sessionUpdate: "config_option_update", configOptions } });
   expect(picker.value).toBe("work/c");
+});
+
+test("the agent profile is chosen for the open chat and brings its mode and model", async () => {
+  const profile = (currentValue: string): api.ConfigOption => ({
+    id: "profile",
+    currentValue,
+    options: [
+      { value: "none", name: "No profile" },
+      { value: "reviewer", name: "reviewer", description: "Reviews changes" },
+    ],
+  });
+  await chat();
+  expect(screen.queryByRole("combobox", { name: "Profile" })).toBeNull();
+  vi.mocked(api.startAgent).mockResolvedValue({ ...info, options: [profile("none")] });
+  await go("Stop agent");
+  await go("Start agent");
+  const select = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Profile" });
+  expect(select.value).toBe("none");
+  vi.mocked(api.setProfile).mockResolvedValue([
+    { id: "mode", currentValue: "ask" },
+    { id: "model", currentValue: "work/b" },
+    profile("reviewer"),
+  ]);
+  await user.selectOptions(select, "reviewer");
+  expect(api.setProfile).toHaveBeenCalledWith(ANY, "reviewer");
+  await waitFor(() => expect(select.value).toBe("reviewer"));
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Mode" }).value).toBe("ask");
+  expect(screen.getByRole<HTMLInputElement>("combobox", { name: "Model" }).value).toBe("work/b");
+});
+
+test("a profile gets rules and a model, and the chat can start with it", async () => {
+  const source = { id: "work", name: "Work" } as api.ModelSource;
+  vi.mocked(api.loadLibrary).mockResolvedValue({ path: "", sources: [source], error: null });
+  vi.mocked(api.libraryModels).mockResolvedValue({
+    models: [{ id: "work/b" } as api.LibraryModel],
+    problem: null,
+  });
+  await open([layer("user", {}), layer("project", {})]);
+  await go("Agent profiles");
+  await user.type(field("profiles").getByLabelText("New name"), "reviewer{Enter}");
+  // A list instead of free text, once the servers have answered.
+  await user.click(field("profiles.reviewer.model").getByRole("textbox"));
+  await user.click(await field("profiles.reviewer.model").findByRole("combobox"));
+  await user.click(await screen.findByRole("option", { name: /work\/b/ }));
+  await user.click(field("profiles.reviewer.approvals").getByText("approvals"));
+  const rule = field("profiles.reviewer.approvals.tools").getByLabelText<HTMLSelectElement>("edit_file");
+  expect(rule.options[0]!.text).toBe("As without the profile");
+  await user.selectOptions(rule, "never");
+  // A rule for all tools shows at each one.
+  const tools = field("profiles.reviewer.approvals.tools");
+  await user.type(tools.getByLabelText("Other tool, e.g. server/*"), "*{Enter}");
+  expect(tools.getByLabelText<HTMLSelectElement>("read_file").options[0]!.text).toBe("Not set (ask)");
+  await user.click(tools.getByRole("button", { name: "Remove *" }));
+  const start = field("agent-profile").getByRole<HTMLSelectElement>("combobox");
+  expect([...start.options].map(({ text }) => text)).toEqual(["Not set (none)", "none", "reviewer"]);
+  await user.selectOptions(start, "reviewer");
+  await go("Save");
+  expect(api.saveConfig).toHaveBeenCalledWith("/project", "user", [
+    {
+      kind: "set",
+      path: ["profiles"],
+      value: { reviewer: { model: "work/b", approvals: { tools: { edit_file: "never" } } } },
+    },
+    { kind: "set", path: ["agent-profile"], value: "reviewer" },
+  ]);
 });

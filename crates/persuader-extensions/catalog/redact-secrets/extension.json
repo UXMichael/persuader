@@ -1,0 +1,15 @@
+{
+  "name": "redact-secrets",
+  "version": "1.0.0",
+  "description": "Replaces keys, tokens and passwords in the results of tools before the model sees them. It knows common forms, not every secret, and does not look at the files you add to the chat.",
+  "author": "persuader",
+  "requires": "Node.js 18 or later",
+  "hooks": {
+    "after_tool": [
+      {
+        "command": "node",
+        "args": ["${PERSUADER_EXTENSION_DIR}/redact.js"]
+      }
+    ]
+  }
+}

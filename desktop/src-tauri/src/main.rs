@@ -7,9 +7,14 @@
 
 mod agent;
 mod config;
+mod extensions;
 mod library;
 mod llm;
+mod review;
 mod settings;
+mod terminal;
+mod usage;
+mod worktrees;
 
 /// Keeps the window on the app's own pages. Model output can contain links;
 /// a foreign page must never load where the app's commands are available.
@@ -36,6 +41,7 @@ fn main() {
         .manage(agent::AgentState::default())
         .manage(library::Metadata::default())
         .manage(settings::Writing::default())
+        .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             agent::add_files,
             agent::answer_permission,
@@ -50,11 +56,18 @@ fn main() {
             agent::send_prompt,
             agent::set_mode,
             agent::set_model,
+            agent::set_profile,
             agent::start_agent,
             agent::stop_agent,
+            agent::stop_agents,
             agent::undo_change,
             config::load_config,
             config::save_config,
+            extensions::allow_extension,
+            extensions::install_extension,
+            extensions::list_extensions,
+            extensions::remove_extension,
+            extensions::turn_off_extension,
             library::delete_model,
             library::delete_profile,
             library::library_models,
@@ -63,8 +76,20 @@ fn main() {
             library::save_profile,
             llm::list_models,
             llm::list_providers,
+            review::review_message,
             settings::change_settings,
-            settings::load_settings
+            settings::load_settings,
+            terminal::acknowledge_terminal,
+            terminal::close_terminal,
+            terminal::open_terminal,
+            terminal::resize_terminal,
+            terminal::write_terminal,
+            usage::usage_overview,
+            worktrees::create_worktree,
+            worktrees::list_worktrees,
+            worktrees::merge_worktree,
+            worktrees::remove_worktree,
+            worktrees::worktree_state
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

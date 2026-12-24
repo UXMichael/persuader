@@ -94,6 +94,28 @@ body {
   white-space: nowrap;
 }
 
+/* The project gets a row of its own before the pages and it get too narrow. */
+@media (max-width: 1080px) {
+  .g-nav {
+    flex-wrap: wrap;
+    row-gap: 0;
+    height: auto;
+  }
+
+  .g-nav__links {
+    height: 56px;
+  }
+
+  .project {
+    flex: 1 1 100%;
+    padding: var(--space-2) 0;
+  }
+
+  .project-path {
+    margin-right: auto;
+  }
+}
+
 .agent {
   flex: none;
   padding: var(--space-2) var(--space-5);
@@ -104,8 +126,8 @@ body {
   min-height: 32px;
 }
 
-.agent > .row > button:last-child {
-  margin-left: auto;
+.agent > .row > [role="status"] {
+  margin-right: auto;
 }
 
 .agent details {
@@ -114,6 +136,67 @@ body {
 
 .agent pre {
   max-height: 200px;
+}
+
+/* Tasks next to each other, one in front */
+
+.workspace,
+.workspace-main,
+.task:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace-main,
+.task:not([hidden]) {
+  flex-direction: column;
+}
+
+/* The terminal keeps its height and the chat gives way. */
+.terminal > .g-bottompanel__body {
+  overflow: hidden;
+}
+
+/* The settings and models take the room below the agent. */
+.task:not(:has(> :is(.chat, main):not([hidden]))) {
+  flex: none;
+}
+
+.worktree-state {
+  min-width: 0;
+  margin-right: auto;
+}
+
+.worktree-state > .origin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.worktree > .g-notice {
+  margin-top: var(--space-2);
+}
+
+.new-task form {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.new-task legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font: 600 14px/20px var(--font-text);
+}
+
+.new-task fieldset > * + * {
+  margin-top: 0;
+}
+
+/* Below the text of its option, not below the circle. */
+.new-task .description {
+  margin: 0 0 var(--space-3) 24px;
 }
 
 /* Chat */
@@ -142,6 +225,10 @@ body {
 .composer > * {
   max-width: 760px;
   margin: 0 auto var(--space-4);
+}
+
+.approval > * {
+  width: 100%;
 }
 
 .messages > .g-message {
@@ -187,23 +274,62 @@ body {
   background: var(--surface);
 }
 
-.approval > *,
+.approval > * {
+  margin-bottom: 0;
+}
+
+/* The steps belong to the composer but stay while a question takes its place. */
+.todos {
+  flex: none;
+  padding: var(--space-3) var(--space-5) 0;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.todos > * {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.todos + .composer {
+  padding-top: var(--space-3);
+  border-top: 0;
+}
+
 .composer > * {
   margin-bottom: var(--space-3);
 }
 
-.approval > :last-child,
+.review > p {
+  margin: 0;
+}
+
+.review > ul {
+  max-height: 160px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.review .g-files__name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.review .g-btn {
+  margin-left: auto;
+}
+
 .composer > :last-child {
   margin-bottom: 0;
 }
 
-.approval h3 {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.approval pre {
-  max-height: 30vh;
+/* A long name or a narrow window takes a second line. */
+.composer > .row {
+  flex-wrap: wrap;
 }
 
 .mode {
@@ -211,11 +337,12 @@ body {
 }
 
 .mode > .g-select {
+  max-width: 200px;
   font-weight: 400;
 }
 
 .model-picker {
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
   max-width: 420px;
 }
@@ -227,6 +354,18 @@ body {
 .model-picker > .g-typeahead {
   flex: 1;
   min-width: 0;
+}
+
+.usage {
+  color: var(--ink-muted);
+  font: 450 12.5px/18px var(--font-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
 }
 
 .composer .send {
@@ -368,6 +507,7 @@ body {
 }
 
 .targets legend {
+  padding: 0;
   margin-bottom: var(--space-2);
   font: 600 14px/20px var(--font-text);
 }
@@ -586,6 +726,10 @@ fieldset:disabled {
   overflow-wrap: anywhere;
 }
 
+.g-rules + .add {
+  margin-top: var(--space-3);
+}
+
 .entries {
   display: grid;
   justify-items: start;
@@ -699,4 +843,85 @@ footer {
 .library-form {
   display: grid;
   gap: var(--space-4);
+}
+
+/* Usage */
+
+.usage-view > * {
+  max-width: 1040px;
+}
+
+.usage-view > .g-panel {
+  margin-bottom: var(--space-4);
+}
+
+.usage-filters {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  margin-bottom: var(--space-4);
+}
+
+.usage-filters > label {
+  min-width: 0;
+  font-weight: 600;
+}
+
+.usage-filters .g-select {
+  min-width: 0;
+  max-width: 420px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.usage-view .g-bars {
+  margin: var(--space-5) 0 var(--space-4);
+}
+
+.usage-table {
+  overflow-x: auto;
+}
+
+.usage-name {
+  overflow-wrap: anywhere;
+}
+
+.extensions > * {
+  max-width: 1040px;
+}
+
+.extensions > :is(.g-panel, .g-notice) {
+  margin-bottom: var(--space-4);
+}
+
+.extension-contents {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.extension-contents > dt {
+  font-weight: 600;
+}
+
+.extension-contents > dd {
+  min-width: 0;
+  margin: 0 0 var(--space-3);
+}
+
+.extension-contents > dd:last-child {
+  margin-bottom: 0;
+}
+
+.extension-contents dd > .g-btn {
+  margin-left: calc(-1 * var(--space-3));
+}
+
+.extension-source > .g-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.extension-source > .g-btn {
+  flex: none;
 }

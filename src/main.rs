@@ -2,12 +2,14 @@ mod acp;
 mod cli;
 mod coders;
 mod context;
+mod extensions;
 mod gui;
 #[cfg(test)]
 mod live_tests;
 mod llm;
 mod lsp;
 mod mcp;
+mod profiles;
 mod prompts;
 mod repo;
 mod team;
@@ -128,6 +130,21 @@ fn setup_skills(args: &Args, coder: &mut Coder) {
     }
 }
 
+/// Gives `coder` what the allowed extensions contain. After
+/// [`setup_skills`], whose skills win.
+async fn setup_extensions(
+    args: &Args,
+    coder: &mut Coder,
+    allowed: &[persuader_extensions::Extension],
+    notify: &dyn Fn(&str),
+) -> Vec<String> {
+    let connecting = extensions::Connecting {
+        timeout: args.mcp.then(|| mcp_timeout(args)),
+        notify,
+    };
+    extensions::apply(coder, allowed, connecting).await
+}
+
 /// Sets up the language servers for `coder` (they start on first use).
 fn setup_lsp(args: &Args, coder: &mut Coder, warn: &dyn Fn(&str)) {
     if !args.lsp {
@@ -175,9 +192,40 @@ fn configure_coder(coder: &mut Coder, args: &Args) {
     coder.test_cmd = args.test_cmd.clone();
     coder.chat_mode = args.chat_mode.clone();
     coder.agent_tools = args.agent_tools;
+    coder.tools.approvals = Arc::clone(&args.approvals);
     coder.max_tool_calls = args.max_tool_calls;
     coder.compaction_threshold = args.context_compaction_threshold;
     coder.tool_offload_tokens = args.tool_offload_tokens;
+}
+
+/// Gives `coder` the agent profiles and applies the one to start with. Not for
+/// team members, whose model and instructions come from the team.
+fn setup_profiles(coder: &mut Coder, args: &Args) -> Result<()> {
+    let base = profiles::Base {
+        model: args.base_model.as_deref().unwrap_or(&args.model),
+        mode: args.base_mode.as_deref().unwrap_or(&args.chat_mode),
+        rules: &args.approvals,
+    };
+    profiles::setup(coder, &args.profiles, &base)
+}
+
+/// Where the usage of all requests is written down (see [`llm::usage`]).
+fn usage_dir() -> Option<PathBuf> {
+    Some(context::embeddings::state_dir()?.join("usage"))
+}
+
+/// Shows what the answer and the session used, like aider.
+fn show_usage(coder: &Coder, io: &InputOutput) {
+    use llm::usage::{cost_text, tokens_text};
+    let (answer, session) = (coder.usage.answer(), coder.usage.session());
+    if answer.requests == 0 {
+        return;
+    }
+    let mut text = format!("Tokens: {}.", tokens_text(&answer));
+    if let (Some(answer), Some(session)) = (cost_text(&answer), cost_text(&session)) {
+        text.push_str(&format!(" Cost: {answer} message, {session} session."));
+    }
+    io.tool_output(&text);
 }
 
 /// Sets up the memory and the semantic search (sharing one embedding model)
@@ -298,12 +346,19 @@ async fn run() -> Result<()> {
             .as_ref()
             .map(|repo| repo.root.clone())
             .or_else(|| GitRepo::discover(&root).map(|repo| repo.root));
-        let dirs = prompts::prompt_dirs(
+        // Those of extensions come first, so that the user's own ones win.
+        let mut dirs: Vec<PathBuf> = args
+            .installed_extensions
+            .active()
+            .filter(|extension| !extension.prompts.is_empty())
+            .map(|extension| extension.dir.join("prompts"))
+            .collect();
+        dirs.extend(prompts::prompt_dirs(
             user_dir.as_deref(),
             &root,
             git_root.as_deref(),
             args.prompts_dir.as_deref().map(Path::new),
-        );
+        ));
         prompts::read_overrides(&dirs)
     };
     prompts::init(&prompt_overrides);
@@ -455,8 +510,12 @@ async fn run() -> Result<()> {
         repo,
     );
     configure_coder(&mut coder, &args);
+    setup_profiles(&mut coder, &args)?;
     // Terminal mode only (ACP configures its own coders); the spinner draws on stderr.
     coder.spinner = std::io::stderr().is_terminal();
+    if let Some(dir) = usage_dir() {
+        coder.usage.set_log(llm::usage::UsageLog::new(dir, &root, None));
+    }
     let brave = Arc::new(AtomicBool::new(args.brave));
     coder.tools.approver = Box::new(ConsoleToolApprover {
         yes_always: args.yes_always,
@@ -496,24 +555,25 @@ async fn run() -> Result<()> {
     setup_lsp(&args, &mut coder, &|warning| io.tool_warning(warning));
     setup_memory(&args, &mut coder);
     setup_skills(&args, &mut coder);
+    let allowed: Vec<_> = args.installed_extensions.active().cloned().collect();
+    for warning in setup_extensions(&args, &mut coder, &allowed, &notify).await {
+        io.tool_warning(&warning);
+    }
     for file in &args.files {
         coder.add_file(file, false);
     }
     for file in &args.read {
         coder.add_file(file, true);
     }
-    if let Some(team) = &team {
-        team::setup(
-            &mut coder,
-            team,
-            &team::Defaults {
-                args: &args,
-                llm: &llm_config,
-                probe_context_window: true,
-                backend: &crate::team::provider_backend,
-            },
-        )
-        .await;
+    let defaults = team::Defaults {
+        args: &args,
+        llm: &llm_config,
+        probe_context_window: true,
+        backend: &crate::team::provider_backend,
+    };
+    match &team {
+        Some(team) => team::setup(&mut coder, team, &defaults).await,
+        None => team::setup_subagents(&mut coder, &defaults),
     }
 
     if let Some(message) = args.message {
@@ -527,6 +587,9 @@ async fn run() -> Result<()> {
         "persuader | model: {} | edit format: {}",
         coder.model.name, coder.model.edit_format
     ));
+    if let Some(profile) = coder.profiles.name() {
+        io.tool_output(&format!("Agent profile: {profile}"));
+    }
     if let Some(repo) = &coder.repo {
         io.tool_output(&format!("Git repository: {}", repo.root.display()));
     } else {
@@ -541,6 +604,10 @@ async fn run() -> Result<()> {
             io.tool_output(&format!("Skills available: {count} (/skills lists them)"));
         }
     }
+    if !allowed.is_empty() {
+        let names: Vec<&str> = allowed.iter().map(|extension| extension.name()).collect();
+        io.tool_output(&format!("Extensions: {}", names.join(", ")));
+    }
     if let Some(lsp) = &coder.lsp {
         io.tool_output(&format!("Language servers: {}", lsp.server_names()));
     }
@@ -551,6 +618,9 @@ async fn run() -> Result<()> {
             coder.model.name,
             link.describe()
         ));
+    }
+    if let (Some(link), None) = (&coder.tools.team, &team) {
+        io.tool_output(&format!("Subagents: {}", link.describe()));
     }
     if brave.load(Ordering::Relaxed) {
         io.tool_warning("Brave mode is on: tool calls run without confirmation.");
@@ -583,6 +653,7 @@ async fn run() -> Result<()> {
             continue;
         }
         io.log_chat("user", line)?;
+        coder.usage.start_answer();
         if let Err(error) = coder.summarize_history().await {
             io.tool_warning(&format!(
                 "Could not summarize the chat history: {}",
@@ -604,6 +675,7 @@ async fn run() -> Result<()> {
             }
             Err(error) => io.tool_error(&describe_send_error(error, &coder, api_key_configured)),
         }
+        show_usage(&coder, &io);
     }
     shutdown_mcp(&mut coder).await;
     io.save_history();
@@ -626,7 +698,9 @@ async fn run_message(
         Ok(response) => {
             io.log_chat("assistant", &response)?;
             display_response(&response, coder.stream, io);
-            follow_up_after_response(&response, &response_mode, coder, io).await
+            follow_up_after_response(&response, &response_mode, coder, io).await?;
+            show_usage(coder, io);
+            Ok(())
         }
         Err(error) => Err(anyhow!(
             "{}",

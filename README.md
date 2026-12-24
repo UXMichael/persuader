@@ -125,6 +125,9 @@ merged key by key. The precedence is command-line options, environment variables
 user default config. Unsupported keys are ignored and are listed when verbose output is enabled.
 TOML configs from earlier versions (`.persuader.conf.toml` in 0.5.3, `.persuader.toml` before) are
 still read wherever no `.persuader.conf.json` exists, and `--config` accepts a `*.toml` file.
+In a linked Git worktree (`git worktree add`) that does not have the project config, persuader uses the one
+of the main checkout. The same goes for `.persuader/memory/`, `.persuader/docs/`, `.persuader/prompts/` and
+`.persuader.model.metadata.json`, so notes that are not committed outlive the worktree.
 Saving settings in the desktop app writes all values of such a file to a new `.persuader.conf.json`
 next to it; the TOML file stays but is no longer read.
 
@@ -301,6 +304,24 @@ JSON with comments:
 - `models` describes models that the metadata below does not know, or corrects it: `context_window` and
   `max_output_tokens` in tokens, `input_price` and `output_price` in USD per million tokens.
 
+### Tokens and costs
+
+After each answer persuader shows the tokens and the estimated costs of the answer and the session, the
+[desktop app](desktop/README.md) below the answer and below the message field. Counted are all requests:
+also commit messages, summaries of the history and the members of a team.
+
+- The prices come from the model library, else from the model metadata below, including those for cached
+  input and long requests. The provider's prices are not used for a server with its own `base_url` or
+  `api-base`; enter the price of such a model in the library, or under its full name in a metadata
+  file. The `claude-cli` models belong to your subscription and have no price.
+- Costs are left out when no price is known. If it is missing for some requests, the text says so.
+- When the server does not report tokens, they are estimated ("about"). Requests that fail or are
+  cancelled are not counted.
+- Every request is written down in `~/.persuader/usage/<year>-<month>.jsonl` (`PERSUADER_STATE_DIR`), one
+  JSON object per line: time (UTC), project folder (for a Git worktree that of its main checkout), session,
+  model, tokens and costs in USD, nothing of the conversation. The
+  desktop app sums them up by day, model and project on the page *Usage*. The files stay on your computer; you can delete them at any time.
+
 ### Model metadata and context window
 
 Like aider, persuader reads model metadata (context window, output limits, prices) from LiteLLM's
@@ -422,22 +443,110 @@ terminal, in the desktop app and in editors:
 | `read_file`   | reads a file of the project, or a range of its lines                | only for private files |
 | `find_files`  | lists files by glob, e.g. `src/**/*.ts`                             | no                   |
 | `search_text` | searches the project's files with a regular expression              | no                   |
+| `edit_file`   | replaces text in a file of the project                              | yes                  |
+| `write_file`  | creates a file of the project or replaces its content               | yes                  |
 | `run_command` | runs a shell command in the project folder, e.g. a build or test    | **always**           |
 | `fetch_url`   | reads a web page (as Markdown) or a text file from the web          | yes                  |
+| `update_todos` | shows you the steps of a longer task and how far it is             | no                   |
 
 - The file tools never leave the project folder, not through symlinks either. Files that Git
   ignores, `.env` files and `.git` count as private: finding and searching skip them, and reading
   one asks.
-- `run_command` asks for every single command, also with `--yes-always true` and in brave mode. It
+- `run_command` asks for every single command, also with `--yes-always true` and in brave mode,
+  unless one of your [own patterns](#approvals) allows it. It
   uses `bash` (or `sh`) on Linux and macOS and PowerShell on Windows. Commands get no input and
   are stopped with everything they started after 120 seconds, unless the model asks for more time
   (at most 30 minutes). What a command changes is not committed and cannot be undone with `/undo`.
 - `fetch_url` asks like an MCP tool, so `--yes-always` and brave mode cover it. *Always allow* in an
   editor applies to one server; a redirect to another server asks again.
-- Edits are still made with the [edit format](#edit-formats) of the model. A file the model has read
-  does not have to be added to the chat first.
+- `edit_file` and `write_file` show the change before they write it, and are only offered in code
+  mode. The edits of one answer are one commit and one step for `/undo`. They never change `.git`,
+  and a file that Git ignores is not committed. The model can still make edits in its reply with its
+  [edit format](#edit-formats), which do not ask. A file the model has read does not have to be added
+  to the chat first.
+- `update_todos` keeps one list per chat: above the message field in the desktop app, as the agent's
+  plan in editors and as lines in the terminal. Steps that are still open are part of the next request.
+  The list goes away with the first message after its last step, and with `/clear`. The model decides
+  when a task is worth a list; with `"update_todos": "never"` in the [approvals](#approvals) it makes none.
 - `"agent-tools": false` (or `--agent-tools false`) turns these tools off, for example for a small
   local model that gets confused by them.
+
+### Approvals
+
+The config section `approvals` sets for each tool whether it asks. In the desktop app it is the page
+*Tools and approvals*.
+
+```jsonc
+"approvals": {
+    "tools": {
+        "edit_file": "always",          // runs without a question
+        "edit_file migrations/*": "ask", // but not for these files
+        "fetch_url docs.rs": "always",  // one server
+        "idea/*": "never"               // the tools of an MCP server
+    },
+    "allow_commands": ["cargo test *", "git status"],
+    "deny_commands": ["git push *"]
+}
+```
+
+- `always` runs the tool, `ask` asks, also with `--yes-always` and in brave mode, and `never` does not
+  offer the tool to the model. Tools without a rule behave as in the table above.
+- `*` stands for any characters. MCP tools are named `<server>/<tool>`. The most specific rule wins.
+- Private files, and files that steer the agent (`.persuader/`, `.claude/`, `.mcp.json`, project
+  configs, `AGENTS.md`, `CLAUDE.md`, `CONVENTIONS.md`), ask in spite of `always`.
+- `run_command` cannot be set to `always`. List the commands in `allow_commands`: `cargo test *`
+  covers `cargo test` with any arguments. Each part of a line such as `cargo build && cargo test`
+  needs a pattern, and lines with variables, redirects (other than `2>&1`) or nested commands always
+  ask. A pattern trusts the program with everything it can do: `git *` or `find *` can also run other
+  programs or delete files.
+- `deny_commands` wins over everything else. It prevents mistakes and is no protection against a
+  command that hides what it does.
+- The config of a project can come from someone else, so it can only make the rules stricter:
+  `always` and `allow_commands` count only in the user config or a file named with `--config`.
+
+## Agent profiles
+
+A profile bundles a model, a chat mode, instructions and rules about tools under a name. Everything it
+leaves out is as without a profile. In the desktop app the profiles are on the page *Agent profiles*.
+
+```jsonc
+"agent-profile": "careful",             // what a chat starts with; default: none
+"profiles": {
+    "careful": {
+        "description": "Asks before every edit",
+        "approvals": { "tools": { "edit_file": "ask", "write_file": "ask" } }
+    },
+    "reviewer": {
+        "description": "Reviews changes for bugs and missing tests",
+        "prompt": "You review code. Name the file and line of every finding.",
+        "model": "anthropic/claude-opus-4-7",
+        "mode": "ask",
+        "approvals": { "tools": { "*": "never", "read_file": "always", "search_text": "always" } },
+        "subagent": true
+    }
+}
+```
+
+- Choose a profile for the open chat with `/profile reviewer` (`/profile none` for none), in the chat of
+  the desktop app or in an editor that supports session config options. A stored chat keeps its profile.
+- The model and the mode of the start profile win over `model` and `chat-mode` in the config files, and
+  `--model` and `--chat-mode` win over the profile. You can still change both in the chat.
+- `prompt` is added to the system prompt; it does not replace it.
+- `approvals` has the form of the [section of the config](#approvals) and comes on top of it. `"*":
+  "never"` with rules for single tools gives the profile only these tools.
+- Only the mode `ask` makes sure that a profile edits nothing. The rules about `edit_file` and
+  `write_file` do not cover edits the model writes in its answer.
+- The config of a project can add profiles and name the one to start with, but like everywhere it can
+  only make the rules stricter: `always` and `allow_commands` in its profiles have no effect. If it
+  names a profile of your own config, that profile's stricter rules hold at once, and what it allows
+  only after you have chosen it yourself.
+
+**Subagents:** with `"subagent": true` the model can hand a task to the profile, for example a review or
+a search through many files, and gets only the result. A subagent has its own chat history and
+context window, and uses the model of the chat if the profile names none. It works with the rules of
+its profile, asks you like the chat does, and edits files only if both its own mode and that of the
+chat are `code`. The rules of a subagent that only a project defines come on top of those of the chat.
+In [team mode](#team-mode) the members of the team take the place of the subagents.
 
 ## Custom prompts
 
@@ -471,7 +580,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
 (`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{skills}` (`SKILLS_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
-(`TEAM_LEAD`, `TEAM_MEMBER`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
+(`TEAM_LEAD`, `TEAM_MEMBER`, `SUBAGENT`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
 (`EDITS_APPLIED_BEFORE_TOOLS`, `UNDONE`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
@@ -487,9 +596,11 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
 | `RUN_OUTPUT`, `ADDED_FILES`, `UNDONE`                  | command output, `/add` and `/undo` messages       |
 | `AGENT_TOOLS`                                          | how to use the [agent tools](#agent-tools)        |
+| `OPEN_TODOS`                                           | reminder of the steps that are still open         |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
+| `SUBAGENT`                                             | role of an [agent profile](#agent-profiles) that works as a subagent |
 | `EDITS_APPLIED_BEFORE_TOOLS`, `EDITS_FAILED_BEFORE_TOOLS` | note to the model when a reply with tool calls also held edits |
 
 ## MCP tools
@@ -821,6 +932,112 @@ name clash the personal skill wins, then the nearest one.
 
 `"claude-skills": false` and `"claude-mcp": false` turn them off.
 
+## Extensions
+
+An extension is a folder that bundles MCP servers, skills, slash commands, agent profiles, prompts and hooks,
+so that they are installed, allowed and switched off together. It is in `extensions/` next to the user config
+(for all projects) or in `.persuader/extensions/` of a project, where you can commit it for everyone.
+
+```
+my-kit/
+  extension.json            manifest, the only file that is required
+  commands/<name>.md        slash command /<name>: a text for the model
+  skills/<name>/SKILL.md    skill, as in Claude Code
+  prompts/                  replaces built-in prompts, see "Custom prompts"
+```
+
+```jsonc
+// extension.json
+{
+    "name": "my-kit",                       // lower case letters, digits, hyphens
+    "version": "1.0.0",
+    "description": "Tools for our database",
+    "homepage": "https://example.com",      // optional, also "author"
+    "requires": "Node.js 20",               // optional, shown to the user
+    "mcp_servers": {                        // as in the config
+        "db": { "command": "node", "args": ["${PERSUADER_EXTENSION_DIR}/server.js"], "env": { "KEY": "${DB_KEY}" } }
+    },
+    "profiles": {                           // as in the config
+        "dba": { "prompt": "You review SQL.", "mode": "ask", "subagent": true }
+    },
+    "hooks": {                              // programs that check tool calls, see below
+        "before_tool": [
+            { "tools": ["edit_file", "write_file"], "command": "node", "args": ["${PERSUADER_EXTENSION_DIR}/guard.js"] }
+        ]
+    }
+}
+```
+
+- **Nothing works before you allow it.** persuader shows what a new extension contains and asks: in the
+  terminal when it starts, in editors and the desktop app with the first message. `--yes-always` and brave
+  mode do not answer this question, and without a terminal only extensions you have allowed are used. The
+  answer holds for exactly these files: when one of them changes, persuader asks again. The choices are in
+  `~/.persuader/extension-choices.json`, outside of the project.
+- **`/extensions`** lists them. `/extensions catalog` shows those that come with persuader (code review,
+  tests, release notes, a browser with Playwright, documentation with Context7, and two with hooks:
+  `protected-paths` keeps files from being changed, `redact-secrets` hides keys in results), and
+  `/extensions install [--project] <source>` installs one from the catalog, a folder or a Git repository
+  (`https://example.com/tools.git#folder/in/it`). Then `/extensions enable <name>` allows it, `disable`
+  switches it off, `show` tells what it contains and `remove` deletes it. Changes apply to new sessions. The
+  desktop app has a page for all of this.
+- **Tool calls still ask.** Allowing an extension starts its servers, it does not approve their tools. The
+  servers are named `<extension>-<server>`, which is also the name for rules in `approvals`
+  (`"my-kit-db/*": "always"`). Its profiles can only make your rules stricter.
+- **Your own things win** over those of the same name in an extension: persuader's commands, your skills and
+  those of the project, profiles of the config, and prompt files.
+- `${VAR}` and `${VAR:-default}` are replaced in the definitions of servers. Servers run in the project, with
+  `PERSUADER_EXTENSION_DIR` (its own folder), `PERSUADER_EXTENSION_DATA` (a folder for files it writes; in its
+  own folder they would count as a change) and `PERSUADER_PROJECT_DIR`. In commands `$ARGUMENTS`, `$0` and
+  the front matter `description` and `argument-hint` work as in skills.
+- A program that a server downloads, for example with `npx`, is not part of the checked files. Pin its
+  version.
+- Extensions of other programs, such as aider-desk, do not work here.
+
+`"extensions": false` turns all of them off.
+
+### Hooks
+
+A hook is a program that persuader starts before (`before_tool`) or after (`after_tool`) each tool call of the
+agent, also of subagents and team members. It can stop a call, change its arguments, or change and withhold
+its result.
+
+| Key       | Meaning                                                                                       |
+|-----------|-----------------------------------------------------------------------------------------------|
+| `tools`   | Names as in `approvals` (`edit_file`, `my-kit-db/*`); without it all tools                    |
+| `command` | The program. It is started without a shell and runs in the project                            |
+| `args`    | Its arguments; `${VAR}` works as for servers, and the same `PERSUADER_...` variables are set  |
+| `env`     | More environment variables                                                                    |
+| `timeout` | Seconds, 1 to 600 (default 10)                                                                |
+
+It gets one JSON object on its standard input:
+
+```json
+{ "event": "before_tool", "tool": "edit_file", "arguments": { "path": "a.txt" }, "project_dir": "/repo" }
+```
+
+`after_tool` also has `result`, the text for the model. The program ends with exit code 0 and writes nothing if
+all is well, or one JSON object to its standard output:
+
+| Answer                      | Effect                                                             |
+|-----------------------------|--------------------------------------------------------------------|
+| `{"block": "reason"}`       | The call does not run, or its result is withheld                   |
+| `{"arguments": { ... }}`    | `before_tool`: the call runs with these arguments instead          |
+| `{"result": "text"}`        | `after_tool`: the model and you see this result instead            |
+
+Exit code 2 blocks as well, with the error output as the reason.
+
+- **A hook never approves a call.** It runs before your rules and before the question, which then shows the
+  changed call.
+- **When a hook fails, the call is blocked:** if the program is missing, too slow, ends with another exit code
+  or gives an answer that persuader does not understand.
+- Edits that the model writes in its reply count as calls of `write_file` with the whole new content for
+  `before_tool`. A guard for files must therefore name `write_file`. There is no `after_tool` for them.
+- `after_tool` also runs when the call was declined or failed. Files in the chat, the repository map and
+  commands you run yourself do not pass through hooks.
+- The files of the extension are compared before every run. When they have changed since you allowed it, the
+  hook does not run and its calls are blocked until you have looked at them in a new session.
+- When a hook changes files itself, `/undo` does not know about it.
+
 ## Semantic search and documents
 
 The repository map ranks code by the names a message mentions. A question such as "where are
@@ -875,9 +1092,11 @@ search as a tool only.
 | `/ask`, `/code`, `/architect` | Switch the chat mode                                                |
 | `/chat-mode [mode]`           | Show or set the chat mode                                           |
 | `/model [name]`               | Show or switch the main model                                       |
+| `/profile [name\|none]`       | Show or choose the [agent profile](#agent-profiles)                 |
 | `/map`, `/map-refresh`        | Print the repository map                                            |
 | `/mcp [reset]`                | List connected MCP servers and their tools; `reset` forgets the choices about `.mcp.json` |
-| `/skills`                     | List Claude's skills of the project and your personal ones          |
+| `/skills`                     | List the skills of the project, your personal ones and those of extensions|
+| `/extensions [command]`       | List, install, allow, switch off or remove [extensions](#extensions)|
 | `/<skill> [arguments]`        | Use a skill                                                         |
 | `/brave [on\|off]`            | Toggle brave mode (tool calls run without confirmation)             |
 | `/lsp`                        | Show the installed and running language servers                     |
@@ -948,6 +1167,7 @@ How it behaves:
 - The model of a chat can be changed in editors that support session config options; offered are
   the configured model and the models described in the
   [model library](#model-library-provider-profiles-own-models-and-prices). The choice lasts for that chat and changes no config file.
+- [Agent profiles](#agent-profiles) from the config are a session config option, too.
 - In [team mode](#team-mode) every session gets its own team. The members' work shows up as the
   agent's thoughts, and their tool calls ask for approval in the editor like the lead's.
 - Clients can list, add, protect and drop the files in the chat with the extension methods
@@ -959,6 +1179,10 @@ How it behaves:
   can list, continue and delete them. A continued session has its messages, mode and files again, but
   not its undo steps, "Always allow" decisions or the team members' memory of it. The files hold the
   whole conversation including diffs; the latest 100 sessions are kept, of long ones the last 4 MB.
+- Editors that support it (`usage_update`) show how full the context window is and what the session has
+  cost. The [tokens and costs](#tokens-and-costs) of an answer and the session follow each answer in
+  `_meta.persuader.usage` of a `session_info_update`.
+- The steps of `update_todos` arrive as `plan` updates.
 - stdout is reserved for the protocol; warnings go to stderr, which editors show in their agent
   logs. Suggested shell commands and `--auto-test` are not available in ACP mode.
 - [Slash commands](#in-chat-commands) are offered to the editor, except those that need a terminal:
@@ -1057,6 +1281,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--init-prompts`                           | –                                           | write built-in prompts to edit |
 | `--edit-format <FMT>`                      | `PERSUADER_EDIT_FORMAT`                     | per model                      |
 | `--chat-mode <MODE>`                       | `PERSUADER_CHAT_MODE`                       | `code`                         |
+| `--agent-profile <NAME>`                   | `PERSUADER_AGENT_PROFILE`                   | `none` (see Agent profiles)    |
 | `--auto-commits <BOOL>`                    | `PERSUADER_AUTO_COMMITS`                    | `true`                         |
 | `--dirty-commits <BOOL>`                   | `PERSUADER_DIRTY_COMMITS`                   | `false`                        |
 | `--dry-run <BOOL>`                         | `PERSUADER_DRY_RUN`                         | `false`                        |
@@ -1102,6 +1327,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--memory-embedding-model <MODEL>`         | `PERSUADER_MEMORY_EMBEDDING_MODEL`          | `ParaphraseMLMiniLML12V2Q`     |
 | `--claude-skills <BOOL>`                   | `PERSUADER_CLAUDE_SKILLS`                   | `true`                         |
 | `--claude-mcp <BOOL>`                      | `PERSUADER_CLAUDE_MCP`                      | `true`                         |
+| `--extensions <BOOL>`                      | `PERSUADER_EXTENSIONS`                      | `true`                         |
 | `--rag <BOOL>`                             | `PERSUADER_RAG`                             | `true`                         |
 | `--rag-context-tokens <N>`                 | `PERSUADER_RAG_CONTEXT_TOKENS`              | `1024` (`0`: tool only)        |
 | `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |
@@ -1125,6 +1351,7 @@ accepted but does not currently alter behavior. Run `persuader --help` for the f
 - Memory notes in `.persuader/memory/` (project) and `memory/` next to the user config, see Memory.
 - Documents you add with `/docs add` in `.persuader/docs/` (project) and `docs/` next to the user
   config (global), and the vectors of the semantic search in `~/.persuader/rag/`.
+- The tokens and costs of all requests in `~/.persuader/usage/`, see [Tokens and costs](#tokens-and-costs).
 - The model library `models.json` next to the user config, only when you save a profile or model in the
   desktop app, which also keeps its own settings there (`gui.json`).
 - The LiteLLM model metadata cache in `caches/` next to the user config.
@@ -1170,10 +1397,11 @@ src/
     models.rs      model aliases and per-model settings
     model_info.rs  model metadata (context windows) from litellm and providers
     claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)
-  team/            team mode: config, team lead and members, the `team_ask` tool
+  team/            team mode and subagents: config, lead and members, the `team_ask` tool
   tools/           Toolbox: one entry point to offer and run tools, approval policy
     builtin/       built-in tools (read_offloaded_context, memory_read/search, semantic_search,
-                   lsp_*, read_file, find_files, search_text, run_command, fetch_url)
+                   lsp_*, read_file, find_files, search_text, run_command, fetch_url,
+                   update_todos)
   lsp/             language servers: client (JSON-RPC over stdio), server list/config, diagnostics
   mcp/             MCP server config and connection manager (external tool provider)
     sap_adt/       integrated SAP ADT MCP server: ADT HTTP client, ABAP tools
@@ -1191,6 +1419,7 @@ src/
     map.rs         tree-sitter / regex tag extraction and PageRank repo map
     map/abap.rs    ABAP definitions for the repo map (statement scanner)
   coders/          Coder loop and the diff / whole / udiff edit formats
+  profiles.rs      agent profiles: model, mode, instructions and rules under a name
   prompts.rs       prompt loading: built-in defaults and user prompt files
   prompts/         built-in prompt texts (*.txt), examples in prompts/examples/
   utils.rs         helpers

@@ -198,7 +198,9 @@ mod tests {
             memory: Some(&store),
             rag: None,
             agent_tools: false,
+            can_edit: false,
             skills: None,
+            todos: None,
         };
         assert!(ReadMemory.available(&context));
         let saved = write(

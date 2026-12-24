@@ -11,16 +11,25 @@
 //! - **Agent tools** (`agent-tools`) are built in, too: they read and search
 //!   the project without approval, while running a command, fetching a web page
 //!   and reading a private file ask ([`builtin::Approval`]).
+//! - **Edits** (`edit_file`, `write_file`) are agent tools whose call the coder
+//!   carries out, because it keeps the undo steps and commits
+//!   ([`builtin::edit`]). They ask, too.
 //! - **Memory writes** (`memory_write`) are local but change what every later
 //!   session sees, so they need the approval of the [`ToolApprover`] too.
 //! - **External tools** come from a [`ToolExecutor`], normally the
 //!   [`McpManager`](crate::mcp::McpManager). Every call needs the approval of
 //!   the [`ToolApprover`].
+//!
+//! The user's rules ([`approvals`]) come before the approver: they can let a
+//! call run without a question or refuse it. Before all of this come the
+//! [`hooks`] of extensions, which can change or stop a call but not approve it.
 
+pub mod approvals;
 pub mod builtin;
+pub mod hooks;
 mod toolbox;
 
-pub use toolbox::Toolbox;
+pub use toolbox::{Decision, Toolbox};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -48,8 +57,12 @@ pub struct ToolContext<'a> {
     /// Whether the tools that read and search the project, run commands and
     /// fetch web pages are offered.
     pub agent_tools: bool,
+    /// Whether the agent may change files: not when it only answers or plans.
+    pub can_edit: bool,
     /// Claude's skills, in a persuader project.
     pub skills: Option<&'a SkillStore>,
+    /// The steps of the task shown to the user; `None` for team members.
+    pub todos: Option<&'a builtin::todo::TodoList>,
 }
 
 /// A provider of external tools, such as the connected MCP servers.
@@ -67,14 +80,35 @@ pub trait ToolExecutor: Send + Sync {
     async fn shutdown(&mut self) {}
 }
 
+/// A question to the user about a tool call.
+#[derive(Debug, Clone, Copy)]
+pub struct Question<'a> {
+    pub about: About<'a>,
+    /// The arguments of the call (JSON).
+    pub args: &'a str,
+    /// The user's rules want this question, so `--yes-always` and brave mode
+    /// do not answer it.
+    pub required: bool,
+}
+
+/// What the user decides about.
+#[derive(Debug, Clone, Copy)]
+pub enum About<'a> {
+    /// A tool call by its label, e.g. `server/tool` or `fetch_url docs.rs`. An
+    /// "Always allow" covers later calls with the same label.
+    Tool(&'a str),
+    /// A shell command. It is asked for every time, also when other tool calls
+    /// are approved automatically.
+    Command(&'a str),
+    /// A change of a file by a tool.
+    Edit(&'a builtin::edit::Edit),
+}
+
 /// Decides whether a tool call that needs approval may run. Asynchronous because the
 /// ACP approver asks the editor and waits for the user's answer.
 #[async_trait]
 pub trait ToolApprover: Send + Sync {
-    async fn approve(&self, server_tool: &str, args: &str) -> bool;
-    /// Asks before a shell command runs. It must ask for every command, also
-    /// when other tool calls are approved automatically.
-    async fn approve_command(&self, command: &str) -> bool;
+    async fn approve(&self, question: Question<'_>) -> bool;
 }
 
 /// Declines every tool call that needs approval.
@@ -82,11 +116,7 @@ pub struct DenyTools;
 
 #[async_trait]
 impl ToolApprover for DenyTools {
-    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
-        false
-    }
-
-    async fn approve_command(&self, _command: &str) -> bool {
+    async fn approve(&self, _question: Question<'_>) -> bool {
         false
     }
 }

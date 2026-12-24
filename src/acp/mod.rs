@@ -12,13 +12,17 @@
 //!   [`CoderObserver`]; warnings go to stderr, which editors keep in their
 //!   agent logs.
 //! - External (MCP) tool calls are approved in the editor through
-//!   `session/request_permission`, unless `--yes-always` or `--brave` is on.
+//!   `session/request_permission`, unless the user's rules (`approvals`),
+//!   `--yes-always` or `--brave` decide. The question carries the kind of the
+//!   call and, for an edit, its diff.
 //! - MCP servers the editor passes in `session/new` are connected in
 //!   addition to `[mcp_servers]` from the config (config entries win on a
 //!   name clash).
 //! - Servers of the project's `.mcp.json` that the user has not decided about
 //!   are asked for with the first prompt, because only then the client knows
 //!   the session. The team is set up after that, as it shares the tools.
+//! - Extensions that are new or have changed are asked for with the first prompt,
+//!   too ([`crate::extensions`]).
 //! - The chat modes `code`, `ask` and `architect` are offered as session
 //!   modes, the model and the mode as config options ([`options`]).
 //!   In architect mode the editor is asked whether the editor model
@@ -34,6 +38,11 @@
 //!   lead's `team_ask` call, so running tool calls are kept as a stack.
 //! - Sessions are stored and can be listed, reopened and deleted
 //!   ([`sessions`]).
+//! - After every request `usage_update` tells how full the context window is and
+//!   what the session has cost. What an answer used, and the tokens of the
+//!   session, follow the answer in the `_meta` of a `session_info_update`
+//!   (`persuader.usage`, see [`Usage`](crate::llm::usage::Usage)); stored sessions replay it.
+//! - The steps the agent keeps with `update_todos` arrive as `plan`.
 //! - What ACP lacks are extension methods named `_persuader/...`: [`files`],
 //!   [`undo`], [`knowledge`].
 
@@ -60,11 +69,16 @@ use crate::cli::commands::skill_message;
 use crate::cli::errors::describe_send_error;
 use crate::coders::{Coder, CoderObserver};
 use crate::llm::models::ModelSettings;
+use crate::llm::usage::{UsageLog, UsageMeter};
 use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::mcp::project::{Choice, FILE, ProjectMcp, ProjectServer};
 use crate::repo::GitRepo;
-use crate::tools::{TOOL_DECLINED, ToolApprover};
+use crate::tools::approvals::patterns_for;
+use crate::tools::builtin::edit;
+use crate::tools::builtin::todo::{Todo, TodoList};
+use crate::tools::{About, Question, TOOL_DECLINED, ToolApprover};
 use crate::utils::model_path;
+use persuader_extensions::{self as extension, Extension, Extensions};
 use persuader_models::library::Library;
 use rpc::{Connection, METHOD_NOT_FOUND, RESOURCE_NOT_FOUND, RpcError};
 use sessions::{Recorder, Store, Stored};
@@ -115,6 +129,14 @@ pub trait SessionFactory {
     fn project_mcp(&self, _cwd: &Path, _editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
         ProjectMcp::default()
     }
+    /// The extensions for a session in `cwd`.
+    fn extensions(&self, _cwd: &Path) -> Extensions {
+        Extensions::default()
+    }
+    /// Whether MCP servers are used at all.
+    fn uses_mcp(&self) -> bool {
+        true
+    }
     /// Limit for starting an MCP server.
     fn mcp_timeout(&self) -> Duration {
         Duration::from_secs(crate::MCP_TIMEOUT_SECS)
@@ -132,6 +154,10 @@ pub trait SessionFactory {
     }
     /// Where sessions are stored; `None` does not store them.
     fn sessions_dir(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Where the usage of all requests is written down; `None` does not.
+    fn usage_dir(&self) -> Option<PathBuf> {
         None
     }
 }
@@ -152,6 +178,7 @@ impl SessionFactory for AgentSetup {
             repo,
         );
         crate::configure_coder(&mut coder, args);
+        crate::setup_profiles(&mut coder, args)?;
         let servers = self.configured_servers(&editor_mcp_servers);
         crate::connect_mcp(
             args,
@@ -175,6 +202,11 @@ impl SessionFactory for AgentSetup {
         crate::setup_lsp(args, &mut coder, &|warning| eprintln!("Warning: {warning}"));
         crate::setup_memory(args, &mut coder);
         crate::setup_skills(args, &mut coder);
+        // Those the user has allowed before; `open_session` asks about the rest.
+        let allowed: Vec<_> = self.extensions(cwd).active().cloned().collect();
+        for warning in crate::setup_extensions(args, &mut coder, &allowed, &notify).await {
+            eprintln!("Warning: {warning}");
+        }
         for file in &args.files {
             coder.add_file(file, false);
         }
@@ -185,18 +217,15 @@ impl SessionFactory for AgentSetup {
     }
 
     async fn finish(&self, coder: &mut Coder) -> Result<()> {
-        if let Some(team) = &self.team {
-            crate::team::setup(
-                coder,
-                team,
-                &crate::team::Defaults {
-                    args: &self.args,
-                    llm: &self.llm_config,
-                    probe_context_window: true,
-                    backend: &crate::team::provider_backend,
-                },
-            )
-            .await;
+        let defaults = crate::team::Defaults {
+            args: &self.args,
+            llm: &self.llm_config,
+            probe_context_window: true,
+            backend: &crate::team::provider_backend,
+        };
+        match &self.team {
+            Some(team) => crate::team::setup(coder, team, &defaults).await,
+            None => crate::team::setup_subagents(coder, &defaults),
         }
         Ok(())
     }
@@ -205,6 +234,18 @@ impl SessionFactory for AgentSetup {
         let servers = self.configured_servers(editor_mcp_servers);
         // `create` has already warned about unreadable files.
         crate::project_mcp(&self.args, cwd, &servers, &|_| {})
+    }
+
+    fn extensions(&self, cwd: &Path) -> Extensions {
+        if self.args.extensions {
+            crate::extensions::load(cwd)
+        } else {
+            Extensions::default()
+        }
+    }
+
+    fn uses_mcp(&self) -> bool {
+        self.args.mcp
     }
 
     fn mcp_timeout(&self) -> Duration {
@@ -249,6 +290,10 @@ impl SessionFactory for AgentSetup {
     fn sessions_dir(&self) -> Option<PathBuf> {
         Some(crate::context::embeddings::state_dir()?.join("sessions"))
     }
+
+    fn usage_dir(&self) -> Option<PathBuf> {
+        crate::usage_dir()
+    }
 }
 
 impl AgentSetup {
@@ -267,10 +312,16 @@ pub async fn serve_stdio(setup: AgentSetup) -> Result<()> {
     serve(tokio::io::stdin(), tokio::io::stdout(), &setup).await
 }
 
+/// What the user has to decide about before the first answer.
+struct Undecided {
+    servers: ProjectMcp,
+    extensions: Extensions,
+}
+
 struct Session {
     coder: Coder,
-    /// Until the first prompt, with servers to ask for: see [`complete`].
-    incomplete: Option<ProjectMcp>,
+    /// Until the first prompt, when there is something to ask: see [`complete`].
+    incomplete: Option<Undecided>,
     updates: Arc<SessionUpdates>,
     /// The model of the config, in team mode that of the lead.
     default_model: ModelSettings,
@@ -296,6 +347,30 @@ impl Session {
     /// The commands to announce once the client knows the session.
     fn announcement(&self) -> (Arc<SessionUpdates>, Value) {
         (Arc::clone(&self.updates), commands::available(&self.coder))
+    }
+
+    /// Sends what the chat takes of the context window after a change between
+    /// two answers. Before the first answer it is not known.
+    fn update_context(&mut self) {
+        if self.coder.context_used > 0 {
+            self.coder.update_context_used();
+            self.send_context();
+        }
+    }
+
+    /// Shows the steps of a stored session again.
+    fn send_todos(&self) {
+        let todos = self.coder.todos.as_ref().map(TodoList::get);
+        if let Some(todos) = todos.filter(|todos| !todos.is_empty()) {
+            self.updates.todos(&todos);
+        }
+    }
+
+    fn send_context(&self) {
+        if self.coder.context_used > 0 {
+            let size = self.coder.model.context_window;
+            self.updates.context(self.coder.context_used, size);
+        }
     }
 
     /// Stores the session; a failure must not end the conversation.
@@ -360,6 +435,8 @@ where
                         .await
                         .map(|session| {
                             session.updates.replay();
+                            session.send_context();
+                            session.send_todos();
                             opened = Some(session.announcement());
                             let result = json!({
                                 "modes": modes_state(&session.coder.chat_mode),
@@ -396,9 +473,12 @@ where
                 }
             }),
             "session/set_config_option" => match session_for(&mut sessions, params) {
-                Ok(session) => options::set(&mut session.coder, params, factory)
-                    .await
-                    .map(|()| json!({"configOptions": session.options(factory)})),
+                Ok(session) => {
+                    let mode = session.coder.chat_mode.clone();
+                    let result = options::set(&mut session.coder, params, factory).await;
+                    session.updates.changed(&session.coder, &mode);
+                    result.map(|()| json!({"configOptions": session.options(factory)}))
+                }
                 Err(error) => Err(error),
             },
             "session/prompt" => match session_for(&mut sessions, params) {
@@ -407,11 +487,14 @@ where
                     let state = |session: &Session| {
                         let Session { coder, .. } = session;
                         let default = session.default_model.name.clone();
-                        (coder.chat_mode.clone(), coder.model.name.clone(), default)
+                        let profile = coder.profiles.name().map(str::to_string);
+                        let profiles = coder.profiles.all.iter().count();
+                        (coder.chat_mode.clone(), coder.model.name.clone(), default, profile, profiles)
                     };
                     let before = state(session);
                     let result = prompt(session, params, cancelled, factory).await;
-                    // The message was a command such as `/model`, or it set up the team.
+                    // The message was a command such as `/model`, or it set up the team or an
+                    // extension with profiles.
                     if state(session) != before {
                         session.updates.update(json!({
                             "sessionUpdate": "config_option_update",
@@ -450,6 +533,7 @@ where
         .contains(&request.method.as_str())
             && let Ok(session) = session_for(&mut sessions, params)
         {
+            session.update_context();
             session.save();
         }
         connection.respond(request.id, result);
@@ -559,17 +643,27 @@ async fn open_session(
         )));
     }
     let servers = editor_mcp_servers(params.get("mcpServers").unwrap_or(&Value::Null));
-    let project = factory.project_mcp(&cwd, &servers);
-    let incomplete = (!project.undecided().is_empty()).then_some(project);
+    let undecided = Undecided {
+        servers: factory.project_mcp(&cwd, &servers),
+        extensions: factory.extensions(&cwd),
+    };
+    let is_open = !undecided.servers.undecided().is_empty()
+        || !undecided.extensions.undecided().is_empty();
+    let incomplete = is_open.then_some(undecided);
     let mut coder = factory
         .create(&cwd, servers)
         .await
         .map_err(|error| RpcError::internal(format!("{error:#}")))?;
     let next_tool_call = stored.as_ref().map_or(0, Stored::next_tool_call);
+    let default_model = coder.model.clone();
     let mut model = None;
     if let Some(stored) = &stored {
         stored.restore(&mut coder);
-        model = stored.model();
+        // The profile may have brought another one.
+        model = stored.model().or_else(|| {
+            let name = coder.model.name.clone();
+            (name != default_model.name).then_some(name)
+        });
     }
     let updates = Arc::new(SessionUpdates {
         connection: Arc::clone(connection),
@@ -580,10 +674,12 @@ async fn open_session(
         running_tool_calls: Mutex::new(Vec::new()),
         auto_approve: factory.auto_approve(),
         always_allowed: Mutex::new(HashSet::new()),
+        profile: Mutex::new(None),
+        usage: Arc::clone(&coder.usage),
     });
     coder.observer = Some(updates.clone());
     coder.tools.approver = Box::new(EditorApprover(Arc::clone(&updates)));
-    let default_model = coder.model.clone();
+    updates.changed(&coder, &coder.chat_mode);
     if let Some(model) = model {
         factory.switch_model(&mut coder, &model).await;
     }
@@ -593,17 +689,21 @@ async fn open_session(
         updates,
         default_model,
     };
+    if let Some(dir) = factory.usage_dir() {
+        session.coder.usage.set_log(UsageLog::new(dir, &session.updates.root, Some(id)));
+    }
     if session.incomplete.is_none() {
         session.finish(factory).await?;
     }
     Ok(session)
 }
 
-/// Asks for the project's MCP servers and starts the allowed ones.
-async fn start_project_servers(session: &mut Session, timeout: Duration) {
+/// Asks about new extensions and the project's MCP servers, and starts what the
+/// user allows.
+async fn ask_undecided(session: &mut Session, factory: &dyn SessionFactory) {
     let Session {
         coder,
-        incomplete: Some(project),
+        incomplete: Some(Undecided { servers: project, extensions }),
         updates,
         ..
     } = session
@@ -616,8 +716,32 @@ async fn start_project_servers(session: &mut Session, timeout: Duration) {
             coder.notices.push(format!("{error:#}"));
         }
     }
+    let mut allowed = Vec::new();
+    for extension in extensions.undecided() {
+        let choice = updates.ask_extension(&extension).await;
+        match extensions.decide(&extension, choice) {
+            Ok(()) if matches!(choice, extension::Choice::AllowOnce | extension::Choice::Allow) => {
+                if !extension.prompts.is_empty() {
+                    coder.notices.push(format!(
+                        "The prompts of the extension `{}` are used after the next start of persuader.",
+                        extension.name()
+                    ));
+                }
+                allowed.push(extension);
+            }
+            Ok(()) => {}
+            Err(error) => coder.notices.push(format!("{error:#}")),
+        }
+    }
     let notify = |message: &str| updates.text(&format!("> {message}\n\n"));
+    let timeout = factory.mcp_timeout();
     let warnings = project.connect(&mut coder.tools, timeout, &notify).await;
+    coder.notices.extend(warnings);
+    let connecting = crate::extensions::Connecting {
+        timeout: factory.uses_mcp().then_some(timeout),
+        notify: &notify,
+    };
+    let warnings = crate::extensions::apply(coder, &allowed, connecting).await;
     coder.notices.extend(warnings);
 }
 
@@ -773,6 +897,7 @@ async fn prompt(
         }
     };
     if !input.text.trim().is_empty() {
+        session.updates.usage.start_answer();
         session.updates.user_message(&input.text);
         // Stored before the turn, too: a crash must not lose the message.
         session.save();
@@ -781,14 +906,17 @@ async fn prompt(
     if session.incomplete.is_some() {
         // Cancelled here, the next prompt goes on with the open questions.
         tokio::select! {
-            () = start_project_servers(session, factory.mcp_timeout()) => {}
+            () = ask_undecided(session, factory) => {}
             () = &mut cancelled => return Ok(json!({"stopReason": "cancelled"})),
         }
         session.finish(factory).await?;
         session.incomplete = None;
+        // Extensions bring commands.
+        let (updates, available) = session.announcement();
+        updates.update(available);
     }
     let outcome = tokio::select! {
-        result = run_turn(session, input, factory.api_key_configured()) => Some(result),
+        result = run_turn(session, input, factory) => Some(result),
         () = &mut cancelled => None,
     };
     let result = match outcome {
@@ -806,7 +934,7 @@ async fn prompt(
             }
             coder.notices.clear();
             let running = std::mem::take(&mut *session.updates.running());
-            for id in running {
+            for RunningCall { id, .. } in running {
                 session.updates.update(json!({
                     "sessionUpdate": "tool_call_update",
                     "toolCallId": id,
@@ -816,6 +944,8 @@ async fn prompt(
             Ok(json!({"stopReason": "cancelled"}))
         }
     };
+    session.updates.answer_usage();
+    session.update_context();
     session.save();
     result
 }
@@ -823,8 +953,9 @@ async fn prompt(
 async fn run_turn(
     session: &mut Session,
     input: PromptInput,
-    api_key_configured: bool,
+    factory: &dyn SessionFactory,
 ) -> Result<(), String> {
+    let api_key_configured = factory.api_key_configured();
     let Session { coder, updates, .. } = session;
     for file in &input.files {
         coder.add_file(file, false);
@@ -835,7 +966,13 @@ async fn run_turn(
         }
         return Ok(());
     }
+    let model = coder.model.name.clone();
     if commands::run(&input.text, coder, updates) {
+        if coder.model.name != model {
+            // Only the factory can ask the server for the context window.
+            let model = coder.model.name.clone();
+            factory.switch_model(coder, &model).await;
+        }
         return Ok(());
     }
     if let Err(error) = coder.summarize_history().await {
@@ -875,6 +1012,13 @@ async fn run_turn(
     result
 }
 
+struct RunningCall {
+    id: String,
+    /// Whether the call itself is an edit, which then shows the change.
+    is_edit: bool,
+    diff: Option<Value>,
+}
+
 /// Sends a session's updates to the editor and asks it for permissions.
 struct SessionUpdates {
     connection: Arc<Connection>,
@@ -884,10 +1028,13 @@ struct SessionUpdates {
     next_tool_call: AtomicU64,
     /// ACP ids of the running tool calls, innermost last: a team lead's
     /// `team_ask` runs while the member's own tool calls start and end.
-    running_tool_calls: Mutex<Vec<String>>,
+    running_tool_calls: Mutex<Vec<RunningCall>>,
     auto_approve: bool,
     /// Tools the user allowed for the rest of the session.
     always_allowed: Mutex<HashSet<String>>,
+    /// The agent profile in use when they did.
+    profile: Mutex<Option<String>>,
+    usage: Arc<UsageMeter>,
 }
 
 impl SessionUpdates {
@@ -910,6 +1057,41 @@ impl SessionUpdates {
         }
     }
 
+    /// Follows a change of the profile or the mode (from `mode`). What the user
+    /// allowed for the session ends with the profile: the next one may be meant
+    /// to ask.
+    fn changed(&self, coder: &Coder, mode: &str) {
+        let profile = coder.profiles.name().map(str::to_string);
+        let mut known = self.profile.lock().unwrap_or_else(PoisonError::into_inner);
+        if *known != profile {
+            *known = profile;
+            self.always_allowed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+        }
+        if coder.chat_mode != mode {
+            self.update(json!({
+                "sessionUpdate": "current_mode_update",
+                "currentModeId": coder.chat_mode,
+            }));
+        }
+    }
+
+    /// Tells what the answer used, unless it was one without the model.
+    fn answer_usage(&self) {
+        let answer = self.usage.answer();
+        if answer.requests > 0 {
+            self.update(json!({
+                "sessionUpdate": "session_info_update",
+                "_meta": {"persuader": {"usage": {
+                    "answer": answer,
+                    "session": self.usage.session(),
+                }}},
+            }));
+        }
+    }
+
     fn send(&self, update: Value) {
         self.connection.notify(
             "session/update",
@@ -922,7 +1104,7 @@ impl SessionUpdates {
         format!("{kind}-{number}")
     }
 
-    fn running(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+    fn running(&self) -> std::sync::MutexGuard<'_, Vec<RunningCall>> {
         self.running_tool_calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -930,7 +1112,7 @@ impl SessionUpdates {
 
     /// ACP id of the tool call that needs approval.
     fn asking_id(&self) -> String {
-        let running = self.running().last().cloned();
+        let running = self.running().last().map(|call| call.id.clone());
         running.unwrap_or_else(|| self.new_id("tool"))
     }
 
@@ -946,10 +1128,12 @@ impl SessionUpdates {
         }));
         let allowed = self
             .ask(
-                &id,
-                "Implement this plan with the editor model",
-                Value::Null,
-                false,
+                json!({
+                    "toolCallId": id,
+                    "title": "Implement this plan with the editor model",
+                    "kind": "edit",
+                }),
+                None,
             )
             .await
             .is_some();
@@ -961,24 +1145,17 @@ impl SessionUpdates {
         allowed
     }
 
-    /// Asks for a permission. Returns the chosen option id when
+    /// Asks for a permission. `always` names the option that also allows later
+    /// calls of this session. Returns the chosen option id when
     /// the user allowed it, `None` when they rejected or cancelled.
-    async fn ask(
-        &self,
-        tool_call_id: &str,
-        title: &str,
-        raw_input: Value,
-        offer_always: bool,
-    ) -> Option<String> {
+    async fn ask(&self, tool_call: Value, always: Option<&str>) -> Option<String> {
         let mut options =
             vec![json!({"optionId": "allow_once", "name": "Allow", "kind": "allow_once"})];
-        if offer_always {
-            options.push(
-                json!({"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"}),
-            );
+        if let Some(name) = always {
+            options.push(json!({"optionId": "allow_always", "name": name, "kind": "allow_always"}));
         }
         options.push(json!({"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}));
-        self.request_permission(tool_call_id, title, raw_input, Value::Array(options))
+        self.request_permission(tool_call, Value::Array(options))
             .await
             .filter(|option| option.starts_with("allow"))
     }
@@ -986,27 +1163,53 @@ impl SessionUpdates {
     /// Asks whether a server of the project's `.mcp.json` may start, also
     /// when tool calls need no approval.
     async fn ask_project_server(&self, server: &ProjectServer) -> Choice {
-        let id = self.new_id("mcp");
         let title = format!(
             "Start the MCP server of this project ({FILE}): {}",
             server.describe()
         );
+        let names = ["Start for this session", "Always start", "Not now", "Never start"];
+        self.ask_lasting("mcp", &title, &server.definition, names).await
+    }
+
+    /// Asks whether an extension may be used, also when tool calls need no
+    /// approval.
+    async fn ask_extension(&self, extension: &Extension) -> extension::Choice {
+        let title = crate::extensions::question(extension);
+        let details = crate::extensions::details(extension);
+        let names = ["Use for this session", "Allow", "Not now", "Turn off"];
+        let choice = self.ask_lasting("extension", &title, &details, names).await;
+        crate::cli::approver::extension_choice(choice)
+    }
+
+    /// A question whose answer can hold for later sessions. `names` are those of
+    /// the choices: once, always, not now, never. The conversation keeps the first
+    /// line of `title`; the question shows all of it.
+    async fn ask_lasting(&self, kind: &str, title: &str, input: &Value, names: [&str; 4]) -> Choice {
+        let id = self.new_id(kind);
         self.update(json!({
             "sessionUpdate": "tool_call",
             "toolCallId": id,
-            "title": title,
+            "title": title.lines().next(),
             "kind": "execute",
             "status": "pending",
-            "rawInput": server.definition,
+            "rawInput": input,
         }));
         let options = json!([
-            {"optionId": "allow_once", "name": "Start for this session", "kind": "allow_once"},
-            {"optionId": "allow_always", "name": "Always start", "kind": "allow_always"},
-            {"optionId": "reject_once", "name": "Not now", "kind": "reject_once"},
-            {"optionId": "reject_always", "name": "Never start", "kind": "reject_always"},
+            {"optionId": "allow_once", "name": names[0], "kind": "allow_once"},
+            {"optionId": "allow_always", "name": names[1], "kind": "allow_always"},
+            {"optionId": "reject_once", "name": names[2], "kind": "reject_once"},
+            {"optionId": "reject_always", "name": names[3], "kind": "reject_always"},
         ]);
         let answer = self
-            .request_permission(&id, &title, server.definition.clone(), options)
+            .request_permission(
+                json!({
+                    "toolCallId": id,
+                    "title": title,
+                    "kind": "execute",
+                    "rawInput": input,
+                }),
+                options,
+            )
             .await;
         let choice = match answer.as_deref() {
             Some("allow_once") => Choice::Allow,
@@ -1024,17 +1227,7 @@ impl SessionUpdates {
     }
 
     /// Sends `session/request_permission`; returns the chosen option.
-    async fn request_permission(
-        &self,
-        tool_call_id: &str,
-        title: &str,
-        raw_input: Value,
-        options: Value,
-    ) -> Option<String> {
-        let mut tool_call = json!({"toolCallId": tool_call_id, "title": title});
-        if !raw_input.is_null() {
-            tool_call["rawInput"] = raw_input;
-        }
+    async fn request_permission(&self, tool_call: Value, options: Value) -> Option<String> {
         let answer = self
             .connection
             .request(
@@ -1057,6 +1250,7 @@ fn tool_kind(name: &str) -> &'static str {
     match name {
         "read_file" => "read",
         "find_files" | "search_text" | "semantic_search" => "search",
+        "edit_file" | "write_file" => "edit",
         "run_command" => "execute",
         "fetch_url" => "fetch",
         _ => "other",
@@ -1065,6 +1259,11 @@ fn tool_kind(name: &str) -> &'static str {
 
 fn raw_input(arguments: &str) -> Value {
     serde_json::from_str(arguments).unwrap_or_else(|_| Value::String(arguments.to_string()))
+}
+
+/// A change of a file as ACP tool call content.
+fn diff(path: &Path, old: Option<&str>, new: &str) -> Value {
+    json!({"type": "diff", "path": path.to_string_lossy(), "oldText": old, "newText": new})
 }
 
 fn preview(text: &str) -> String {
@@ -1105,88 +1304,135 @@ impl CoderObserver for SessionUpdates {
             "status": "pending",
             "rawInput": raw_input(&call.arguments),
         }));
-        self.running().push(id);
+        self.running().push(RunningCall {
+            id,
+            is_edit: edit::is_edit(&call.name),
+            diff: None,
+        });
     }
 
     fn tool_result(&self, _call: &ToolCallRequest, output: &str) {
-        let Some(id) = self.running().pop() else {
+        let Some(RunningCall { id, diff, .. }) = self.running().pop() else {
             return;
         };
         let failed = output == TOOL_DECLINED || output.starts_with("Error:");
+        let text = json!({"type": "content", "content": {"type": "text", "text": preview(output)}});
+        let content: Vec<Value> = diff.into_iter().chain([text]).collect();
         self.update(json!({
             "sessionUpdate": "tool_call_update",
             "toolCallId": id,
             "status": if failed { "failed" } else { "completed" },
-            "content": [{"type": "content", "content": {"type": "text", "text": preview(output)}}],
+            "content": content,
         }));
     }
 
     fn file_edit(&self, path: &Path, old: Option<&str>, new: &str) {
+        let change = diff(path, old, new);
+        // An edit tool shows its change itself, together with the result.
+        if let Some(call) = self.running().last_mut().filter(|call| call.is_edit) {
+            call.diff = Some(change);
+            return;
+        }
         let relative = model_path(path.strip_prefix(&self.root).unwrap_or(path));
-        let path = path.to_string_lossy();
         self.update(json!({
             "sessionUpdate": "tool_call",
             "toolCallId": self.new_id("edit"),
             "title": format!("Edit {relative}"),
             "kind": "edit",
             "status": "completed",
-            "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}],
-            "locations": [{"path": path}],
+            "content": [change],
+            "locations": [{"path": path.to_string_lossy()}],
         }));
+    }
+
+    fn todos(&self, todos: &[Todo]) {
+        let entries: Vec<Value> = todos
+            .iter()
+            .map(|Todo { text, status }| {
+                json!({"content": text, "priority": "medium", "status": status})
+            })
+            .collect();
+        self.update(json!({"sessionUpdate": "plan", "entries": entries}));
+    }
+
+    fn context(&self, used: usize, size: usize) {
+        // The protocol has no way to say that the size is not known.
+        if size == 0 {
+            return;
+        }
+        let mut update = json!({"sessionUpdate": "usage_update", "used": used, "size": size});
+        let session = self.usage.session();
+        // A sum with gaps would look like the whole.
+        if let Some(cost) = session.cost.filter(|_| session.unpriced == 0) {
+            update["cost"] = json!({"amount": cost, "currency": "USD"});
+        }
+        self.update(update);
     }
 }
 
 /// Approves tool calls through the editor.
 struct EditorApprover(Arc<SessionUpdates>);
 
+/// What "Always allow" for edits is remembered as; no tool has this name.
+const ALL_EDITS: &str = "edits of files";
+
 #[async_trait]
 impl ToolApprover for EditorApprover {
-    async fn approve(&self, server_tool: &str, args: &str) -> bool {
+    async fn approve(&self, question: Question<'_>) -> bool {
         let updates = &self.0;
-        if updates.auto_approve
-            || updates
+        let always_allowed = || {
+            updates
                 .always_allowed
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .contains(server_tool)
+        };
+        // What "Always allow" covers, and the name of that option. Neither it
+        // nor `auto_approve` covers commands.
+        let (title, kind, always) = match question.about {
+            About::Tool(label) => (
+                format!("Tool call: {label}"),
+                tool_kind(label.split(' ').next().unwrap_or(label)),
+                Some((label, "Always allow")),
+            ),
+            // Some editors show only the title.
+            About::Command(command) => (format!("Run command: {command}"), "execute", None),
+            About::Edit(edit) => (
+                format!("Edit {}", edit.shown),
+                "edit",
+                (!edit.sensitive).then_some((ALL_EDITS, "Allow all edits")),
+            ),
+        };
+        let is_command = matches!(question.about, About::Command(_));
+        if (updates.auto_approve && !question.required && !is_command)
+            || always.is_some_and(|(key, _)| always_allowed().contains(key))
         {
             return true;
         }
-        match updates
-            .ask(
-                &updates.asking_id(),
-                &format!("Tool call: {server_tool}"),
-                raw_input(args),
-                true,
-            )
-            .await
-            .as_deref()
-        {
-            Some("allow_always") => {
-                updates
-                    .always_allowed
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(server_tool.to_string());
-                true
-            }
-            Some(_) => true,
-            None => false,
+        let mut tool_call = json!({
+            "toolCallId": updates.asking_id(),
+            "title": title,
+            "kind": kind,
+            "rawInput": raw_input(question.args),
+        });
+        if let About::Edit(edit) = question.about {
+            tool_call["content"] = json!([diff(&edit.path, edit.old.as_deref(), &edit.new)]);
+            tool_call["locations"] = json!([{"path": edit.path.to_string_lossy()}]);
         }
-    }
-
-    /// Neither `auto_approve` nor "Always allow" covers commands.
-    async fn approve_command(&self, command: &str) -> bool {
-        self.0
-            .ask(
-                &self.0.asking_id(),
-                // Some editors show only the title.
-                &format!("Run command: {command}"),
-                json!({ "command": command }),
-                false,
-            )
-            .await
-            .is_some()
+        // The rule that would answer this question, for a client that can
+        // change the config.
+        let rule = match question.about {
+            About::Tool(label) if !question.required => json!({"tools": {label: "always"}}),
+            About::Command(command) => json!({"allow_commands": patterns_for(command)}),
+            _ => Value::Null,
+        };
+        if rule["tools"].is_object() || rule["allow_commands"][0].is_string() {
+            tool_call["_meta"] = json!({"persuader": {"approvals": rule}});
+        }
+        let answer = updates.ask(tool_call, always.map(|(_, name)| name)).await;
+        if let (Some("allow_always"), Some((key, _))) = (answer.as_deref(), always) {
+            always_allowed().insert(key.to_string());
+        }
+        answer.is_some()
     }
 }
 

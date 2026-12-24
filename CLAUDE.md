@@ -13,7 +13,8 @@ code and documents semantically (RAG) and has a team mode with several agents.
 
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
 - The root crate is binary only (**no lib target**). Workspace members: the libraries
-  `crates/persuader-config` (config files) and `crates/persuader-models` (model library), and
+  `crates/persuader-config` (config files), `crates/persuader-extensions` (extensions) and
+  `crates/persuader-models` (model library), and
   `desktop/src-tauri`, the Tauri desktop app that shares them. The app is not a default member: plain `cargo build`/`test` skip it.
 - JavaScript: a pnpm workspace (`pnpm-workspace.yaml`, one lockfile in the root) of `desktop` and
   `packages/glut`, the component library `@uxmichael/glut` that other applications can use, too.
@@ -69,26 +70,39 @@ build.rs              linker arguments for the prebuilt ONNX Runtime on Apple Si
 crates/persuader-config/
                       config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
-                      (`update_file`: changes single values and keeps the user's comments)
+                      (`update_file`: changes single values and keeps the user's comments), worktree.rs (linked Git
+                      worktrees use config, notes and documents of the main checkout)
+crates/persuader-extensions/
+                      extensions as packages: lib.rs (manifest `extension.json`, the user's choice bound to a
+                      fingerprint of all files), install.rs (from catalog, folder, Git), catalog.rs and
+                      catalog/ (those that come with persuader; list new files in catalog.rs)
 crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
-                      download/cache/lookup), alias.rs (model aliases)
+                      download/cache/lookup), alias.rs (model aliases),
+                      price.rs (what a request costs), usage.rs (log of all
+                      requests and its overview)
 desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
                       src/: config.ts (schema, diff), validation.ts (Zod schema built from the
                       JSON Schema, rules across keys), fields.tsx (form generated from
                       the schema), model.tsx + providers.ts (provider and model of an `llm` object),
                       sections.ts (pages by topic), App.tsx; agent.tsx (agent state), chat.ts
-                      (events -> conversation), ChatView.tsx (model output is untrusted: no raw
-                      HTML, no images, links only in the browser),
+                      (events -> conversation), usage.tsx (tokens, costs, context), UsageView.tsx
+                      (page "Usage"), review.tsx (comments on changes), TerminalPanel.tsx,
+                      ChatView.tsx (model output is untrusted: no raw HTML, no images, links only in the
+                      browser),
                       ModelsView.tsx + library.tsx (page "Models", model of a chat), settings.tsx (the
                       app's own settings), testing.ts (stand-in for the tests);
                       Setup.tsx (is the folder a project? stepper that creates its config);
-                      SidePanel.tsx (tabs: files in the chat, undo, chats), KnowledgeView.tsx (notes, documents);
+                      SidePanel.tsx (tabs: files in the chat, undo, chats), tasks.tsx (tasks that run at the same
+                      time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents),
+                      ExtensionsView.tsx (page "Extensions": installed ones, catalog);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for settings and library), library.rs (`models.json` and the models of
-                      all sources), settings.rs (`gui.json`), agent.rs (runs
-                      `persuader --acp`, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
+                      all sources), settings.rs (`gui.json`), worktrees.rs (creates, merges
+                      and removes the tasks' worktrees with `git`), terminal.rs (a shell per task),
+                      review.rs (words the comments), usage.rs (usage overview), agent.rs (runs a
+                      `persuader --acp` per task, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
                       through `persuader --acp`, never around it
 packages/glut/        component library of the design system "Glut" (React, `@uxmichael/glut`), also for
                       other applications: components and their stories (Storybook), styles copied from
@@ -99,7 +113,7 @@ src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs
                       their own Coder, editor approval, `CoderObserver` updates; files.rs: extension
                       methods `_persuader/files/*` (files in the chat); undo.rs: `_persuader/undo/*`;
                       commands.rs: slash commands as ACP commands;
-                      options.rs: mode and model of a session as ACP config options;
+                      options.rs: mode, model and agent profile of a session as ACP config options;
                       knowledge.rs: `_persuader/memory/*`, `_persuader/docs/*`;
                       sessions.rs: stored sessions (`session/list`, `load`, `delete`);
                       tests in tests.rs
@@ -115,6 +129,8 @@ src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats e
 src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
                       metadata download/cache + server context probing (model_info.rs);
+                      usage.rs: tokens and costs per answer and session, log of all requests
+                      (`usage/` in the state dir); send requests only through `Coder::metered`
                       connection.rs: startup check that the LLM is reachable
                       claude_cli.rs: `claude-cli/<model>` provider outside liter-llm (runs
                       `claude -p`, uses the user's Claude subscription); ProviderBackend routes
@@ -129,15 +145,22 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       documents (.persuader/docs/, user docs/; `/docs`); per-turn excerpts and
                       repo map boost, `semantic_search` tool; vectors in the state dir
 src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
-                      the lead's MCP tools/approver/observer, the `team_ask` tool (no approval);
+                      the lead's MCP tools/approver/hooks/observer, the `team_ask` tool (no approval);
+                      agent profiles with `subagent` as members when there is no team;
                       tests in tests.rs
 src/tools/            Toolbox (toolbox.rs) = built-in tools (approval only where
                       `BuiltinTool::approval` asks) + memory_write (approval)
                       + team_ask (team mode, no approval) + external ToolExecutor (MCP, approval)
+                      approvals.rs: the user's rules (config `approvals`), which come before the
+                      approver; per file, because a project config may only make them stricter
+                      hooks.rs: programs of extensions that check calls (`Toolbox::check`, before the
+                      rules) and results (`filter_result`), and edits in replies (`checked_changes`)
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(): offload.rs
                       (read_offloaded_context), memory.rs (memory_read/memory_search), rag.rs
                       (semantic_search), skill.rs (skill), lsp.rs (lsp_* tools), files.rs (read_file,
-                      find_files, search_text), command.rs (run_command), fetch.rs (fetch_url)
+                      find_files, search_text), edit.rs (edit_file, write_file: only
+                      plan the change, `Coder::edit_with_tool` asks, writes and commits), command.rs (run_command), fetch.rs (fetch_url),
+                      todo.rs (update_todos: steps shown to the user)
 src/lsp/              language servers: client.rs (JSON-RPC/stdio, push+pull diagnostics, fake server
                       for tests), config.rs (built-in server list, [lsp_servers]), LspManager (mod.rs):
                       lazy start per language+root, baseline/new_errors around each edit;
@@ -153,6 +176,10 @@ src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over
                       sql_syntax.md (ABAP SQL notes returned by the get_sql_syntax tool)
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs),
                       ABAP via a statement scanner (map/abap.rs)
+src/profiles.rs       agent profiles (config `profiles`, `agent-profile`): model, mode, prompt and rules on
+                      top of `approvals`; the chat's profile is `Coder::profiles`, changed by `choose`
+src/extensions.rs     what an allowed extension adds to a session (servers, skills, commands, profiles,
+                      hooks), `/extensions`; its prompts are read in main.rs
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/utils.rs          small helpers (token estimate, fences, paths)
@@ -224,7 +251,8 @@ DEVELOP.md            longer build/run/debug guide for humans
   what needs a terminal goes into `handle_command` and is marked `terminal`.
 - **New built-in tool:** implement `BuiltinTool` in `src/tools/builtin/` and list it in `all()`.
   A call that is not local, read-only and safe must return `Approval::Ask` or `Approval::Command`
-  from `approval`, which goes through `ToolApprover`.
+  from `approval`, which goes through `ToolApprover`. A tool that acts on the project also gets an entry
+  in `approvals.tools` of the schema.
 - **Prompts:** the texts live only in `src/prompts/*.txt`. Use them via `prompts::NAME.text()`
   (returns the user's override or the built-in). A new prompt needs a `.txt` file plus a line in
   the `prompts!` list. Never inline prompt text in Rust code, or user overrides stop applying.
@@ -237,10 +265,22 @@ DEVELOP.md            longer build/run/debug guide for humans
 - Never weaken tool-call approval: external (MCP) tools and `memory_write` must ask unless
   `--yes-always` or brave mode is on; the same goes for `fetch_url` and reading private files with
   `read_file`. Suggested shell commands and `run_command` always ask, even with `--yes-always` or in
-  brave mode, and editors get no "Always allow" for them. Memory notes persist into every later session, so a write without approval
+  brave mode, and editors get no "Always allow" for them; only `allow_commands` patterns that the user
+  wrote into their own config let `run_command` run without a question. Memory notes persist into every later session, so a write without approval
   would let injected text from tool results become a permanent instruction.
+- Nothing in a project may loosen `approvals`: its config only tightens them, also in agent profiles and
+  by naming one of the user's profiles (`src/profiles.rs`), and edits of files that
+  steer the agent ask in spite of `always` (`steers` in `src/tools/builtin/edit.rs`).
 - Servers of a project's `.mcp.json` start only after the user allowed their exact definition;
   neither `--yes-always`, brave mode nor anything inside the project may answer that question.
+- An extension has no effect before the user has allowed exactly its files (fingerprint in
+  `crates/persuader-extensions`); neither `--yes-always`, brave mode nor anything inside the project may
+  answer that question. Allowing one approves no tool calls, and its profiles are never trusted.
+- Hooks of extensions (`src/tools/hooks.rs`) can only stop or change a call: they run before the rules and the
+  question. A hook that fails blocks, and its files are compared before every run. Every way to call a tool or
+  to write an edit of the model must pass them, also in subagents.
+- Removing a worktree (`desktop/src-tauri/src/worktrees.rs`) must never lose uncommitted work without the
+  user's confirmation: it needs the token of the state the user has seen.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
   report through `Coder::observer` or stderr.
 - Auto-commits must commit only the paths persuader changed and preserve the user's other staged

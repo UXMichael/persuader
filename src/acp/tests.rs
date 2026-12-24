@@ -74,13 +74,17 @@ struct TestSessions {
     agent_tools: bool,
     /// Where sessions are stored.
     sessions: Option<PathBuf>,
+    /// Where the usage is written down.
+    usage: Option<PathBuf>,
     /// State directory with the choices about `.mcp.json`, which is read when set.
     project_choices: Option<PathBuf>,
+    profiles: Option<Arc<crate::profiles::Profiles>>,
 }
 
 impl TestSessions {
     fn new(backend: Option<Arc<MockBackend>>) -> Self {
         Self {
+            profiles: None,
             backend,
             tool_calls: None,
             auto_approve: false,
@@ -90,6 +94,7 @@ impl TestSessions {
             knowledge: false,
             agent_tools: false,
             sessions: None,
+            usage: None,
             project_choices: None,
         }
     }
@@ -101,11 +106,23 @@ impl SessionFactory for TestSessions {
         self.sessions.clone()
     }
 
+    fn usage_dir(&self) -> Option<PathBuf> {
+        self.usage.clone()
+    }
+
     fn project_mcp(&self, cwd: &Path, editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
         let Some(state) = &self.project_choices else {
             return ProjectMcp::default();
         };
         ProjectMcp::find(&[cwd.to_path_buf()], editor_mcp_servers, Some(state)).0
+    }
+
+    fn extensions(&self, cwd: &Path) -> Extensions {
+        let Some(state) = &self.project_choices else {
+            return Extensions::default();
+        };
+        let dir = persuader_extensions::project_dir(cwd);
+        Extensions::read(&[(dir, persuader_extensions::Scope::Project)], Some(state))
     }
 
     async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
@@ -123,6 +140,14 @@ impl SessionFactory for TestSessions {
         coder.auto_commits = false;
         coder.stream = true;
         coder.agent_tools = self.agent_tools;
+        if let Some(profiles) = &self.profiles {
+            let base = crate::profiles::Base {
+                model: "sonnet",
+                mode: "code",
+                rules: &Arc::default(),
+            };
+            crate::profiles::setup(&mut coder, profiles, &base)?;
+        }
         if self.knowledge {
             let dir = |name: &str| Some(cwd.join(name));
             coder.memory = Some(MemoryStore::new(dir("notes"), dir("user-notes")));
@@ -522,6 +547,8 @@ async fn commands_ask_every_time_and_reading_does_not() {
             request["toolCall"]["title"],
             "Run command: echo made > made.txt"
         );
+        // It writes to a file, so no rule can allow it.
+        assert!(request["toolCall"]["_meta"].is_null());
         let options = request["options"].as_array().unwrap();
         assert!(options.iter().all(|option| option["kind"] != "allow_always"));
         let calls = exchange.updates_of("tool_call");
@@ -536,6 +563,50 @@ async fn commands_ask_every_time_and_reading_does_not() {
     .await;
     let requests = backend.requests.lock().unwrap();
     assert!(requests[1].last().unwrap().content.ends_with("fn main() {}\n"));
+}
+
+#[tokio::test]
+async fn edits_by_tools_show_their_diff_in_the_question_and_the_result() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    let write = |path: &str| json!({"path": path, "content": "new\n"});
+    let backend = Arc::new(MockBackend::with_responses([
+        call_reply("call_1", "write_file", write("main.rs")),
+        call_reply("call_2", "write_file", write("other.rs")),
+        call_reply("call_3", "write_file", write(".env")),
+        text_reply("ok"),
+    ]));
+    let mut factory = TestSessions::new(Some(backend));
+    factory.agent_tools = true;
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "write"}]}),
+            )
+            .await;
+        let exchange = client.exchange(2, Some("allow_always")).await;
+        // "Allow all edits" covers the second one, but not the private file.
+        assert_eq!(exchange.permission_requests.len(), 2);
+        let request = &exchange.permission_requests[0];
+        let call = &request["toolCall"];
+        assert_eq!(call["title"], "Edit main.rs");
+        assert_eq!(call["kind"], "edit");
+        assert_eq!(call["content"][0]["oldText"], "fn old() {}\n");
+        assert_eq!(call["content"][0]["newText"], "new\n");
+        assert_eq!(request["options"][1]["name"], "Allow all edits");
+        let private = &exchange.permission_requests[1]["options"];
+        assert!(private.as_array().unwrap().iter().all(|it| it["kind"] != "allow_always"));
+        // One entry per call, not another one for the change.
+        assert_eq!(exchange.updates_of("tool_call").len(), 3);
+        let result = &exchange.updates_of("tool_call_update")[0];
+        assert_eq!(result["status"], "completed");
+        assert_eq!(result["content"][0]["type"], "diff");
+        assert_eq!(result["content"][1]["content"]["text"], "Changed main.rs.");
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -565,6 +636,10 @@ async fn rejected_tool_calls_do_not_run() {
         assert_eq!(request["toolCall"]["toolCallId"], tool_call["toolCallId"]);
         assert_eq!(tool_call["title"], "fs/read");
         assert_eq!(request["toolCall"]["rawInput"]["path"], "main.rs");
+        assert_eq!(
+            request["toolCall"]["_meta"]["persuader"]["approvals"],
+            json!({"tools": {"fs/read": "always"}})
+        );
         let result = &exchange.updates_of("tool_call_update")[0];
         assert_eq!(result["status"], "failed");
     })
@@ -1070,14 +1145,21 @@ async fn sessions_are_listed_continued_and_deleted() {
                 "user_message_chunk",
                 "agent_message_chunk",
                 "tool_call",
+                "session_info_update",
                 "user_message_chunk",
-                "agent_message_chunk"
+                "agent_message_chunk",
+                "session_info_update",
+                "usage_update"
             ]
         );
         assert_eq!(loaded.updates[2]["content"][0]["type"], "diff");
         let files = call("_persuader/files/list", json!({"sessionId": session})).await;
         assert_eq!(files.response["result"]["files"][0]["path"], "main.rs");
-        call("session/prompt", prompt(&session, "Really?")).await;
+        let third = call("session/prompt", prompt(&session, "Really?")).await;
+        // The session goes on counting, the answer starts again.
+        let usage = &third.updates_of("session_info_update")[0]["_meta"]["persuader"]["usage"];
+        assert_eq!(usage["answer"]["requests"], 1);
+        assert_eq!(usage["session"]["requests"], 3);
 
         for _ in 0..2 {
             let deleted = call("session/delete", json!({"sessionId": session})).await;
@@ -1142,6 +1224,84 @@ async fn the_model_is_changed_for_the_session() {
 }
 
 #[tokio::test]
+async fn a_profile_is_chosen_for_the_session_and_stored_with_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = MockBackend::with_responses([
+        tool_reply("call_1"),
+        text_reply("Done."),
+        tool_reply("call_2"),
+        text_reply("Done."),
+    ]);
+    let mut factory = TestSessions::new(Some(Arc::new(backend)));
+    factory.sessions = Some(temp.path().join("sessions"));
+    factory.tool_calls = Some(Arc::default());
+    let mut profiles = crate::profiles::Profiles::default();
+    let section = json!({
+        "careful": {"approvals": {"deny_commands": ["git push *"]}},
+        "reviewer": {"prompt": "Review.", "model": "opus", "mode": "ask"},
+    });
+    profiles.add(&section, true).unwrap();
+    factory.profiles = Some(Arc::new(profiles));
+    let method = "session/set_config_option";
+    let stored = Mutex::new(String::new());
+    with_agent(&factory, |mut client| {
+        let (root, stored) = (temp.path(), &stored);
+        async move {
+            let session = client.new_session(1, root).await;
+            *stored.lock().unwrap() = session.clone();
+            let mut id = 1;
+            let mut call = async |method: &str, mut params: Value| {
+                id += 1;
+                params["sessionId"] = json!(session);
+                client.request(id, method, params).await;
+                client.exchange(id, Some("allow_always")).await
+            };
+            let say = |text: &str| json!({"prompt": [{"type": "text", "text": text}]});
+            let asked = call("session/prompt", say("Go")).await;
+            assert_eq!(asked.permission_requests.len(), 1);
+            // What was allowed before ends with the change of the profile.
+            call(method, json!({"configId": "profile", "value": "careful"})).await;
+            let asked = call("session/prompt", say("Go")).await;
+            assert_eq!(asked.permission_requests.len(), 1);
+
+            let chosen = call(method, json!({"configId": "profile", "value": "reviewer"})).await;
+            let modes = chosen.updates_of("current_mode_update");
+            assert_eq!(modes[0]["currentModeId"], "ask");
+            let options = &chosen.response["result"]["configOptions"];
+            assert_eq!(options[0]["currentValue"], "ask");
+            assert_eq!(options[1]["currentValue"], "anthropic/claude-opus-4-7");
+            assert_eq!(options[2]["currentValue"], "reviewer");
+            assert_eq!(options[2]["options"][0]["value"], "none");
+            assert_eq!(options[2]["options"][2]["description"], "Review.");
+
+            let changed = call("session/prompt", say("/profile none")).await;
+            let update = changed.updates_of("config_option_update")[0];
+            assert_eq!(update["configOptions"][0]["currentValue"], "code");
+            assert_eq!(update["configOptions"][2]["currentValue"], "none");
+            let refused = call(method, json!({"configId": "profile", "value": "x"})).await;
+            assert_eq!(refused.response["error"]["code"], rpc::INVALID_PARAMS);
+            call(method, json!({"configId": "profile", "value": "reviewer"})).await;
+        }
+    })
+    .await;
+
+    let session = stored.into_inner().unwrap();
+    with_agent(&factory, |mut client| {
+        let root = temp.path();
+        async move {
+            let load = json!({"sessionId": session, "cwd": root, "mcpServers": []});
+            client.request(1, "session/load", load).await;
+            let loaded = client.exchange(1, None).await.response;
+            let options = &loaded["result"]["configOptions"];
+            assert_eq!(options[0]["currentValue"], "ask");
+            assert_eq!(options[1]["currentValue"], "anthropic/claude-opus-4-7");
+            assert_eq!(options[2]["currentValue"], "reviewer");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn project_mcp_servers_are_asked_for_once_with_the_first_prompt() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(
@@ -1189,6 +1349,53 @@ async fn project_mcp_servers_are_asked_for_once_with_the_first_prompt() {
 }
 
 #[tokio::test]
+async fn an_extension_is_used_after_the_user_has_allowed_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join(".persuader/extensions/kit");
+    fs::create_dir_all(dir.join("commands")).unwrap();
+    fs::write(
+        dir.join("extension.json"),
+        r#"{"name": "kit", "profiles": {"dba": {"prompt": "SQL."}},
+            "mcp_servers": {"db": {"command": "persuader-test-missing-program"}}}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("commands/go.md"), "Go to $ARGUMENTS.").unwrap();
+    let backend = Arc::new(MockBackend::new(["Hi", "Gone"]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
+    factory.auto_approve = true;
+    factory.project_choices = Some(temp.path().join("state"));
+    let prompt = |session: &str, text: &str| json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+    let commands = |exchange: &Exchange| {
+        let updates = exchange.updates_of("available_commands_update");
+        updates.last().unwrap()["availableCommands"].to_string()
+    };
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client.request(2, "session/prompt", prompt(&session, "Hello")).await;
+        let first = client.exchange(2, Some("reject_once")).await;
+        assert_eq!(first.permission_requests.len(), 1);
+        let call = &first.permission_requests[0]["toolCall"];
+        let title = call["title"].as_str().unwrap();
+        assert!(title.contains("persuader-test-missing-program"), "{title}");
+        assert!(!commands(&first).contains("\"go\""));
+        assert!(!first.message_text().contains("unavailable"));
+
+        let session = client.new_session(3, temp.path()).await;
+        client.request(4, "session/prompt", prompt(&session, "/go home")).await;
+        let second = client.exchange(4, Some("allow_always")).await;
+        assert_eq!(second.permission_requests.len(), 1);
+        assert!(commands(&second).contains("\"go\""));
+        let text = second.message_text();
+        assert!(text.contains("MCP server `kit-db` unavailable"), "{text}");
+        let options = second.updates_of("config_option_update");
+        assert!(options.last().unwrap().to_string().contains("dba"));
+    })
+    .await;
+    let requests = backend.requests.lock().unwrap();
+    assert!(requests[1].last().unwrap().content.contains("Go to home."));
+}
+
+#[tokio::test]
 async fn a_chosen_model_survives_the_late_team_setup() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(
@@ -1227,4 +1434,120 @@ async fn a_chosen_model_survives_the_late_team_setup() {
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn usage_of_answers_session_and_context_is_reported() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("main.rs"), "x".repeat(4000)).unwrap();
+    let info = json!({"m": {"input_cost_per_token": 1e-6, "output_cost_per_token": 1e-5}});
+    let info = persuader_models::info::ModelInfo::from_value(info).unwrap();
+    let used = |mut reply: LlmResponse, input, output| {
+        reply.tokens.input = input;
+        reply.tokens.output = output;
+        reply.price = Library::default().price(&info, "m", false);
+        reply
+    };
+    let backend = Arc::new(MockBackend::with_responses([
+        used(tool_reply("call_1"), 5000, 100),
+        used(text_reply("Done."), 6000, 200),
+    ]));
+    let mut factory = TestSessions::new(Some(backend));
+    factory.tool_calls = Some(Arc::default());
+    factory.auto_approve = true;
+    factory.usage = Some(temp.path().join("usage"));
+    let id = with_session(&factory, temp.path()).await;
+
+    let files: Vec<_> = fs::read_dir(temp.path().join("usage")).unwrap().collect();
+    let log = fs::read_to_string(files[0].as_ref().unwrap().path()).unwrap();
+    assert_eq!(log.lines().count(), 2);
+    assert!(log.contains(&id));
+}
+
+/// Asks once and adds a file; checks what is reported.
+async fn with_session(factory: &TestSessions, root: &Path) -> String {
+    let session = Mutex::new(String::new());
+    with_agent(factory, |mut client| {
+        let session = &session;
+        async move {
+            let id = client.new_session(1, root).await;
+            let ask = |text: &str| json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]});
+            let add = json!({"sessionId": id, "paths": ["main.rs"]});
+            client.request(2, "_persuader/files/add", add.clone()).await;
+            // Nothing is known before the first answer.
+            assert!(client.exchange(2, None).await.updates_of("usage_update").is_empty());
+
+            client.request(3, "session/prompt", ask("Read it")).await;
+            let turn = client.exchange(3, None).await;
+            let context = turn.updates_of("usage_update");
+            assert_eq!(context.len(), 3);
+            assert_eq!((&context[0]["used"], &context[1]["used"]), (&json!(5100), &json!(6200)));
+            assert!(context[0]["size"].as_u64().unwrap() > 100_000);
+            assert_eq!(context[1]["cost"]["currency"], "USD");
+            let usage = &turn.updates_of("session_info_update").last().unwrap()["_meta"]["persuader"]["usage"];
+            assert_eq!(usage["answer"]["promptTokens"], 11_000);
+            assert_eq!(usage["answer"]["completionTokens"], 300);
+            assert!((usage["session"]["cost"].as_f64().unwrap() - 0.014).abs() < 1e-9);
+
+            // A command uses no model, but it can empty the context.
+            client.request(4, "session/prompt", ask("/clear")).await;
+            let cleared = client.exchange(4, None).await;
+            assert!(cleared.updates_of("session_info_update").iter().all(|update| update["_meta"].is_null()));
+            let before = cleared.updates_of("usage_update")[0]["used"].as_u64().unwrap();
+            let drop = json!({"sessionId": id, "paths": ["main.rs"]});
+            client.request(5, "_persuader/files/drop", drop).await;
+            let dropped = client.exchange(5, None).await;
+            assert!(dropped.updates_of("usage_update")[0]["used"].as_u64().unwrap() < before);
+            *session.lock().unwrap() = id;
+        }
+    })
+    .await;
+    session.into_inner().unwrap()
+}
+
+#[tokio::test]
+async fn the_steps_of_a_task_are_shown_as_a_plan_and_stored() {
+    let temp = tempfile::tempdir().unwrap();
+    let steps = |first: &str| {
+        json!({"todos": [{"text": "Read", "status": first}, {"text": "Fix", "status": "pending"}]})
+    };
+    let backend = Arc::new(MockBackend::with_responses([
+        call_reply("call_1", "update_todos", steps("in_progress")),
+        call_reply("call_2", "update_todos", steps("completed")),
+        text_reply("Half done."),
+        text_reply("Go on."),
+    ]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
+    factory.agent_tools = true;
+    factory.sessions = Some(temp.path().join("sessions"));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        let ask = |text: &str| json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+        client.request(2, "session/prompt", ask("Do it")).await;
+        let turn = client.exchange(2, None).await;
+        let plans = turn.updates_of("plan");
+        assert_eq!(plans.len(), 2);
+        assert_eq!(
+            plans[1]["entries"][0],
+            json!({"content": "Read", "priority": "medium", "status": "completed"})
+        );
+        // The list says it all.
+        assert!(turn.updates_of("tool_call").is_empty());
+        assert!(turn.permission_requests.is_empty());
+
+        let load = json!({"sessionId": session, "cwd": temp.path(), "mcpServers": []});
+        client.request(3, "session/load", load).await;
+        let loaded = client.exchange(3, None).await;
+        assert_eq!(loaded.updates_of("plan"), plans[1..]);
+        client.request(4, "session/prompt", ask("And now?")).await;
+        client.exchange(4, None).await;
+        client.request(5, "session/prompt", ask("/clear")).await;
+        let cleared = client.exchange(5, None).await;
+        assert_eq!(cleared.updates_of("plan")[0]["entries"], json!([]));
+    })
+    .await;
+    // Calls of earlier turns are not in the history, the open steps are.
+    let requests = backend.requests.lock().unwrap();
+    let system = &requests.last().unwrap()[0].content;
+    assert!(system.contains("[x] Read\n[ ] Fix"), "{system}");
 }

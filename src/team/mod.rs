@@ -21,6 +21,11 @@
 //! busy), so a chain of requests never loops back: `team_ask` answers such a
 //! request with an error and the asking agent continues without it.
 //!
+//! Without team mode the same tool asks subagents: the agent profiles with
+//! `subagent` ([`setup_subagents`]). They only work for the agent of the chat, do
+//! not ask each other, never edit while that agent may not, and follow the rules
+//! of their profile. Team members follow the rules of the agent that asks.
+//!
 //! Members do not stream to the user as the answer: their text reaches the
 //! observer as [`CoderObserver::thought`] (ACP `agent_thought_chunk`), their
 //! tool calls and edits as usual. Without an observer (terminal) they print
@@ -35,19 +40,24 @@ use serde_json::{Map, Value, json};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::cli::args::Args;
 use crate::coders::{Coder, CoderObserver};
 use crate::llm::models::ModelSettings;
 use crate::llm::{LlmBackend, ProviderBackend, ToolCallRequest, ToolSpec};
-use crate::prompts::{TEAM_LEAD, TEAM_MEMBER, TEAM_REQUEST};
-use crate::tools::{DenyTools, ToolApprover, ToolExecutor};
+use crate::profiles::{Mode, Profile};
+use crate::prompts::{SUBAGENT, TEAM_LEAD, TEAM_MEMBER, TEAM_REQUEST};
+use crate::tools::approvals::Approvals;
+use crate::tools::hooks::Hooks;
+use crate::tools::{DenyTools, Question, ToolApprover, ToolExecutor};
 
 /// The tool an agent uses to ask another agent of the team.
 pub const TOOL: &str = "team_ask";
 /// Name of the team lead when `team.lead.name` is not set.
 pub const DEFAULT_LEAD_NAME: &str = "teamlead";
+/// Name of the agent that asks subagents. No profile can have it.
+const MAIN_AGENT: &str = "main agent";
 /// Chat modes a member can work in (`architect` would need the user).
 const MEMBER_MODES: [&str; 2] = ["code", "ask"];
 /// Longest member description shown to the other agents.
@@ -217,7 +227,7 @@ impl TeamConfig {
     }
 }
 
-fn check_name(name: &str, key: &str) -> Result<()> {
+pub fn check_name(name: &str, key: &str) -> Result<()> {
     let valid = !name.is_empty()
         && name
             .chars()
@@ -239,34 +249,85 @@ struct Member {
     name: String,
     description: String,
     coder: tokio::sync::Mutex<Coder>,
+    /// Set for a subagent.
+    profile: Option<SubagentProfile>,
+}
+
+/// What a subagent takes from its profile when it is asked.
+struct SubagentProfile {
+    profile: Profile,
+    /// The provider to ask for the context window of the profile's model, until
+    /// that has happened: not at startup, which would wait for every server.
+    probe: Mutex<Option<liter_llm::LlmConfig>>,
+}
+
+/// The state of the agent that asks.
+pub struct Caller {
+    pub model: ModelSettings,
+    pub rules: Arc<Approvals>,
+    pub can_edit: bool,
+}
+
+impl Member {
+    /// Prepares `coder` for a request of `caller`.
+    async fn prepare(&self, coder: &mut Coder, caller: Caller) -> Result<()> {
+        let Some(SubagentProfile { profile, probe }) = &self.profile else {
+            coder.tools.approvals = caller.rules;
+            return Ok(());
+        };
+        // A profile that only the project has starts from what holds in this
+        // chat, so that it cannot get around the profile the user chose.
+        let rules = if profile.own {
+            &coder.profiles.base_rules
+        } else {
+            &caller.rules
+        };
+        coder.tools.approvals = Arc::new(profile.rules(rules, true)?);
+        let edits = caller.can_edit && profile.mode.unwrap_or(Mode::Code) == Mode::Code;
+        coder.chat_mode = if edits { Mode::Code } else { Mode::Ask }.name().to_string();
+        if profile.model.is_none() {
+            coder.model = caller.model;
+        }
+        let probe = probe.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(llm) = probe
+            && let Some(size) = crate::llm::served_context_window(&coder.model.name, &llm).await
+        {
+            coder.model.context_window = size;
+        }
+        Ok(())
+    }
 }
 
 impl Team {
     /// Builds the team from `(name, description, coder)` and links every
     /// member's toolbox to it. Returns the link for the lead's toolbox.
     pub fn assemble(lead: &str, members: Vec<(String, String, Coder)>) -> TeamLink {
+        let members = members
+            .into_iter()
+            .map(|(name, description, coder)| Member {
+                name,
+                description,
+                coder: tokio::sync::Mutex::new(coder),
+                profile: None,
+            })
+            .collect();
         let team = Arc::new(Self {
             lead: lead.to_string(),
-            members: members
-                .into_iter()
-                .map(|(name, description, coder)| Member {
-                    name,
-                    description,
-                    coder: tokio::sync::Mutex::new(coder),
-                })
-                .collect(),
+            members,
         });
         for member in &team.members {
             if let Ok(mut coder) = member.coder.try_lock() {
                 coder.tools.team = Some(TeamLink {
                     team: TeamRef::Member(Arc::downgrade(&team)),
                     agent: member.name.clone(),
+                    caller: Mutex::default(),
                 });
             }
         }
         TeamLink {
             team: TeamRef::Owner(team),
             agent: lead.to_string(),
+            caller: Mutex::default(),
         }
     }
 
@@ -296,6 +357,8 @@ pub struct TeamLink {
     team: TeamRef,
     /// The agent this link belongs to.
     agent: String,
+    /// Its state, for the next request.
+    caller: Mutex<Option<Caller>>,
 }
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -306,6 +369,11 @@ impl TeamLink {
             TeamRef::Owner(team) => Some(Arc::clone(team)),
             TeamRef::Member(team) => team.upgrade(),
         }
+    }
+
+    /// Tells the state of the agent that is about to call [`Self::ask`].
+    pub fn asking(&self, caller: Caller) {
+        *self.caller.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller);
     }
 
     /// The members with their models, e.g. `coder (ollama/qwen3)`.
@@ -335,10 +403,15 @@ impl TeamLink {
         if names.is_empty() {
             return None;
         }
+        let who = if team.members.iter().any(|member| member.profile.is_some()) {
+            "Ask another agent, a specialist,"
+        } else {
+            "Ask a member of your team"
+        };
         Some(ToolSpec {
             name: TOOL.to_string(),
             description: Some(format!(
-                "Ask a member of your team to do a task or answer a question, and wait for the reply. The member only knows what you write and the files you pass, and remembers earlier requests. Members:\n{}",
+                "{who} to do a task or answer a question, and wait for the reply. The member only knows what you write and the files you pass, and remembers earlier requests. Members:\n{}",
                 team.roster(&self.agent)
             )),
             parameters: json!({
@@ -392,6 +465,16 @@ impl TeamLink {
                     "Error: `{agent}` is waiting for a reply in this chain of requests and cannot be asked now; continue without it or ask someone else"
                 );
             };
+            let caller = self
+                .caller
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(caller) = caller
+                && let Err(error) = member.prepare(&mut coder, caller).await
+            {
+                return format!("Error: `{agent}` cannot work: {error:#}");
+            }
             // A request that was cancelled mid-way left its question behind.
             if coder
                 .messages
@@ -505,12 +588,8 @@ struct SharedApprover(Arc<dyn ToolApprover>);
 
 #[async_trait]
 impl ToolApprover for SharedApprover {
-    async fn approve(&self, server_tool: &str, args: &str) -> bool {
-        self.0.approve(server_tool, args).await
-    }
-
-    async fn approve_command(&self, command: &str) -> bool {
-        self.0.approve_command(command).await
+    async fn approve(&self, question: Question<'_>) -> bool {
+        self.0.approve(question).await
     }
 }
 
@@ -590,10 +669,127 @@ fn description(agent: &AgentConfig) -> String {
                 .find(|line| !line.is_empty())
         })
         .unwrap_or("");
+    shorten(text)
+}
+
+fn shorten(text: &str) -> String {
     match text.char_indices().nth(MAX_DESCRIPTION_CHARS) {
         Some((end, _)) => format!("{}...", &text[..end]),
         None => text.to_string(),
     }
+}
+
+/// The external tools, the approver and the hooks of the lead, shared with the members.
+struct Shared {
+    tools: Option<Arc<dyn ToolExecutor>>,
+    approver: Arc<dyn ToolApprover>,
+    /// A guard must not end where another agent does the work.
+    hooks: Arc<Hooks>,
+}
+
+impl Shared {
+    /// Makes those of `lead` shareable.
+    fn take(lead: &mut Coder) -> Self {
+        let approver = std::mem::replace(&mut lead.tools.approver, Box::new(DenyTools));
+        let shared = Self {
+            tools: lead.tools.mcp.take().map(Arc::from),
+            approver: Arc::from(approver),
+            hooks: Arc::clone(&lead.tools.hooks),
+        };
+        shared.give(lead);
+        shared
+    }
+
+    fn give(&self, coder: &mut Coder) {
+        coder.tools.mcp = self
+            .tools
+            .clone()
+            .map(|tools| Box::new(SharedTools(tools)) as Box<dyn ToolExecutor>);
+        coder.tools.approver = Box::new(SharedApprover(Arc::clone(&self.approver)));
+        coder.tools.hooks = Arc::clone(&self.hooks);
+    }
+
+    /// An agent that works next to `lead`, with a chat history of its own.
+    fn member(
+        &self,
+        lead: &Coder,
+        settings: ModelSettings,
+        backend: Box<dyn LlmBackend>,
+        args: &Args,
+    ) -> Coder {
+        let mut coder = Coder::new(lead.root.clone(), settings, backend, lead.repo.clone());
+        crate::configure_coder(&mut coder, args);
+        // Nobody would run the commands a member suggests.
+        coder.suggest_shell_commands = false;
+        // The list shown is the one of the lead.
+        coder.todos = None;
+        coder.spinner = lead.spinner;
+        coder.observer = lead.observer.as_ref().map(member_observer);
+        coder.lsp = lead.lsp.clone();
+        coder.undo_log = lead.undo_log.clone();
+        coder.usage = Arc::clone(&lead.usage);
+        coder.memory = lead.memory.clone();
+        coder.skills = lead.skills.clone();
+        coder.rag = lead.rag.clone();
+        coder.rag_context_tokens = lead.rag_context_tokens;
+        self.give(&mut coder);
+        // Project instructions (CLAUDE.md, ...) and other read-only files.
+        for file in &lead.files {
+            if lead.read_only_files.contains(file) {
+                coder.add_file(file, true);
+            }
+        }
+        coder
+    }
+}
+
+/// Lets `main` ask the agent profiles with `subagent`. Like [`setup`], call it
+/// once `main` is fully set up.
+pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
+    let all = Arc::clone(&main.profiles.all);
+    if !all.iter().any(|(_, profile)| profile.subagent) {
+        return;
+    }
+    let shared = Shared::take(main);
+    let mut members = Vec::new();
+    for (name, profile) in all.iter().filter(|(_, profile)| profile.subagent) {
+        let settings = match &profile.model {
+            Some(model) => ModelSettings::from_name_with_options(
+                model,
+                None,
+                None,
+                None,
+                defaults.args.lazy,
+                defaults.args.overeager,
+            ),
+            None => main.model.clone(),
+        };
+        let backend = (defaults.backend)(name, defaults.llm.clone());
+        let mut coder = shared.member(main, settings, backend, defaults.args);
+        coder.profiles.base_rules = Arc::clone(&main.profiles.base_rules);
+        coder.profile_prompt = SUBAGENT
+            .text()
+            .replace("{name}", name)
+            .replace("{prompt}", profile.prompt.trim());
+        let probe = defaults.probe_context_window && profile.model.is_some();
+        members.push(Member {
+            name: name.to_string(),
+            description: shorten(profile.summary()),
+            coder: tokio::sync::Mutex::new(coder),
+            profile: Some(SubagentProfile {
+                profile: profile.clone(),
+                probe: Mutex::new(probe.then(|| defaults.llm.clone())),
+            }),
+        });
+    }
+    main.tools.team = Some(TeamLink {
+        team: TeamRef::Owner(Arc::new(Team {
+            lead: MAIN_AGENT.to_string(),
+            members,
+        })),
+        agent: MAIN_AGENT.to_string(),
+        caller: Mutex::default(),
+    });
 }
 
 /// Turns `lead` into the team lead and builds the members from `config`.
@@ -609,20 +805,13 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
             defaults,
         )
         .await;
+        // What the chat goes back to without an agent profile.
+        lead.profiles.base_model = Some(settings.clone());
         lead.model = settings;
         lead.backend = (defaults.backend)(&config.lead_name, llm);
     }
 
-    let shared_tools: Option<Arc<dyn ToolExecutor>> = lead.tools.mcp.take().map(Arc::from);
-    lead.tools.mcp = shared_tools
-        .clone()
-        .map(|tools| Box::new(SharedTools(tools)) as Box<dyn ToolExecutor>);
-    let approver: Arc<dyn ToolApprover> = Arc::from(std::mem::replace(
-        &mut lead.tools.approver,
-        Box::new(DenyTools),
-    ));
-    lead.tools.approver = Box::new(SharedApprover(Arc::clone(&approver)));
-
+    let shared = Shared::take(lead);
     let mut members = Vec::new();
     for (name, agent) in &config.agents {
         let (settings, llm) = agent_model(
@@ -632,34 +821,9 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
             defaults,
         )
         .await;
-        let mut coder = Coder::new(
-            lead.root.clone(),
-            settings,
-            (defaults.backend)(name, llm),
-            lead.repo.clone(),
-        );
-        crate::configure_coder(&mut coder, defaults.args);
+        let backend = (defaults.backend)(name, llm);
+        let mut coder = shared.member(lead, settings, backend, defaults.args);
         coder.chat_mode = agent.mode.clone().unwrap_or_else(|| "code".to_string());
-        // Nobody would run the commands a member suggests.
-        coder.suggest_shell_commands = false;
-        coder.spinner = lead.spinner;
-        coder.observer = lead.observer.as_ref().map(member_observer);
-        coder.lsp = lead.lsp.clone();
-        coder.undo_log = lead.undo_log.clone();
-        coder.memory = lead.memory.clone();
-        coder.skills = lead.skills.clone();
-        coder.rag = lead.rag.clone();
-        coder.rag_context_tokens = lead.rag_context_tokens;
-        coder.tools.mcp = shared_tools
-            .clone()
-            .map(|tools| Box::new(SharedTools(tools)) as Box<dyn ToolExecutor>);
-        coder.tools.approver = Box::new(SharedApprover(Arc::clone(&approver)));
-        // Project instructions (CLAUDE.md, ...) and other read-only files.
-        for file in &lead.files {
-            if lead.read_only_files.contains(file) {
-                coder.add_file(file, true);
-            }
-        }
         members.push((name.clone(), description(agent), coder));
     }
 

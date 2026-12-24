@@ -1,0 +1,14 @@
+{
+  "name": "context7",
+  "version": "1.0.0",
+  "description": "Looks up current documentation of libraries and frameworks (Context7 by Upstash).",
+  "author": "persuader",
+  "homepage": "https://github.com/upstash/context7",
+  "requires": "Node.js 20.18 or later. The first start downloads the server from npm. Questions go to context7.com.",
+  "mcp_servers": {
+    "context7": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp@4.9.19"]
+    }
+  }
+}

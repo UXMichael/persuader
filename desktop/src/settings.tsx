@@ -7,9 +7,11 @@ import { changeSettings, type LoadedSettings, type Settings, type SettingsChange
 export const DEFAULTS: Settings = {
   theme: "system",
   project: null,
+  openProjects: [],
   projects: [],
   setupSkipped: [],
   sidePanelCollapsed: false,
+  taskListCollapsed: false,
   favoriteModels: [],
   hiddenModels: [],
 };
@@ -86,14 +88,16 @@ export function AppSettings(props: { project: string | null; onOpen: (project: s
                       <Button small aria-label={`Open ${path}`} onClick={() => props.onOpen(path)}>
                         Open
                       </Button>
-                      <Button
-                        small
-                        variant="ghost"
-                        aria-label={`Remove ${path}`}
-                        onClick={() => void change({ kind: "forgetProject", path })}
-                      >
-                        Remove
-                      </Button>
+                      {!settings.openProjects.includes(path) && (
+                        <Button
+                          small
+                          variant="ghost"
+                          aria-label={`Remove ${path}`}
+                          onClick={() => void change({ kind: "forgetProject", path })}
+                        >
+                          Remove
+                        </Button>
+                      )}
                     </>
                   )}
                 </FileActions>

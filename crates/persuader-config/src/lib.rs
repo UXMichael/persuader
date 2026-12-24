@@ -7,8 +7,10 @@
 
 mod edit;
 pub mod jsonc;
+mod worktree;
 
 pub use edit::{Change, apply_changes, update_file};
+pub use worktree::{main_checkout, project_config_file, project_path};
 
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Map, Value};
@@ -58,6 +60,21 @@ pub fn default_config_path() -> Result<PathBuf> {
     Ok(config_file_in(&directory))
 }
 
+/// Directory for what persuader keeps between sessions: `PERSUADER_STATE_DIR`
+/// or `~/.persuader`.
+pub fn state_dir() -> Option<PathBuf> {
+    let env = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+    env("PERSUADER_STATE_DIR").map(PathBuf::from).or_else(|| {
+        env("HOME")
+            .or_else(|| env("USERPROFILE"))
+            .map(|home| PathBuf::from(home).join(".persuader"))
+    })
+}
+
 /// The config file in `directory`: [`CONFIG_FILE`], or the newest of
 /// [`LEGACY_CONFIG_FILES`] when only an old name exists there.
 pub fn config_file_in(directory: &Path) -> PathBuf {
@@ -98,13 +115,23 @@ fn ensure_default_config_at(path: PathBuf) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Loads the user config merged with the project configs (Git root, then
-/// `cwd`) or with `explicit_config` instead of them.
-pub fn load_config(
+/// A config file that was read.
+#[derive(Debug, Clone)]
+pub struct ConfigLayer {
+    pub path: PathBuf,
+    pub value: Value,
+    /// The user's own file (the user config, or the one named with `--config`),
+    /// unlike a file of the project, which may come from someone else.
+    pub trusted: bool,
+}
+
+/// Reads the user config and the project configs (Git root, then `cwd`), or
+/// `explicit_config` instead of them. Later files win.
+pub fn load_layers(
     cwd: &Path,
     git_root: Option<&Path>,
     explicit_config: Option<&Path>,
-) -> Result<Value> {
+) -> Result<Vec<ConfigLayer>> {
     let default_path = ensure_default_config()?;
     let mut paths = vec![(default_path, true)];
 
@@ -117,33 +144,50 @@ pub fn load_config(
         paths.push((explicit, true));
     } else {
         if let Some(root) = git_root {
-            paths.push((config_file_in(root), false));
+            paths.push((project_config_file(root), false));
         }
-        let cwd_config = config_file_in(cwd);
+        let cwd_config = project_config_file(cwd);
         if git_root != Some(cwd) {
             paths.push((cwd_config, false));
         }
     }
 
-    merge_config_files(&paths)
+    read_layers(&paths)
 }
 
-/// Reads `(path, required)` files and merges them; later files win per key.
-pub fn merge_config_files(paths: &[(PathBuf, bool)]) -> Result<Value> {
-    let mut result = Value::Object(Map::new());
-    for (path, required) in paths {
+/// Reads `(path, own)` files. Those of the user are required, too.
+fn read_layers(paths: &[(PathBuf, bool)]) -> Result<Vec<ConfigLayer>> {
+    let mut layers = Vec::new();
+    for (path, own) in paths {
         let contents = match fs::read_to_string(path) {
             Ok(contents) => contents,
-            Err(error) if !required && error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if !own && error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(error)
                     .with_context(|| format!("could not read config {}", path.display()));
             }
         };
-        let value = parse_config(path, &contents)?;
-        merge_tables(&mut result, value);
+        layers.push(ConfigLayer {
+            path: path.clone(),
+            value: parse_config(path, &contents)?,
+            trusted: *own,
+        });
     }
-    Ok(result)
+    Ok(layers)
+}
+
+/// Merges the files; later ones win per key.
+pub fn merge_layers(layers: &[ConfigLayer]) -> Value {
+    let mut result = Value::Object(Map::new());
+    for layer in layers {
+        merge_tables(&mut result, layer.value.clone());
+    }
+    result
+}
+
+/// Reads `(path, required)` files and merges them; later files win per key.
+pub fn merge_config_files(paths: &[(PathBuf, bool)]) -> Result<Value> {
+    Ok(merge_layers(&read_layers(paths)?))
 }
 
 /// Parses a config file: TOML for `*.toml` files (the format up to 0.5.3,

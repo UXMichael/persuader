@@ -42,10 +42,27 @@
     "project-instructions": true,
     "claude-skills": true,
     "claude-mcp": true,
+    "extensions": true,
     "lsp": true,
     "lsp-timeout": 30,
     "agent-tools": true,
     "max-tool-calls": 25,
+    // Tool calls that do not ask, always ask or are refused:
+    // "approvals": {
+    //     "tools": { "edit_file": "always", "fetch_url docs.rs": "always" },
+    //     "allow_commands": ["cargo test *", "git status"],
+    //     "deny_commands": ["git push *"],
+    // },
+    // Agent profiles, chosen in the chat or with /profile:
+    // "agent-profile": "reviewer",
+    // "profiles": {
+    //     "reviewer": {
+    //         "description": "Reviews changes for bugs and missing tests",
+    //         "prompt": "You review code. Name the file and line of every finding.",
+    //         "mode": "ask",
+    //         "subagent": true,
+    //     },
+    // },
     // "prompts-dir": "/path/to/prompts",
 
     // Files added to the chat for every project:

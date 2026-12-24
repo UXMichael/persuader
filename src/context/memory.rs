@@ -142,12 +142,16 @@ impl MemoryStore {
         self.embedder.as_deref().map(|embedder| embedder.id())
     }
 
-    /// Project notes under `root`, user notes next to the user config file.
+    /// Project notes under `root` (or its main checkout, see
+    /// [`persuader_config::project_path`]), user notes next to the user config file.
     pub fn for_project(root: &Path) -> Self {
         let user = crate::cli::config::default_config_path()
             .ok()
             .and_then(|config| config.parent().map(|dir| dir.join("memory")));
-        Self::new(Some(root.join(PROJECT_DIR)), user)
+        Self::new(
+            Some(persuader_config::project_path(root, PROJECT_DIR)),
+            user,
+        )
     }
 
     fn dir(&self, scope: Scope) -> Option<&Path> {

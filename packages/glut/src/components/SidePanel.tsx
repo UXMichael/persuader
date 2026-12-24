@@ -17,6 +17,8 @@ const LABELS: SidePanelLabels = {
 
 export interface SidePanelProps {
   title: string;
+  /** The edge it is at. */
+  side?: "left" | "right";
   collapsed: boolean;
   onToggle: () => void;
   labels?: Partial<SidePanelLabels>;
@@ -26,14 +28,23 @@ export interface SidePanelProps {
 }
 
 /**
- * A panel at the right edge that collapses to a narrow bar. The content is only
+ * A panel at the edge of the window that collapses to a narrow bar. The content is only
  * hidden then, so it keeps its state.
  */
-export function SidePanel({ title, collapsed, onToggle, labels, toolbar, children }: SidePanelProps) {
+export function SidePanel(props: SidePanelProps) {
+  const { title, side = "right", collapsed, onToggle, labels, toolbar, children } = props;
+  const left = side === "left";
   const id = useId();
   const text = { ...LABELS, ...labels };
   return (
-    <aside className={classes("g-sidepanel", collapsed && "g-sidepanel--collapsed")} aria-label={title}>
+    <aside
+      className={classes(
+        "g-sidepanel",
+        left && "g-sidepanel--left",
+        collapsed && "g-sidepanel--collapsed",
+      )}
+      aria-label={title}
+    >
       <div className="g-sidepanel__head">
         {!collapsed && <span>{title}</span>}
         <Button
@@ -48,7 +59,15 @@ export function SidePanel({ title, collapsed, onToggle, labels, toolbar, childre
         >
           <Icon>
             <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2" />
-            <path d={collapsed ? "M12.5 3.75v12.5M8.5 8 6.5 10l2 2" : "M12.5 3.75v12.5M6.5 8l2 2-2 2"} />
+            <path d={left ? "M7.5 3.75v12.5" : "M12.5 3.75v12.5"} />
+            {/* The arrow points to where the edge of the panel goes. */}
+            <path
+              d={
+                left
+                  ? collapsed ? "M11.5 8l2 2-2 2" : "M13.5 8l-2 2 2 2"
+                  : collapsed ? "M8.5 8l-2 2 2 2" : "M6.5 8l2 2-2 2"
+              }
+            />
           </Icon>
         </Button>
       </div>

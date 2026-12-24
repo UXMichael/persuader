@@ -41,7 +41,7 @@ const MAX_FILE_BYTES: u64 = 1 << 20;
 /// first: `cwd` and its parents up to the Git root. `None` when this is no
 /// persuader project, i.e. neither `cwd` nor the Git root has a config file.
 pub fn project_dirs(cwd: &Path, git_root: Option<&Path>) -> Option<Vec<PathBuf>> {
-    let is_project = |dir: &Path| persuader_config::config_file_in(dir).is_file();
+    let is_project = |dir: &Path| persuader_config::project_config_file(dir).is_file();
     if !is_project(cwd) && !git_root.is_some_and(is_project) {
         return None;
     }
@@ -63,6 +63,7 @@ pub fn project_dirs(cwd: &Path, git_root: Option<&Path>) -> Option<Vec<PathBuf>>
 pub enum Scope {
     Personal,
     Project,
+    Extension,
 }
 
 impl Scope {
@@ -70,6 +71,7 @@ impl Scope {
         match self {
             Scope::Personal => "personal",
             Scope::Project => "project",
+            Scope::Extension => "extension",
         }
     }
 }
@@ -87,7 +89,8 @@ pub struct Skill {
     pub for_model: bool,
     /// The user may call it (no `user-invocable: false`).
     pub for_user: bool,
-    dir: PathBuf,
+    /// `None` for a command of an extension, which is a single file.
+    dir: Option<PathBuf>,
     body: String,
 }
 
@@ -98,11 +101,26 @@ pub struct SkillStore {
     personal: Option<PathBuf>,
     /// Project directories, nearest first; the last one contains the others.
     project: Vec<PathBuf>,
+    /// The allowed extensions by name.
+    extensions: Vec<(String, PathBuf)>,
 }
 
 impl SkillStore {
     pub fn new(personal: Option<PathBuf>, project: Vec<PathBuf>) -> Self {
-        Self { personal, project }
+        Self {
+            personal,
+            project,
+            extensions: Vec::new(),
+        }
+    }
+
+    /// Adds the skills and commands of the extension `name` in `dir`. They come
+    /// after the others of the same name.
+    pub fn add_extension(&mut self, name: &str, dir: &Path) {
+        let entry = (name.to_string(), dir.to_path_buf());
+        if !self.extensions.contains(&entry) {
+            self.extensions.push(entry);
+        }
     }
 
     /// The user's personal skills and those of `project` ([`project_dirs`]).
@@ -126,7 +144,11 @@ impl SkillStore {
             .iter()
             .map(|dir| (Scope::Project, dir.join(".claude").join("skills")));
         let mut skills: Vec<Skill> = Vec::new();
-        for (scope, dir) in personal.chain(project) {
+        let extensions = self
+            .extensions
+            .iter()
+            .map(|(_, dir)| (Scope::Extension, dir.join("skills")));
+        for (scope, dir) in personal.chain(project).chain(extensions) {
             let Ok(entries) = fs::read_dir(&dir) else {
                 continue;
             };
@@ -146,11 +168,18 @@ impl SkillStore {
                 let Ok(text) = read_inside(&dir, SKILL_FILE) else {
                     continue;
                 };
-                let Some(skill) = parse(&text, scope, dir) else {
+                let Some(skill) = parse(&text, scope, dir, None) else {
                     continue;
                 };
                 if !skills.iter().any(|other| other.name == skill.name) {
                     skills.push(skill);
+                }
+            }
+        }
+        for (_, dir) in &self.extensions {
+            for command in commands(&dir.join("commands")) {
+                if !skills.iter().any(|other| other.name == command.name) {
+                    skills.push(command);
                 }
             }
         }
@@ -196,12 +225,11 @@ impl SkillStore {
     /// The skill as the model reads it, with `arguments` filled in.
     pub fn render(&self, skill: &Skill, arguments: &str) -> String {
         let project = self.project.first().map(PathBuf::as_path);
-        let mut text = format!(
-            "Skill `{}`, base directory: {}\n",
-            skill.name,
-            skill.dir.display()
-        );
-        let files = files(&skill.dir);
+        let mut text = match &skill.dir {
+            Some(dir) => format!("Skill `{}`, base directory: {}\n", skill.name, dir.display()),
+            None => format!("Command `/{}`\n", skill.name),
+        };
+        let files = skill.dir.as_deref().map(files).unwrap_or_default();
         if !files.is_empty() {
             text.push_str(&format!(
                 "Files of the skill, to read with the `{SKILL_TOOL}` tool (`file`): {}\n",
@@ -225,7 +253,10 @@ impl SkillStore {
             .filter(|skill| skill.for_model)
             .ok_or_else(|| anyhow!("there is no skill `{name}`; the system prompt lists them"))?;
         match file.filter(|file| !file.trim().is_empty()) {
-            Some(file) => read_inside(&skill.dir, file.trim()),
+            Some(file) => {
+                let dir = skill.dir.as_deref().context("it has no files")?;
+                read_inside(dir, file.trim())
+            }
             None => Ok(self.render(&skill, arguments)),
         }
     }
@@ -319,7 +350,7 @@ fn substitute(skill: &Skill, arguments: &str, project: Option<&Path>) -> String 
         let whole = found[0].to_string();
         if let Some(dir) = found.name("dir") {
             let path = match dir.as_str() {
-                "CLAUDE_SKILL_DIR" => Some(skill.dir.as_path()),
+                "CLAUDE_SKILL_DIR" => skill.dir.as_deref(),
                 _ => project,
             };
             return path.map_or(whole, |path| path.to_string_lossy().into_owned());
@@ -377,7 +408,33 @@ fn split_arguments(text: &str) -> Vec<String> {
     values
 }
 
-fn parse(text: &str, scope: Scope, dir: PathBuf) -> Option<Skill> {
+/// The commands of an extension: the files `<name>.md` in `dir`, with the front
+/// matter of a skill. Only the user calls them.
+fn commands(dir: &Path) -> Vec<Skill> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
+    names.sort();
+    names
+        .iter()
+        .filter_map(|file| {
+            let file = file.to_str()?;
+            let name = file.strip_suffix(".md")?;
+            let text = read_inside(dir, file).ok()?;
+            let command = parse(&text, Scope::Extension, dir.to_path_buf(), Some(name))?;
+            Some(Skill {
+                for_model: false,
+                for_user: true,
+                dir: None,
+                ..command
+            })
+        })
+        .collect()
+}
+
+/// `name` wins over the one in the text.
+fn parse(text: &str, scope: Scope, dir: PathBuf, name: Option<&str>) -> Option<Skill> {
     let (fields, body) = front_matter(text);
     let field = |key: &str| {
         fields
@@ -391,7 +448,9 @@ fn parse(text: &str, scope: Scope, dir: PathBuf) -> Option<Skill> {
                 .chars()
                 .any(|char| char.is_whitespace() || char.is_control())
     };
-    let name = Some(field("name"))
+    let name = name
+        .map(str::to_string)
+        .or_else(|| Some(field("name")))
         .filter(usable)
         .or_else(|| Some(dir.file_name()?.to_string_lossy().into_owned()).filter(usable))?;
     let mut description = field("description");
@@ -413,7 +472,7 @@ fn parse(text: &str, scope: Scope, dir: PathBuf) -> Option<Skill> {
         arguments: fields.get("arguments").map(Field::list).unwrap_or_default(),
         for_model: !field("disable-model-invocation").eq_ignore_ascii_case("true"),
         for_user: !field("user-invocable").eq_ignore_ascii_case("false"),
-        dir,
+        dir: Some(dir),
         body: body.to_string(),
     })
 }
@@ -558,7 +617,7 @@ mod tests {
 
     fn skill(front: &str, body: &str) -> Skill {
         let text = format!("---\n{front}\n---\n{body}");
-        parse(&text, Scope::Project, PathBuf::from("/skills/demo")).unwrap()
+        parse(&text, Scope::Project, PathBuf::from("/skills/demo"), None).unwrap()
     }
 
     #[test]

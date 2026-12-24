@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 
 use crate::mcp::project::{Choice, FILE, ProjectServer};
-use crate::tools::ToolApprover;
+use crate::tools::{About, Question, ToolApprover};
 use crate::utils::visible;
+use persuader_extensions::{self as extensions, Extension};
 
 pub struct ConsoleToolApprover {
     pub yes_always: bool,
@@ -20,28 +21,33 @@ pub struct ConsoleToolApprover {
 
 #[async_trait]
 impl ToolApprover for ConsoleToolApprover {
-    async fn approve(&self, server_tool: &str, args: &str) -> bool {
-        let text = format!("Tool call: {} {}", visible(server_tool), visible(args));
+    async fn approve(&self, question: Question<'_>) -> bool {
+        let (text, prompt) = match question.about {
+            About::Tool(label) => (
+                format!("Tool call: {} {}", visible(label), visible(question.args)),
+                "Allow this tool call?",
+            ),
+            About::Command(command) => (
+                format!("Run command: {}", visible(command)),
+                "Run this command?",
+            ),
+            About::Edit(edit) => (
+                format!("Edit {}\n{}", visible(&edit.shown), visible(&edit.diff())),
+                "Write this change?",
+            ),
+        };
         if self.pretty {
             println!("\x1b[33m{text}\x1b[0m");
         } else {
             println!("{text}");
         }
-        if self.yes_always || self.brave.load(Ordering::Relaxed) {
+        // Not even `yes_always` and brave mode skip the question for commands.
+        let is_command = matches!(question.about, About::Command(_));
+        let automatic = self.yes_always || self.brave.load(Ordering::Relaxed);
+        if automatic && !is_command && !question.required {
             return true;
         }
-        confirm("Allow this tool call?")
-    }
-
-    async fn approve_command(&self, command: &str) -> bool {
-        // Not even `yes_always` and brave mode skip the question.
-        let text = format!("Run command: {}", visible(command));
-        if self.pretty {
-            println!("\x1b[33m{text}\x1b[0m");
-        } else {
-            println!("{text}");
-        }
-        confirm("Run this command?")
+        confirm(prompt)
     }
 }
 
@@ -62,7 +68,26 @@ pub fn ask_project_server(server: &ProjectServer) -> Choice {
         "This project wants to use an MCP server ({FILE}). It can run programs on your computer or send data to the address:\n  {}",
         server.describe()
     );
-    print!("Start it? [y]es, [a]lways, [N]o, ne[v]er: ");
+    ask_choice("Start it?")
+}
+
+/// Asks whether an extension may be used.
+pub fn ask_extension(extension: &Extension) -> extensions::Choice {
+    println!("{}", crate::extensions::question(extension));
+    extension_choice(ask_choice("Use it?"))
+}
+
+pub fn extension_choice(choice: Choice) -> extensions::Choice {
+    match choice {
+        Choice::Allow => extensions::Choice::AllowOnce,
+        Choice::AlwaysAllow => extensions::Choice::Allow,
+        Choice::Reject => extensions::Choice::RejectOnce,
+        Choice::NeverAllow => extensions::Choice::TurnOff,
+    }
+}
+
+fn ask_choice(question: &str) -> Choice {
+    print!("{question} [y]es, [a]lways, [N]o, ne[v]er: ");
     let _ = std::io::stdout().flush();
     let mut response = String::new();
     match std::io::stdin().read_line(&mut response) {

@@ -9,20 +9,31 @@
     "directory": "packages/glut"
   },
   "type": "module",
-  "sideEffects": ["**/*.css"],
-  "files": ["dist"],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "files": [
+    "dist"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles/styles.css",
     "./tokens.css": "./src/styles/tokens.css",
-    "./fonts.css": "./src/styles/fonts.css"
+    "./fonts.css": "./src/styles/fonts.css",
+    "./terminal": "./src/terminal.ts",
+    "./terminal.css": "./src/styles/terminal.css"
   },
   "publishConfig": {
     "exports": {
-      ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
       "./styles.css": "./dist/styles/styles.css",
       "./tokens.css": "./dist/styles/tokens.css",
-      "./fonts.css": "./dist/styles/fonts.css"
+      "./fonts.css": "./dist/styles/fonts.css",
+      "./terminal": { "types": "./dist/terminal.d.ts", "default": "./dist/terminal.js" },
+      "./terminal.css": "./dist/styles/terminal.css"
     }
   },
   "scripts": {
@@ -41,6 +52,8 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/public-sans": "^5.3.1",
     "@fontsource-variable/schibsted-grotesk": "^5.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "diff": "^9.0.0"
   },
   "devDependencies": {

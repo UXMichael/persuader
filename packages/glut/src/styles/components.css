@@ -114,6 +114,19 @@
 .g-stat--live .g-stat__label::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 7px;
   border-radius: 2px; background: var(--brand); vertical-align: 0; }
 
+/* ---------------------------------------------------------------- Füllstand
+   Petrol statt Orange: Der Füllstand steht dauernd da und ist nicht die Hauptsache der Ansicht. */
+.g-meter { display: flex; align-items: center; gap: var(--space-2); font: 450 12.5px/18px var(--font-text);
+  font-variant-numeric: tabular-nums; color: var(--ink-muted); }
+.g-meter__label { font-weight: 600; }
+.g-meter__track { flex: none; width: 96px; height: 6px; overflow: hidden; border-radius: var(--radius-pill);
+  background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.g-meter__bar { display: block; height: 100%; border-radius: inherit; background: var(--petrol); }
+.g-meter--warning .g-meter__bar { background: var(--warning); }
+.g-meter--danger .g-meter__bar { background: var(--danger); }
+.g-meter--warning .g-meter__text { color: var(--warning); }
+.g-meter--danger .g-meter__text { color: var(--danger); }
+
 /* ---------------------------------------------------------------- Tabelle */
 .g-table { width: 100%; border-collapse: collapse; background: var(--surface); font: 400 14px/21px var(--font-text); color: var(--ink); }
 .g-table th { text-align: left; font: 600 12.5px/18px var(--font-text); color: var(--ink-muted);
@@ -173,6 +186,24 @@
 .g-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
 .g-tooltip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--radius-sm); box-shadow: var(--shadow-pop); padding: 6px 9px; font: 400 12.5px/18px var(--font-text); white-space: nowrap; }
+
+/* Säulen über der Zeit: eine Farbe, weil sie eine Sache zeigen. Die Achse steht links neben der Fläche. */
+.g-bars { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2); font-variant-numeric: tabular-nums; color: var(--ink-muted); }
+.g-bars__axis { position: relative; width: 48px; }
+.g-bars__axis span { position: absolute; right: 0; transform: translateY(50%); white-space: nowrap; }
+.g-bars__plot { position: relative; height: 200px; }
+.g-bars__line { position: absolute; right: 0; left: 0; height: 1px; background: var(--chart-grid); }
+.g-bars__line:first-child { background: var(--chart-axis); }
+.g-bars__columns { position: absolute; inset: 0; display: flex; }
+.g-bars__slot { display: flex; flex: 1; align-items: end; justify-content: center; min-width: 0; padding: 0 1px; border-radius: var(--radius-sm); }
+.g-bars__slot:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: -1px; }
+.g-bars__slot[data-active] { background: color-mix(in srgb, var(--chart-1) 10%, transparent); }
+.g-bars__bar { width: 100%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--chart-1); }
+.g-bars__tooltip { z-index: 1; margin-bottom: var(--space-2); color: var(--ink-muted); }
+.g-bars__tooltip strong { color: var(--ink); font-weight: 600; }
+.g-bars__ticks { grid-column: 2; display: flex; height: 16px; }
+.g-bars__ticks > span { display: flex; flex: 1; justify-content: center; min-width: 0; white-space: nowrap; }
+.g-bars__empty { margin: 0; padding: var(--space-6) 0; font: 400 14px/21px var(--font-text); color: var(--ink-muted); text-align: center; }
 
 /* ================================================================ Werkzeuge
    Bausteine für Arbeitsprogramme: Gespräch, Dateien, Änderungen, Einstellungen */
@@ -256,6 +287,55 @@
 .g-diff tr.note { color: var(--ink-muted); }
 .g-diff__note { margin: 0; font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 
+/* Kommentare an Zeilen. Die Schaltfläche liegt über der Zeilennummer und erscheint an der Zeile unter dem Zeiger. */
+.g-diff .number { position: relative; }
+.g-diff__comment { position: absolute; top: 0; right: 0; width: 20px; height: 20px; padding: 2px; border: 0; border-radius: var(--radius-sm);
+  background: var(--brand-strong); color: var(--surface); opacity: 0; cursor: pointer; }
+.g-diff__comment > svg { display: block; width: 16px; height: 16px; }
+.g-diff tr:hover .g-diff__comment, .g-diff__comment:focus-visible { opacity: 1; }
+.g-diff__comment:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 1px; }
+.g-diff tr.comment > td { padding: var(--space-2); white-space: normal; font: 400 14px/21px var(--font-text); }
+/* Bleibt links stehen, wenn lange Zeilen seitwärts laufen. */
+.g-diff__remark, .g-diff__form { position: sticky; left: var(--space-2); box-sizing: border-box; max-width: 560px; border: 1px solid var(--line);
+  border-radius: var(--radius-md); background: var(--surface); padding: var(--space-2) var(--space-3); }
+.g-diff__remark { display: flex; align-items: center; gap: var(--space-2); }
+.g-diff__remark > p { flex: 1; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.g-diff__form { display: grid; gap: var(--space-2); }
+.g-diff__actions { display: flex; gap: var(--space-2); }
+
+/* ---------------------------------------------------------------- Schritte
+   Das Zeichen trägt den Zustand, die Farbe wiederholt ihn. Eingeklappt bleibt der aktuelle Schritt sichtbar. */
+.g-todo__title { font-weight: 600; }
+.g-todo__progress { margin-left: var(--space-1); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.g-todo__current { margin-left: var(--space-2); }
+.g-todo[open] .g-todo__current { display: none; }
+.g-todo__items { display: grid; gap: var(--space-1); max-height: 30vh; margin: 0; padding: var(--space-1) var(--space-3) var(--space-3); overflow-y: auto; list-style: none; }
+.g-todo__item { display: flex; align-items: start; gap: var(--space-2); overflow-wrap: anywhere; }
+.g-todo__item--active { font-weight: 600; }
+.g-todo__item--done { color: var(--ink-muted); }
+.g-todo__mark { flex: none; fill: none; stroke: var(--line-strong); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.g-todo__mark--active { stroke: var(--brand); }
+.g-todo__dot { fill: var(--brand); stroke: none; }
+.g-todo__mark--done { stroke: var(--success); }
+.g-visually-hidden { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- Untere Leiste */
+.g-bottompanel { position: relative; display: flex; flex: none; flex-direction: column; box-sizing: border-box; min-height: 0; border-top: 1px solid var(--line); background: var(--surface); }
+.g-bottompanel[hidden] { display: none; }
+.g-bottompanel__edge { position: absolute; z-index: 1; top: -4px; right: 0; left: 0; height: 8px; cursor: ns-resize; touch-action: none; }
+.g-bottompanel__edge::after { content: ""; position: absolute; top: 3px; right: 0; left: 0; height: 2px; }
+.g-bottompanel__edge:is(:hover, :focus-visible)::after { background: var(--brand-strong); }
+.g-bottompanel__edge:focus-visible { outline: none; }
+.g-bottompanel__head { display: flex; flex: none; align-items: center; gap: var(--space-2); min-height: 40px; padding: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--line); font: 400 14px/20px var(--font-text); }
+.g-bottompanel__title { flex: none; font-weight: 600; color: var(--ink); }
+.g-bottompanel__detail { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
+.g-bottompanel__actions { display: flex; flex: none; gap: var(--space-1); margin-left: auto; }
+.g-bottompanel__body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-2) var(--space-4); }
+
+/* ---------------------------------------------------------------- Terminal */
+.g-terminal { width: 100%; height: 100%; overflow: hidden; background: var(--surface); }
+
 /* ---------------------------------------------------------------- Gespräch */
 .g-message { max-width: 72ch; font: 400 16px/26px var(--font-text); color: var(--ink); overflow-wrap: anywhere; }
 .g-message--user { padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-lg);
@@ -336,6 +416,7 @@
 
 /* ---------------------------------------------------------------- Seitenleiste */
 .g-sidepanel { display: flex; flex: none; flex-direction: column; width: 296px; border-left: 1px solid var(--line); background: var(--surface); }
+.g-sidepanel--left { width: 264px; border-right: 1px solid var(--line); border-left: 0; }
 .g-sidepanel--collapsed { width: 48px; }
 .g-sidepanel__head { display: flex; flex: none; align-items: center; padding: var(--space-2) 7px var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--line); color: var(--ink-muted); font: 600 14px/20px var(--font-text); }
@@ -346,6 +427,32 @@
 .g-sidepanel__body { flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; font: 400 14px/21px var(--font-text); }
 .g-sidepanel__body > :first-child { margin-top: 0; }
 .g-sidepanel__body[hidden] { display: none; }
+
+/* ---------------------------------------------------------------- Aufgabenliste
+   Der Zustand steht immer als Wort da, der Punkt wiederholt ihn nur in Farbe. */
+.g-tasks { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.g-tasks ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; list-style: none; margin: 0 calc(-1 * var(--space-2)); padding: 0; }
+.g-tasks__head { display: flex; align-items: center; gap: var(--space-1); min-height: var(--control-sm); margin-right: calc(-1 * var(--space-2)); }
+.g-tasks__title { overflow: hidden; margin: 0 auto 0 0; font: 600 14px/20px var(--font-text); color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.g-tasks .g-btn { flex: none; padding: 0 var(--space-2); }
+.g-tasks__item { display: flex; align-items: center; border-radius: var(--radius-md); }
+.g-tasks__item:hover { background: var(--surface-sunken); }
+.g-tasks__item:has(> [aria-current]) { background: var(--brand-tint); }
+.g-tasks__task { display: block; flex: 1; min-width: 0; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-md); background: none;
+  color: var(--ink); font: 400 14px/20px var(--font-text); text-align: left; cursor: pointer; }
+.g-tasks__task:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: -2px; }
+.g-tasks__name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-tasks__task[aria-current] > .g-tasks__name { color: var(--brand-text); font-weight: 600; }
+.g-tasks__detail { display: flex; gap: var(--space-2); font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); white-space: nowrap; }
+.g-tasks__more { overflow: hidden; text-overflow: ellipsis; }
+.g-tasks__state { flex: none; }
+.g-tasks__state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; vertical-align: 1px; border-radius: var(--radius-pill); background: var(--line-strong); }
+.g-tasks__state--ok::before { background: var(--success); }
+.g-tasks__state--warn { color: var(--warning); font-weight: 600; }
+.g-tasks__state--warn::before { background: var(--warning); }
+.g-tasks__state--danger { color: var(--danger); }
+.g-tasks__state--danger::before { background: var(--danger); }
+.g-tasks__state--info::before { background: var(--petrol); }
 
 /* ---------------------------------------------------------------- Denken
    Die einzige Bewegung ohne Handlung: Sie zeigt, dass gearbeitet wird. Bei reduzierter
@@ -379,3 +486,37 @@
   .g-thinking__ember { animation: g-ember-calm 2.4s ease-in-out infinite; }
   .g-forge { --forge-time: 2.4s; --forge-lift: 8deg; }
 }
+
+/* ---------------------------------------------------------------- Freigabe */
+.g-approval { display: grid; gap: var(--space-3); }
+.g-approval__head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.g-approval__title { margin: 0; font: 600 16px/24px var(--font-text); color: var(--ink); overflow-wrap: anywhere; }
+.g-approval__body { min-width: 0; }
+.g-approval__body .g-codeblock, .g-approval__body .g-diff__scroll { max-height: 30vh; overflow: auto; }
+.g-approval__note { margin: 0; max-width: 72ch; font: 400 14px/21px var(--font-text); color: var(--ink-muted); }
+.g-approval__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.g-approval__more { margin-left: auto; }
+
+/* ---------------------------------------------------------------- Regeln */
+.g-rules { width: 100%; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.g-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-4);
+  padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
+.g-rule__name { font: 600 14px/20px var(--font-mono); color: var(--ink); overflow-wrap: anywhere; }
+.g-rule__origin { margin-left: var(--space-2); font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
+.g-rule__text { margin: 2px 0 0; font: 400 14px/21px var(--font-text); color: var(--ink-muted); }
+.g-rule__control { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.g-rule__control .g-select { width: 200px; }
+@media (max-width: 560px) { .g-rule { grid-template-columns: 1fr; } .g-rule__control { justify-content: flex-start; } }
+
+/* ---------------------------------------------------------------- Einträge */
+.g-entries { width: 100%; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.g-entry { display: grid; gap: var(--space-2); padding: var(--space-4) 0; border-bottom: 1px solid var(--line); }
+.g-panel > .g-entries:last-child > .g-entry:last-child { border-bottom: 0; padding-bottom: 0; }
+.g-entry__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2) var(--space-4); }
+.g-entry__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; min-height: var(--control-sm); }
+.g-entry__title { font: 600 16px/24px var(--font-text); color: var(--ink); overflow-wrap: anywhere; }
+.g-entry__meta { font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
+.g-entry__actions { display: flex; flex: none; gap: var(--space-2); }
+.g-entry__text { margin: 0; max-width: 72ch; font: 400 14px/21px var(--font-text); color: var(--ink-muted); }
+.g-entry__more { min-width: 0; }
+@media (max-width: 560px) { .g-entry__head { flex-direction: column; } }

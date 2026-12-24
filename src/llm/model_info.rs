@@ -36,9 +36,9 @@ pub fn default_metadata_files(cwd: &Path, git_root: Option<&Path>) -> Vec<PathBu
         paths.push(PathBuf::from(home).join(METADATA_FILE));
     }
     if let Some(root) = git_root {
-        paths.push(root.join(METADATA_FILE));
+        paths.push(persuader_config::project_path(root, METADATA_FILE));
     }
-    paths.push(cwd.join(METADATA_FILE));
+    paths.push(persuader_config::project_path(cwd, METADATA_FILE));
     let mut unique = Vec::new();
     for path in paths {
         if !unique.contains(&path) {

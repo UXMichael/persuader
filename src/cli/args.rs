@@ -1,7 +1,13 @@
-use anyhow::Result;
-use clap::{ArgAction, CommandFactory, FromArgMatches, Parser};
+use crate::profiles::Profiles;
+use crate::tools::approvals::Approvals;
+use anyhow::{Context, Result};
+use clap::{ArgAction, ArgMatches, CommandFactory, FromArgMatches, Parser};
+use persuader_config::ConfigLayer;
+use persuader_extensions::{Choice, Extensions};
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Parser)]
 #[command(
@@ -45,6 +51,10 @@ pub struct Args {
     pub overeager: Option<bool>,
     #[arg(long, env = "PERSUADER_CHAT_MODE", default_value = "code")]
     pub chat_mode: String,
+    /// Agent profile of the config section `profiles` to start with: its model,
+    /// chat mode, instructions and rules about tools. `none` starts without one.
+    #[arg(long, env = "PERSUADER_AGENT_PROFILE", value_name = "NAME")]
+    pub agent_profile: Option<String>,
     #[arg(long, env = "PERSUADER_AUTO_COMMITS", default_value_t = true, action = ArgAction::Set)]
     pub auto_commits: bool,
     #[arg(long, env = "PERSUADER_DIRTY_COMMITS", default_value_t = false, action = ArgAction::Set)]
@@ -181,12 +191,17 @@ pub struct Args {
     /// `.persuader.conf.json`. Each one starts only after you allow it.
     #[arg(long, env = "PERSUADER_CLAUDE_MCP", default_value_t = true, action = ArgAction::Set)]
     pub claude_mcp: bool,
+    /// Use the installed extensions (`extensions/` next to the user config and
+    /// `.persuader/extensions/` of the project). Each one works only after you
+    /// allow it, see `/extensions`.
+    #[arg(long, env = "PERSUADER_EXTENSIONS", default_value_t = true, action = ArgAction::Set)]
+    pub extensions: bool,
     /// Seconds to wait for a language server to start or finish checking an edit.
     #[arg(long, env = "PERSUADER_LSP_TIMEOUT", default_value_t = crate::lsp::DEFAULT_TIMEOUT_SECS)]
     pub lsp_timeout: u64,
-    /// Offer the built-in tools that read and search the project, run shell
-    /// commands and fetch web pages. Every command asks for approval, also
-    /// with `--yes-always`.
+    /// Offer the built-in tools that read, search and edit the project, run
+    /// shell commands and fetch web pages. Commands ask for approval, also
+    /// with `--yes-always`, unless the config section `approvals` allows them.
     #[arg(long, env = "PERSUADER_AGENT_TOOLS", default_value_t = true, action = ArgAction::Set)]
     pub agent_tools: bool,
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 25)]
@@ -207,6 +222,20 @@ pub struct Args {
     /// The `team` config section (lead and agents).
     #[arg(skip)]
     pub team_config: serde_json::Value,
+    /// The `approvals` config section: which tool calls ask, run or are refused.
+    #[arg(skip)]
+    pub approvals: Arc<Approvals>,
+    /// The `profiles` config section with the profile to start with.
+    #[arg(skip)]
+    pub profiles: Arc<Profiles>,
+    /// The extensions for the working directory, with the user's choices.
+    #[arg(skip)]
+    pub installed_extensions: Extensions,
+    /// What `model` and `chat_mode` are without that profile, if it sets them.
+    #[arg(skip)]
+    pub base_model: Option<String>,
+    #[arg(skip)]
+    pub base_mode: Option<String>,
     /// liter-llm client configuration from the `[llm]` config table.
     #[arg(skip)]
     pub llm: liter_llm::LlmConfig,
@@ -224,11 +253,12 @@ impl Args {
 
         let cwd = std::env::current_dir()?;
         let git_root = crate::repo::GitRepo::discover(&cwd).map(|repo| repo.root);
-        let config = crate::cli::config::load_config(
+        let layers = crate::cli::config::load_layers(
             &cwd,
             git_root.as_deref(),
             initial.config.as_deref().map(Path::new),
         )?;
+        let config = crate::cli::config::merge_layers(&layers);
         let (config_args, unknown) = crate::cli::config::config_to_args(&config, &matches);
         let mut combined = vec![raw_args[0].clone()];
         combined.extend(config_args.into_iter().map(OsString::from));
@@ -238,6 +268,26 @@ impl Args {
         args.lsp_servers = config.get("lsp_servers").cloned().unwrap_or_default();
         args.team_config = config.get("team").cloned().unwrap_or_default();
         args.llm = crate::cli::config::llm_config(&config)?;
+        // Read per file: a project's file may only make the rules stricter.
+        let mut approvals = Approvals::default();
+        for layer in &layers {
+            let Some(section) = layer.value.get("approvals") else {
+                continue;
+            };
+            let ignored = approvals
+                .add(section, layer.trusted)
+                .with_context(|| format!("invalid approvals in {}", layer.path.display()))?;
+            if !ignored.is_empty() {
+                eprintln!(
+                    "Warning: {} cannot allow anything without asking; ignoring {}. Set it in the user config instead.",
+                    layer.path.display(),
+                    ignored.join(", ")
+                );
+            }
+        }
+        args.approvals = Arc::new(approvals);
+        args.find_extensions(&cwd);
+        args.apply_profiles(&layers, &matches)?;
         for key in unknown {
             // Secrets in config files are always reported, other keys only
             // with --verbose.
@@ -250,6 +300,100 @@ impl Args {
             }
         }
         Ok(args)
+    }
+
+    /// Reads the extensions and asks about new ones in the terminal, because they
+    /// can bring the profile to start with. Editors are asked in the chat.
+    fn find_extensions(&mut self, cwd: &Path) {
+        let mut all = crate::extensions::load(cwd);
+        if !self.extensions || self.init_prompts {
+            for extension in all.iter().cloned().collect::<Vec<_>>() {
+                let _ = all.decide(&extension, Choice::RejectOnce);
+            }
+            self.installed_extensions = all;
+            return;
+        }
+        for problem in &all.problems {
+            eprintln!("Warning: {}", crate::utils::visible(problem));
+        }
+        for extension in all.undecided() {
+            let name = extension.name();
+            if self.acp {
+                continue;
+            }
+            if self.gui || !std::io::stdin().is_terminal() {
+                eprintln!(
+                    "Warning: the extension `{name}` is not used: allow it with `/extensions enable {name}` or start persuader in a terminal."
+                );
+                continue;
+            }
+            let choice = crate::cli::approver::ask_extension(&extension);
+            if let Err(error) = all.decide(&extension, choice) {
+                eprintln!("Warning: {error:#}");
+            }
+        }
+        self.installed_extensions = all;
+    }
+
+    /// Reads the agent profiles and takes over the model and the chat mode of the
+    /// one to start with, unless the command line or the environment names them.
+    fn apply_profiles(&mut self, layers: &[ConfigLayer], matches: &ArgMatches) -> Result<()> {
+        let mut profiles = Profiles::default();
+        let mut names = Vec::new();
+        for layer in layers {
+            if let Some(section) = layer.value.get("profiles") {
+                let ignored = profiles
+                    .add(section, layer.trusted)
+                    .with_context(|| format!("invalid profiles in {}", layer.path.display()))?;
+                if !ignored.is_empty() {
+                    eprintln!(
+                        "Warning: {} cannot give a profile more rights; ignoring {}. Set it in the user config instead.",
+                        layer.path.display(),
+                        ignored.join(", ")
+                    );
+                }
+            }
+            if let Some(name) = layer.value.get("agent-profile").and_then(|it| it.as_str()) {
+                names.push((name.to_string(), layer.trusted));
+            }
+        }
+        for extension in self.installed_extensions.active() {
+            for note in crate::extensions::add_profiles(&mut profiles, extension) {
+                eprintln!("Warning: {note}");
+            }
+        }
+        let explicit = |id: &str| crate::cli::config::has_explicit_value(matches, id);
+        if explicit("agent_profile") {
+            names.extend(self.agent_profile.clone().map(|name| (name, true)));
+        }
+        // Switching an extension off must not keep persuader from starting.
+        names.retain(|(name, _)| {
+            let name = name.trim();
+            let source = self
+                .installed_extensions
+                .iter()
+                .find(|it| it.manifest.profiles.contains_key(name));
+            let Some(extension) = source.filter(|_| profiles.find(name).is_err()) else {
+                return true;
+            };
+            eprintln!(
+                "Warning: starting without the agent profile `{name}`: its extension `{}` is not in use.",
+                extension.name()
+            );
+            false
+        });
+        profiles.start_with(&names)?;
+        if let Some(profile) = profiles.start().and_then(|name| profiles.find(name).ok()) {
+            if let Some(model) = profile.model.clone().filter(|_| !explicit("model")) {
+                self.base_model = Some(std::mem::replace(&mut self.model, model));
+            }
+            if let Some(mode) = profile.mode.filter(|_| !explicit("chat_mode")) {
+                let mode = mode.name().to_string();
+                self.base_mode = Some(std::mem::replace(&mut self.chat_mode, mode));
+            }
+        }
+        self.profiles = Arc::new(profiles);
+        Ok(())
     }
 
     /// The API key and base URL: `--api-key`/`--api-base` over `api_key`/
@@ -305,6 +449,38 @@ mod tests {
         // Only the exact flag is rewritten, not file names or values.
         let args = normalize_args(["persuader", "-m", "-acpx"].map(OsString::from));
         assert_eq!(args[2], OsString::from("-acpx"));
+    }
+
+    #[test]
+    fn the_first_profile_brings_its_model_and_mode() {
+        let layer = ConfigLayer {
+            path: "config.json".into(),
+            value: serde_json::json!({
+                "agent-profile": "reviewer",
+                "profiles": {"reviewer": {"model": "opus", "mode": "ask"}, "plain": {}},
+            }),
+            trusted: true,
+        };
+        let start = |argv: &[&str]| {
+            let argv = [&["persuader"], argv].concat();
+            let matches = Args::command().get_matches_from(&argv);
+            let mut args = Args::try_parse_from(&argv).unwrap();
+            args.model = args.model.replace("ollama/qwen2.5-coder:7b", "configured");
+            args.apply_profiles(std::slice::from_ref(&layer), &matches)
+                .map(|()| args)
+        };
+        let args = start(&[]).unwrap();
+        assert_eq!((args.model.as_str(), args.chat_mode.as_str()), ("opus", "ask"));
+        assert_eq!(args.base_model.as_deref(), Some("configured"));
+        assert_eq!(args.base_mode.as_deref(), Some("code"));
+        let args = start(&["--model", "haiku"]).unwrap();
+        assert_eq!((args.model.as_str(), args.chat_mode.as_str()), ("haiku", "ask"));
+        for name in ["none", "plain"] {
+            let args = start(&["--agent-profile", name]).unwrap();
+            assert_eq!(args.model, "configured");
+            assert_eq!(args.profiles.start(), Some(name).filter(|it| *it != "none"));
+        }
+        assert!(start(&["--agent-profile", "x"]).is_err());
     }
 
     #[test]

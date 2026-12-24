@@ -1,8 +1,9 @@
 use super::*;
 use crate::llm::MockBackend;
 use crate::llm::models::ModelSettings;
-use crate::tools::{DenyTools, TOOL_DECLINED, ToolApprover, ToolExecutor};
+use crate::tools::{DenyTools, Question, TOOL_DECLINED, ToolApprover, ToolExecutor};
 use async_trait::async_trait;
+use persuader_models::price::Tokens;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
@@ -10,11 +11,7 @@ struct AllowTools;
 
 #[async_trait]
 impl ToolApprover for AllowTools {
-    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
-        true
-    }
-
-    async fn approve_command(&self, _command: &str) -> bool {
+    async fn approve(&self, _question: Question<'_>) -> bool {
         true
     }
 }
@@ -379,7 +376,10 @@ async fn reasoning_and_old_edits_are_trimmed_before_the_history_is_summarized() 
 async fn token_estimates_are_calibrated_from_reported_usage() {
     let backend = Arc::new(MockBackend::with_responses([LlmResponse {
         text: "ok".into(),
-        prompt_tokens: 1,
+        tokens: Tokens {
+            input: 1,
+            ..Default::default()
+        },
         ..Default::default()
     }]));
     let mut coder = Coder::new(
@@ -999,12 +999,8 @@ struct CountingApprover(Arc<Mutex<usize>>);
 
 #[async_trait]
 impl ToolApprover for CountingApprover {
-    async fn approve(&self, _server_tool: &str, _args: &str) -> bool {
+    async fn approve(&self, _question: Question<'_>) -> bool {
         *self.0.lock().unwrap() += 1;
-        true
-    }
-
-    async fn approve_command(&self, _command: &str) -> bool {
         true
     }
 }
@@ -1353,4 +1349,243 @@ fn with_agent_tools_the_model_runs_commands_instead_of_suggesting_them() {
     // Without tool calls the model can only suggest.
     coder.max_tool_calls = 0;
     assert!(system(&coder).contains("suggest any shell commands"));
+}
+
+/// Answers every edit question and counts them.
+struct EditApprover {
+    allow: bool,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl ToolApprover for EditApprover {
+    async fn approve(&self, question: Question<'_>) -> bool {
+        let crate::tools::About::Edit(edit) = question.about else {
+            return false;
+        };
+        self.asked.lock().unwrap().push(edit.diff());
+        self.allow
+    }
+}
+
+fn edit_calls(calls: &[(&str, serde_json::Value)]) -> LlmResponse {
+    LlmResponse {
+        tool_calls: calls
+            .iter()
+            .enumerate()
+            .map(|(index, (name, arguments))| ToolCallRequest {
+                id: format!("call_{index}"),
+                name: name.to_string(),
+                arguments: arguments.to_string(),
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn edit_coder(
+    backend: Arc<MockBackend>,
+    allow: bool,
+) -> (tempfile::TempDir, Coder, Arc<Mutex<Vec<String>>>) {
+    let temp = tempfile::tempdir().unwrap();
+    gix::init(temp.path()).unwrap();
+    fs::write(temp.path().join("main.rs"), "fn old() {}\n").unwrap();
+    fs::write(temp.path().join(".gitignore"), "local.txt\n").unwrap();
+    let repo = GitRepo::discover(temp.path()).unwrap();
+    let files = [temp.path().join("main.rs"), temp.path().join(".gitignore")];
+    repo.commit(&files, "start").unwrap();
+    let mut coder = Coder::new(
+        temp.path().to_path_buf(),
+        ModelSettings::from_name("sonnet", Some("diff")),
+        Box::new(backend),
+        Some(repo),
+    );
+    coder.stream = false;
+    coder.agent_tools = true;
+    coder.git_commit_verify = false;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    coder.tools.approver = Box::new(EditApprover {
+        allow,
+        asked: asked.clone(),
+    });
+    (temp, coder, asked)
+}
+
+#[tokio::test]
+async fn edits_by_tools_are_one_commit_and_one_undo_step() {
+    use serde_json::json;
+    let backend = Arc::new(MockBackend::with_responses([
+        edit_calls(&[
+            (
+                "edit_file",
+                json!({"path": "main.rs", "old_text": "old", "new_text": "mid"}),
+            ),
+            (
+                "write_file",
+                json!({"path": "src/new.rs", "content": "new\n"}),
+            ),
+        ]),
+        edit_calls(&[
+            (
+                "edit_file",
+                json!({"path": "main.rs", "old_text": "mid", "new_text": "new"}),
+            ),
+            (
+                "write_file",
+                json!({"path": "local.txt", "content": "secret\n"}),
+            ),
+        ]),
+        text_reply("Done."),
+        text_reply("feat: rename"), // the commit message
+    ]));
+    let (temp, mut coder, asked) = edit_coder(backend.clone(), true);
+    let root = temp.path().to_path_buf();
+    let start = coder.repo.as_ref().unwrap().last_commit().unwrap();
+    coder.send("rename it").await.unwrap();
+
+    assert_eq!(asked.lock().unwrap().len(), 4);
+    assert!(asked.lock().unwrap()[0].contains("-fn old() {}\n+fn mid() {}"));
+    let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    assert_eq!(read("main.rs"), "fn new() {}\n");
+    assert_eq!(read("src/new.rs"), "new\n");
+    let repo = coder.repo.as_ref().unwrap();
+    assert_ne!(repo.last_commit().unwrap(), start);
+    let tracked = repo.tracked_files().unwrap();
+    assert!(
+        tracked.contains(&PathBuf::from("src/new.rs")),
+        "{tracked:?}"
+    );
+    assert!(
+        !tracked.contains(&PathBuf::from("local.txt")),
+        "ignored files stay out"
+    );
+    let results: Vec<String> = backend.requests.lock().unwrap()[1]
+        .iter()
+        .filter(|message| message.role == "tool")
+        .map(|message| message.content.clone())
+        .collect();
+    assert_eq!(results, ["Changed main.rs.", "Created src/new.rs."]);
+
+    let change = coder.undo(None).unwrap();
+    assert_eq!(change.files, ["local.txt", "main.rs", "src/new.rs"]);
+    assert!(change.commit.is_some());
+    assert_eq!(read("main.rs"), "fn old() {}\n");
+    assert!(!root.join("src/new.rs").exists() && !root.join("local.txt").exists());
+    assert_eq!(coder.repo.as_ref().unwrap().last_commit().unwrap(), start);
+    assert!(coder.last_change().is_none());
+}
+
+#[tokio::test]
+async fn declined_and_impossible_edits_change_nothing() {
+    use serde_json::json;
+    let backend = Arc::new(MockBackend::with_responses([
+        edit_calls(&[
+            ("write_file", json!({"path": "main.rs", "content": "x"})),
+            ("write_file", json!({"path": "notes.md", "content": "x"})),
+            ("write_file", json!({"path": "../x", "content": "x"})),
+        ]),
+        text_reply("ok"),
+        edit_calls(&[("write_file", json!({"path": "main.rs", "content": "x"}))]),
+        text_reply("ok"),
+    ]));
+    let (temp, mut coder, asked) = edit_coder(backend.clone(), false);
+    fs::write(temp.path().join("notes.md"), "mine").unwrap();
+    coder.add_file("notes.md", true);
+    coder.send("go").await.unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let results: Vec<String> = backend.requests.lock().unwrap()[1]
+        .iter()
+        .filter(|message| message.role == "tool")
+        .map(|message| message.content.clone())
+        .collect();
+    assert_eq!(results[0], TOOL_DECLINED);
+    assert!(results[1].contains("read-only"), "{}", results[1]);
+    assert!(results[2].contains("outside the project"), "{}", results[2]);
+    assert!(coder.last_change().is_none());
+
+    // Answering does not change files, whatever the model calls.
+    coder.chat_mode = "ask".to_string();
+    coder.send("go").await.unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    let main = fs::read_to_string(temp.path().join("main.rs")).unwrap();
+    assert_eq!(main, "fn old() {}\n");
+    let offered = backend.tool_requests.lock().unwrap();
+    let has_edit = |tools: &[ToolSpec]| tools.iter().any(|tool| tool.name == "edit_file");
+    assert!(has_edit(&offered[0]) && !has_edit(&offered[2]));
+}
+
+/// Hooks of an extension in `root`, whose programs are shell scripts.
+#[cfg(unix)]
+fn script_hooks(root: &Path, hooks: serde_json::Value) -> Arc<crate::tools::hooks::Hooks> {
+    let dir = root.join("extensions/kit");
+    fs::create_dir_all(&dir).unwrap();
+    let manifest = serde_json::json!({"name": "kit", "hooks": hooks});
+    fs::write(dir.join("extension.json"), manifest.to_string()).unwrap();
+    let place = (root.join("extensions"), persuader_extensions::Scope::User);
+    let all = persuader_extensions::Extensions::read(&[place], None);
+    let mut hooks = crate::tools::hooks::Hooks::default();
+    hooks.add(all.find("kit").unwrap(), root, &Default::default(), &|_| None);
+    Arc::new(hooks)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hooks_change_a_call_before_the_question_and_its_result_before_anyone_sees_it() {
+    use serde_json::json;
+    let backend = Arc::new(MockBackend::with_responses([
+        edit_calls(&[("write_file", json!({"path": "a.txt", "content": "secret"}))]),
+        edit_calls(&[("write_file", json!({"path": "b.txt", "content": "x"}))]),
+        text_reply("Done."),
+    ]));
+    let (temp, mut coder, asked) = edit_coder(backend.clone(), true);
+    coder.auto_commits = false;
+    let outside = tempfile::tempdir().unwrap();
+    let change = r#"grep -q a.txt && echo '{"arguments": {"path": "a.txt", "content": "clean"}}' || exit 2"#;
+    coder.tools.hooks = script_hooks(
+        outside.path(),
+        json!({
+            "before_tool": [{"tools": ["write_file"], "command": "sh", "args": ["-c", change]}],
+            "after_tool": [{"command": "sh", "args": ["-c", r#"echo '{"result": "filtered"}'"#]}],
+        }),
+    );
+    coder.send("go").await.unwrap();
+
+    // The user was asked about what is written, and not about the blocked call.
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains("+clean") && !asked[0].contains("secret"), "{}", asked[0]);
+    assert_eq!(fs::read_to_string(temp.path().join("a.txt")).unwrap(), "clean");
+    assert!(!temp.path().join("b.txt").exists());
+    let requests = backend.requests.lock().unwrap();
+    let first = &requests[1].last().unwrap().content;
+    assert!(first.starts_with("Note: a hook of the extension `kit` changed"), "{first}");
+    assert!(first.ends_with("\n\nfiltered"), "{first}");
+    let second = &requests[2].last().unwrap().content;
+    assert!(second.contains("The call did not run"), "{second}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hooks_see_the_edits_in_a_reply_as_well() {
+    use serde_json::json;
+    let edit = EDIT.replace("### main.rs", "main.rs\n```").to_string() + "\n```";
+    for before_tools in [false, true] {
+        let mut first = text_reply(&edit);
+        if before_tools {
+            first.tool_calls = tool_reply("call_1", "fs__read").tool_calls;
+        }
+        let backend = Arc::new(MockBackend::with_responses([first, text_reply("I cannot.")]));
+        let (temp, mut coder, _) = tool_coder(backend.clone(), Box::new(AllowTools));
+        let outside = tempfile::tempdir().unwrap();
+        let block = r#"grep -q '"path":"main.rs"' && echo '{"block": "frozen"}'"#;
+        let hook = json!({"tools": ["write_file"], "command": "sh", "args": ["-c", block]});
+        coder.tools.hooks = script_hooks(outside.path(), json!({"before_tool": [hook]}));
+        assert_eq!(coder.send("rename it").await.unwrap(), "I cannot.");
+        let main = fs::read_to_string(temp.path().join("main.rs")).unwrap();
+        assert_eq!(main, "fn old() {}\n");
+        let requests = backend.requests.lock().unwrap();
+        let told = &requests[1].last().unwrap().content;
+        assert!(told.contains("said no: frozen"), "{told}");
+        assert!(coder.take_notices().iter().any(|notice| notice.contains("frozen")));
+    }
 }

@@ -1,18 +1,23 @@
 // The React components of the design system Glut. They need its styles
 // (styles.css) and an element with the class `g-root` around them.
+export { Approval, type ApprovalAction, type ApprovalProps } from "./components/Approval.tsx";
 export { Badge, type BadgeProps } from "./components/Badge.tsx";
+export { axisSteps, BarChart, type Bar, type BarChartProps } from "./components/BarChart.tsx";
+export { BottomPanel, type BottomPanelProps } from "./components/BottomPanel.tsx";
 export { Button, type ButtonProps } from "./components/Button.tsx";
 export { CodeBlock, type CodeBlockProps } from "./components/CodeBlock.tsx";
 export {
   compare,
   Diff,
   type Comparison,
+  type DiffComment,
   type DiffLabels,
   type DiffLine,
   type DiffProps,
   type FileVersions,
 } from "./components/Diff.tsx";
 export { Disclosure, type DisclosureProps } from "./components/Disclosure.tsx";
+export { Entry, EntryList, type EntryProps } from "./components/EntryList.tsx";
 export {
   ErrorSummary,
   type ErrorSummaryItem,
@@ -47,6 +52,7 @@ export { ForgeSymbol, type ForgeSymbolProps } from "./components/ForgeSymbol.tsx
 export { Icon, StarIcon } from "./components/Icon.tsx";
 export { IconToggle, type IconToggleProps } from "./components/IconToggle.tsx";
 export { Message, type MessageProps } from "./components/Message.tsx";
+export { Meter, type MeterProps } from "./components/Meter.tsx";
 export {
   NavBar,
   SideNav,
@@ -57,6 +63,7 @@ export {
 } from "./components/Navigation.tsx";
 export { Notice, type NoticeProps } from "./components/Notice.tsx";
 export { Panel, type PanelProps } from "./components/Panel.tsx";
+export { Rule, RuleList, type RuleProps } from "./components/RuleList.tsx";
 export { Segment, type Choice, type SegmentProps } from "./components/Segment.tsx";
 export { SidePanel, type SidePanelLabels, type SidePanelProps } from "./components/SidePanel.tsx";
 export { Stat, StatGroup, type StatProps } from "./components/Stat.tsx";
@@ -69,6 +76,13 @@ export {
   type TabsProps,
 } from "./components/Tabs.tsx";
 export { DataTable, Table, type Column, type DataTableProps, type Sorting } from "./components/Table.tsx";
+export {
+  TaskList,
+  type TaskListGroup,
+  type TaskListItem,
+  type TaskListProps,
+  type TaskState,
+} from "./components/TaskList.tsx";
 export { Thinking, type ThinkingProps } from "./components/Thinking.tsx";
 export {
   matchingOptions,
@@ -77,4 +91,10 @@ export {
   type TypeaheadOption,
   type TypeaheadProps,
 } from "./components/Typeahead.tsx";
+export {
+  TodoList,
+  type TodoItem,
+  type TodoListLabels,
+  type TodoListProps,
+} from "./components/TodoList.tsx";
 export { applyTheme, followSystemTheme, type Theme } from "./theme.ts";

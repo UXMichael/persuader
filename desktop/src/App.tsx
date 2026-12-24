@@ -1,14 +1,29 @@
-import { Badge, Button, ErrorSummary, Input, NavBar, Notice, Panel, Segment, SideNav } from "@uxmichael/glut";
+import {
+  Badge,
+  Button,
+  ErrorSummary,
+  Input,
+  NavBar,
+  Notice,
+  Panel,
+  Segment,
+  SideNav,
+  SidePanel,
+  TaskList,
+} from "@uxmichael/glut";
 import logo from "../app-icon.svg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AgentBar, useAgent } from "./agent";
 import {
   chooseFolder,
   confirmDiscard,
+  confirmStop,
   guardClose,
+  listWorktrees,
   loadConfig,
   loadSettings,
   saveConfig,
+  stopAgents,
+  type ApprovalRules,
   type Layer,
   type LayerId,
   type LoadedSettings,
@@ -24,23 +39,37 @@ import {
   type Json,
   type JsonObject,
 } from "./config";
-import { ChatView } from "./ChatView";
 import { Field, Form, Problems, Property, type FieldProblem } from "./fields";
-import { KnowledgeView } from "./KnowledgeView";
-import { useLibrary } from "./library";
+import { extensionProfiles, ExtensionsView, useExtensions, waitingCount } from "./ExtensionsView";
+import { useLibrary, type LibraryState } from "./library";
 import { ModelsView } from "./ModelsView";
 import { addressesOf } from "./providers";
 import { nodeOf, pageOf, pages, splitKey, type Part } from "./sections";
 import { AppSettings, DEFAULTS, SettingsError, SettingsProvider, useSettingsState } from "./settings";
 import { NoProject, projectState, Setup } from "./Setup";
-import { isWithin, problemsOf, sameProblem, type Problem } from "./validation";
+import {
+  CloseIcon,
+  createTask,
+  folderOf,
+  folderName,
+  NEW,
+  NewTask,
+  stateOf,
+  TaskView,
+  type Report,
+  type Task,
+} from "./tasks";
+import { UsageView } from "./UsageView";
+import { isWithin, problemsOf, profileNames, sameProblem, type Problem } from "./validation";
 
 const LABELS: Record<LayerId, string> = {
   user: "User config",
   repository: "Repository config",
   project: "Project config",
 };
-type View = "chat" | "knowledge" | "models" | "settings";
+type View = "chat" | "knowledge" | "models" | "extensions" | "usage" | "settings";
+/** They work without a project. */
+const GLOBAL: View[] = ["models", "extensions", "usage"];
 type Drafts = Partial<Record<LayerId, JsonObject>>;
 
 /** Reads the settings of the app first: they name the project to open. */
@@ -58,7 +87,22 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   const app = useSettingsState(loaded);
   const { settings, change } = app;
   const library = useLibrary();
-  const [project, setProject] = useState(loaded.settings.project);
+  const [tasks, setTasks] = useState(() => loaded.settings.openProjects.map((path) => createTask(path)));
+  const [activeId, setActiveId] = useState(
+    () => tasks.find((task) => task.project === loaded.settings.project)?.id ?? null,
+  );
+  const active = tasks.find((task) => task.id === activeId) ?? null;
+  const project = active?.project ?? null;
+  /** Where the task in front works: the project or its worktree. */
+  const folder = active && folderOf(active);
+  const [reports, setReports] = useState<Record<string, Report>>({});
+  const reportOf = (task: Task) => reports[task.id] ?? NEW;
+  /** Tasks that were completed out of sight. */
+  const [finished, setFinished] = useState<ReadonlySet<string>>(new Set());
+  /** The project a new task is described for. */
+  const [describing, setDescribing] = useState<string | null>(null);
+  /** Counts changes of the config by project, "" for all: running agents use the old one. */
+  const [revisions, setRevisions] = useState<Record<string, number>>({});
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [drafts, setDrafts] = useState<Drafts>({});
   const [layerId, setLayerId] = useState<LayerId | "app">("user");
@@ -72,25 +116,31 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
 
   const [setupDraft, setSetupDraft] = useState<JsonObject>({});
 
-  const agent = useAgent();
+  // The field of a rule that was just added, to be shown once it is there.
+  const [ruleField, setRuleField] = useState<string | null>(null);
+
   const [view, setView] = useState<View>("chat");
   const state = project !== null && snapshot ? projectState(snapshot) : null;
   const settingUp =
-    project !== null && state !== null && state !== "configured" && !settings.setupSkipped.includes(project);
+    describing === null && project !== null && state !== null && state !== "configured" && !settings.setupSkipped.includes(project);
   // The chat and the knowledge need a project.
-  const area: View | null = settingUp
+  const area: View | null = settingUp || describing !== null
     ? null
-    : project === null && view !== "models"
+    : project === null && !GLOBAL.includes(view)
       ? "settings"
       : view;
-  const chatting = area === "chat";
   const configuring = area === "settings";
+  const working = (among: Task[]) => among.filter((task) => reportOf(task).busy).length;
+  // A question in a chat may have been answered since.
+  const extensions = useExtensions(project, `${area === "extensions"} ${working(tasks)}`);
 
   const layers = snapshot?.layers ?? [];
   const dirty = layers.some((layer) => changesOf(layer, drafts).length > 0);
   const dirtyRef = useRef(dirty);
   dirtyRef.current =
     dirty || Object.keys(invalid).length > 0 || Object.keys(setupDraft).length > 0;
+  const workingRef = useRef(0);
+  workingRef.current = working(tasks);
 
   const reportInvalid = useCallback((path: string, message: string | null) => {
     setInvalid((current) => {
@@ -114,53 +164,157 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     }
   }, []);
 
+  /** Adds the tasks whose worktrees are there from an earlier session. */
+  const addWorktrees = useCallback(async (path: string) => {
+    try {
+      const { worktrees } = await listWorktrees(path);
+      setTasks((current) => {
+        if (!current.some((task) => task.project === path)) return current;
+        const known = new Set(current.map((task) => task.worktree?.path));
+        const found = worktrees.filter((worktree) => !known.has(worktree.path));
+        return [...current, ...found.map((worktree) => createTask(path, worktree))];
+      });
+    } catch {
+      // The project cannot be opened either, which says why.
+    }
+  }, []);
+
   useEffect(() => {
     void (async () => {
-      const folder = loaded.settings.project;
-      if ((await load(folder)) || folder === null) return;
-      // The remembered project is gone; the user config still opens.
-      void change({ kind: "openProject", path: null });
-      setProject(null);
+      // After a reload of the page the agents of the old page may still run.
+      await stopAgents();
+      const { project, openProjects } = loaded.settings;
+      const others = openProjects.filter((path) => path !== project).reverse();
+      for (const path of project === null ? others : [project, ...others]) {
+        if (await load(path)) {
+          const first = tasks.find((task) => task.project === path);
+          setActiveId(first?.id ?? null);
+          if (path !== project) void change({ kind: "openProject", path });
+          for (const open of openProjects) void addWorktrees(open);
+          return;
+        }
+        // A remembered project is gone; the next one or the user config still opens.
+        setTasks((current) => current.filter((task) => task.project !== path));
+        void change({ kind: "closeProject", path });
+      }
+      setActiveId(null);
       await load(null);
     })();
-  }, [load, loaded, change]);
+    // Only once: `tasks` are those the app starts with.
+  }, [load, loaded, change, addWorktrees]);
 
   // Pick up edits made in an editor, but never over unsaved changes.
   useEffect(() => {
     const refresh = () => {
-      if (!dirtyRef.current) void load(project);
+      if (!dirtyRef.current) void load(folder);
     };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [load, project]);
+  }, [load, folder]);
 
   useEffect(() => {
-    const unlisten = guardClose(() => dirtyRef.current);
+    const unlisten = guardClose(() => dirtyRef.current, () => workingRef.current);
     return () => void unlisten.then((stop) => stop());
   }, []);
 
-  const openProject = async (folder: string | null) => {
-    if (dirtyRef.current && !(await confirmDiscard())) return;
-    if (!(await load(folder))) return;
-    if (folder !== project) {
-      void agent.stop();
-      agent.clear();
-    }
-    setProject(folder);
+  /**
+   * Shows the config of another folder; false if the user or an error keeps the
+   * old one. `gone`: there is nothing left to keep.
+   */
+  const leaveFor = async (next: string | null, gone = false) => {
+    if (next === folder) return true;
+    if (!gone && dirtyRef.current && !(await confirmDiscard())) return false;
+    if (!(await load(next)) && !gone) return false;
     setSetupDraft({});
-    setLayerId(folder === null ? "user" : "project");
-    await change({ kind: "openProject", path: folder });
+    return true;
   };
+
+  const showTask = async (task: Task) => {
+    if (!(await leaveFor(folderOf(task)))) return;
+    setDescribing(null);
+    setActiveId(task.id);
+    setFinished((current) => new Set([...current].filter((id) => id !== task.id)));
+    if (task.project !== project) await change({ kind: "openProject", path: task.project });
+  };
+
+  const openProject = async (path: string) => {
+    const open = tasks.find((task) => task.project === path);
+    if (open) return showTask(open);
+    if (!(await leaveFor(path))) return;
+    const task = createTask(path);
+    setTasks((current) => [...current, task]);
+    setDescribing(null);
+    setActiveId(task.id);
+    setLayerId("project");
+    await change({ kind: "openProject", path });
+    await addWorktrees(path);
+  };
+
+  /** Shows another task instead of those that go, as far as one of them is in front. */
+  const removeTasks = async (gone: Task[], deleted = false) => {
+    const rest = tasks.filter((task) => !gone.includes(task));
+    if (active && gone.includes(active)) {
+      const next = rest.find((task) => task.project === active.project) ?? rest.at(-1) ?? null;
+      if (!(await leaveFor(next && folderOf(next), deleted))) return false;
+      setActiveId(next?.id ?? null);
+      if (next && next.project !== active.project) {
+        await change({ kind: "openProject", path: next.project });
+      }
+    }
+    setTasks((current) => current.filter((task) => !gone.some(({ id }) => id === task.id)));
+    return true;
+  };
+
+  const closeProject = async (path: string) => {
+    const gone = tasks.filter((task) => task.project === path);
+    if (working(gone) > 0 && !(await confirmStop(working(gone)))) return;
+    if (!(await removeTasks(gone))) return;
+    if (tasks.length === gone.length) setLayerId("user");
+    setDescribing(null);
+    await change({ kind: "closeProject", path });
+  };
+
+  const closeTask = async (task: Task) => {
+    if (reportOf(task).busy && !(await confirmStop(1))) return;
+    await removeTasks([task]);
+  };
+
+  const addTask = async (task: Task) => {
+    setTasks((current) => {
+      // Next to the other tasks of its project.
+      const last = current.findLastIndex((other) => other.project === task.project);
+      return current.toSpliced(last + 1, 0, task);
+    });
+    setDescribing(null);
+    setView("chat");
+    await showTask(task);
+  };
+
+  const report = useCallback((id: string, next: Report) => {
+    setReports((current) => ({ ...current, [id]: next }));
+  }, []);
+  const busyBefore = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const busy = new Set(tasks.filter((task) => reports[task.id]?.busy).map(({ id }) => id));
+    const done = [...busyBefore.current].filter((id) => !busy.has(id) && id !== activeId);
+    busyBefore.current = busy;
+    if (done.length > 0) setFinished((current) => new Set([...current, ...done]));
+  }, [tasks, reports, activeId]);
 
   const index = Math.max(0, layers.findIndex((layer) => layer.id === layerId));
   const layer = layerId === "app" ? undefined : layers[index];
   const changes = layer ? changesOf(layer, drafts) : [];
 
+  const configChanged = (id: LayerId) => {
+    const key = id === "user" ? "" : (project ?? "");
+    setRevisions((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }));
+  };
+
   const save = async () => {
     if (!layer) return;
     setSaving(true);
     try {
-      const next = await saveConfig(project, layer.id, changes);
+      const next = await saveConfig(folder, layer.id, changes);
       const saved = next.layers.find((other) => other.id === layer.id);
       // Other files keep the state their unsaved changes are based on.
       setSnapshot({
@@ -168,7 +322,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         layers: layers.map((other) => (other.id === layer.id && saved ? saved : other)),
       });
       setDrafts(({ [layer.id]: _, ...rest }) => rest);
-      agent.configChanged();
+      configChanged(layer.id);
       setError(null);
     } catch (reason) {
       setError({ title: "Could not save the config", text: String(reason) });
@@ -196,11 +350,11 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     try {
       // The link to the schema also creates the file when nothing else is set.
       const changes = diff({}, { $schema: schema.$id!, ...setupDraft });
-      setSnapshot(await saveConfig(project, target, changes));
+      setSnapshot(await saveConfig(folder, target, changes));
       skipSetup(false);
       setLayerId(target);
       setView("chat");
-      agent.configChanged();
+      configChanged(target);
       setError(null);
     } catch (reason) {
       setError({ title: "Could not set up the project", text: String(reason) });
@@ -214,6 +368,99 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     setDrafts(({ [layer.id]: _, ...rest }) => rest);
     setRevision((current) => current + 1);
   };
+
+  /** Adds the rule to the draft of the user config; the user checks and saves it. */
+  const addRule = ({ tools, allow_commands }: ApprovalRules) => {
+    const user = layers.find(({ id }) => id === "user");
+    if (!user) return;
+    const draft = draftOf(user, drafts);
+    const old = isObject(draft.approvals) ? draft.approvals : {};
+    const commands = Array.isArray(old.allow_commands) ? old.allow_commands : [];
+    const approvals: JsonObject = { ...old };
+    if (tools) approvals.tools = { ...(isObject(old.tools) ? old.tools : {}), ...tools };
+    if (allow_commands) approvals.allow_commands = [...new Set([...commands, ...allow_commands])];
+    setDrafts((current) => ({ ...current, user: { ...draft, approvals } }));
+    setLayerId("user");
+    setPage("approvals");
+    setQuery("");
+    setView("settings");
+    setRuleField(allow_commands ? "approvals.allow_commands" : `approvals.tools.${Object.keys(tools ?? {})[0]}`);
+  };
+  useEffect(() => {
+    if (ruleField === null) return;
+    showField(ruleField);
+    setRuleField(null);
+  }, [ruleField]);
+
+  const projects = [...new Set(tasks.map((task) => task.project))];
+  const listed = projects.length > 0 && !configuring && !(area && GLOBAL.includes(area));
+  // The list shows it otherwise.
+  const waiting = tasks.find(
+    (task) => task !== active && reportOf(task).waiting && (!listed || settings.taskListCollapsed),
+  );
+  const showChat = (session: string) => {
+    const task = tasks.find((other) => other !== active && reportOf(other).session === session);
+    return task && (() => void showTask(task));
+  };
+
+  const taskList = (
+    <SidePanel
+      side="left"
+      title="Tasks"
+      labels={{ toggle: "Task list", expand: "Expand task list", collapse: "Collapse task list" }}
+      collapsed={settings.taskListCollapsed}
+      onToggle={() => void change({ kind: "collapseTaskList", on: !settings.taskListCollapsed })}
+    >
+      <TaskList
+        label="Tasks"
+        value={describing === null ? activeId : null}
+        onChange={(id) => {
+          const task = tasks.find((other) => other.id === id);
+          if (task) void showTask(task);
+        }}
+        groups={projects.map((path) => {
+          const own = tasks.filter((task) => task.project === path);
+          const chats = own.filter((task) => task.worktree === null);
+          return {
+            id: path,
+            title: folderName(path),
+            detail: path,
+            actions: (
+              <Button
+                small
+                variant="ghost"
+                aria-label={`New task in ${folderName(path)}`}
+                onClick={() => setDescribing(path)}
+              >
+                New task
+              </Button>
+            ),
+            items: own.map((task) => {
+              const title = task.worktree?.title ?? reportOf(task).title;
+              return {
+                value: task.id,
+                label: title,
+                detail: task.worktree ? (task.worktree.branch ?? "no branch") : undefined,
+                state: stateOf(reportOf(task), finished.has(task.id)),
+                // One chat in the project folder stays; a worktree is removed in its task.
+                actions: task.worktree === null && chats.length > 1 && (
+                  <Button
+                    small
+                    variant="ghost"
+                    aria-label={`Close ${title}`}
+                    title="Close this task. Its chat stays under “Chats”."
+                    onClick={() => void closeTask(task)}
+                  >
+                    <CloseIcon />
+                  </Button>
+                ),
+              };
+            }),
+          };
+        })}
+      />
+    </SidePanel>
+  );
 
   return (
     <SettingsProvider value={app}>
@@ -236,14 +483,34 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
                     ]
                   : []),
                 { value: "models", label: "Models" },
+                {
+                  value: "extensions",
+                  label: waitingCount(extensions) > 0 ? `Extensions (${waitingCount(extensions)} new)` : "Extensions",
+                },
+                { value: "usage", label: "Usage" },
                 { value: "settings", label: `Settings${dirty ? " (unsaved)" : ""}` },
               ]
             : []
         }
         value={area}
-        onChange={setView}
+        onChange={(next) => {
+          setDescribing(null);
+          setView(next);
+        }}
       >
         <div className="project">
+          {waiting && (
+            <Button
+              small
+              variant="primary"
+              onClick={() => {
+                setView("chat");
+                void showTask(waiting);
+              }}
+            >
+              Review tool call in another task
+            </Button>
+          )}
           <span className="project-path" title={project ?? undefined}>
             {project ? <bdi>{project}</bdi> : "No project open"}
           </span>
@@ -256,30 +523,48 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
             </Button>
           )}
           <Button small onClick={async () => {
-            const folder = await chooseFolder();
-            if (folder) await openProject(folder);
+            const chosen = await chooseFolder();
+            if (chosen) await openProject(chosen);
           }}>
             Open project
           </Button>
           {project && (
-            <Button small variant="ghost" onClick={() => openProject(null)}>
+            <Button small variant="ghost" onClick={() => void closeProject(project)}>
               Close project
             </Button>
           )}
         </div>
       </NavBar>
-      {project && !(settingUp && agent.status.state === "stopped") && (
-        <AgentBar
-          agent={agent}
-          project={project}
-          onReview={
-            chatting
-              ? undefined
-              : () => {
-                  if (settingUp) skipSetup(true);
-                  setView("chat");
-                }
-          }
+      <div className="workspace">
+      {listed && taskList}
+      <div className="workspace-main">
+      {tasks.map((task) => (
+        <TaskView
+          key={task.id}
+          task={task}
+          active={task.id === activeId && describing === null}
+          area={area}
+          library={library}
+          revision={(revisions[""] ?? 0) + (revisions[task.project] ?? 0)}
+          projectBusy={tasks.some(
+            (other) => other.project === task.project && !other.worktree && reportOf(other).busy,
+          )}
+          openElsewhere={showChat}
+          onAddRule={addRule}
+          onReport={report}
+          onReview={() => {
+            if (settingUp) skipSetup(true);
+            setView("chat");
+          }}
+          onRemoved={() => void removeTasks([task], true)}
+        />
+      ))}
+      {describing !== null && (
+        <NewTask
+          key={describing}
+          project={describing}
+          onCreate={(task) => void addTask(task)}
+          onCancel={() => setDescribing(null)}
         />
       )}
       {error && (
@@ -290,12 +575,6 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         </div>
       )}
       <SettingsError />
-      {project && (
-        <ChatView key={project} agent={agent} library={library} project={project} hidden={!chatting} />
-      )}
-      {project && (
-        <KnowledgeView key={`knowledge ${project}`} agent={agent} hidden={area !== "knowledge"} />
-      )}
       {settingUp && state === "folder" && <NoProject onContinue={() => skipSetup(true)} />}
       {settingUp && state === "repository" && snapshot && (
         <Setup
@@ -340,6 +619,8 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         <Editor
           key={`${layer.id}-${revision}`}
           snapshot={snapshot}
+          library={library}
+          extensionProfiles={extensionProfiles(extensions)}
           index={index}
           drafts={drafts}
           page={page}
@@ -356,9 +637,20 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         />
       )}
       {area === "models" && <ModelsView state={library} />}
-      {configuring && layerId === "app" && (
-        <AppSettings project={project} onOpen={(folder) => void openProject(folder)} />
+      {area === "extensions" && (
+        <ExtensionsView
+          key={project}
+          project={project}
+          state={extensions}
+          onChanged={(scope) => configChanged(scope === "user" ? "user" : "project")}
+        />
       )}
+      {area === "usage" && <UsageView revision={working(tasks)} />}
+      {configuring && layerId === "app" && (
+        <AppSettings project={project} onOpen={(path) => void openProject(path)} />
+      )}
+      </div>
+      </div>
     </div>
     </SettingsProvider>
   );
@@ -369,6 +661,8 @@ const changesOf = (layer: Layer, drafts: Drafts) => diff(layer.values, draftOf(l
 
 function Editor(props: {
   snapshot: Snapshot;
+  library: LibraryState;
+  extensionProfiles: string[];
   index: number;
   drafts: Drafts;
   page: string;
@@ -396,7 +690,7 @@ function Editor(props: {
     .slice(0, index)
     .reduce<JsonObject>((all, other) => merge(all, draftOf(other, drafts)) as JsonObject, {});
   const { environment } = snapshot;
-  const existing = problemsOf(below, original, environment);
+  const existing = problemsOf(below, original, environment, props.extensionProfiles);
   const isOld = (problem: Problem) => existing.some((other) => sameProblem(problem, other));
   const found: Problem[] = [
     // Text that is not in the draft yet.
@@ -405,7 +699,7 @@ function Editor(props: {
       message,
       missing: false,
     })),
-    ...problemsOf(below, draft, environment),
+    ...problemsOf(below, draft, environment, props.extensionProfiles),
   ];
   // Old mistakes are shown but do not keep the user from saving something else.
   const blocking = found.filter((problem) => problem.path in invalid || !isOld(problem));
@@ -434,6 +728,7 @@ function Editor(props: {
     shared: layer.id !== "user",
     problems,
     reportInvalid,
+    library: props.library,
     llm: {
       apiKey: llm["api-key"],
       apiBase: llm["api-base"],
@@ -455,7 +750,10 @@ function Editor(props: {
     const [top, name] = splitKey(key);
     const common = {
       path: top,
-      node: schema.properties![top]!,
+      node:
+        top === "agent-profile"
+          ? { ...schema.properties![top]!, enum: ["none", ...new Set([...profileNames(llm), ...props.extensionProfiles])] }
+          : schema.properties![top]!,
       value: draft[top],
       lower: [
         ...sources(top, snapshot.layers.slice(0, index).reverse()),

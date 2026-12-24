@@ -8,7 +8,9 @@ use clap::{ArgAction, ArgMatches, CommandFactory, parser::ValueSource};
 use liter_llm::LlmConfig;
 use serde_json::{Map, Value};
 
-pub use persuader_config::{default_config_path, ensure_default_config, home_dir, load_config};
+pub use persuader_config::{
+    default_config_path, ensure_default_config, home_dir, load_layers, merge_layers,
+};
 
 /// Points editors to `config/persuader.conf.schema.json` (JSON Schema 2020-12,
 /// a description for every key); persuader itself ignores it. The schema is
@@ -56,6 +58,8 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
             || key == "config"
             || key == "mcp_servers"
             || key == "lsp_servers"
+            || key == "approvals"
+            || key == "profiles"
             || key == LLM_TABLE
         {
             continue;
@@ -160,7 +164,7 @@ fn flatten_integrated_tools<'a>(
     items
 }
 
-fn has_explicit_value(matches: &ArgMatches, id: &str) -> bool {
+pub fn has_explicit_value(matches: &ArgMatches, id: &str) -> bool {
     matches
         .value_source(id)
         .is_some_and(|source| source != ValueSource::DefaultValue)

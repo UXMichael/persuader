@@ -22,7 +22,7 @@ use crate::info::ModelInfo;
 pub const LIBRARY_FILE: &str = "models.json";
 /// Runs the Claude Code CLI; the agent's own provider next to liter-llm's.
 pub const CLAUDE_CLI: &str = "claude-cli";
-const TOKENS_PER_PRICE: f64 = 1_000_000.0;
+pub(crate) const TOKENS_PER_PRICE: f64 = 1_000_000.0;
 
 /// A provider with its own address and API key.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

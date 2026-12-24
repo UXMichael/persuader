@@ -1,7 +1,8 @@
 //! `run_command`: runs a shell command in the project folder.
 //!
 //! The user approves every single command, also with `--yes-always` and in
-//! brave mode ([`Approval::Command`]). The command gets no input, and it is
+//! brave mode ([`Approval::Command`]), except for those that their own
+//! patterns allow ([`crate::tools::approvals`]). The command gets no input, and it is
 //! stopped with everything it started when it takes too long or when the user
 //! cancels the turn.
 
@@ -94,7 +95,7 @@ impl BuiltinTool for RunCommand {
         ToolSpec {
             name: self.name().to_string(),
             description: Some(format!(
-                "Run a command in the project folder with {}, e.g. to build or test. The user has to approve every command. It cannot ask for input and is stopped at the timeout, so do not start servers or watchers. Returns the exit code and the output.",
+                "Run a command in the project folder with {}, e.g. to build or test. The user may have to approve the command. It cannot ask for input and is stopped at the timeout, so do not start servers or watchers. Returns the exit code and the output.",
                 SHELL.description
             )),
             parameters: serde_json::json!({
@@ -249,7 +250,7 @@ impl Output {
 
 /// Stops a process and all it started when dropped. Killing only the shell
 /// would leave e.g. the test run it started behind.
-struct ProcessTree(Option<u32>);
+pub(in crate::tools) struct ProcessTree(pub Option<u32>);
 
 impl Drop for ProcessTree {
     fn drop(&mut self) {

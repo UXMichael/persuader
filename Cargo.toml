@@ -1,8 +1,8 @@
 [workspace]
-members = ["crates/persuader-config", "crates/persuader-models", "desktop/src-tauri"]
+members = ["crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models", "desktop/src-tauri"]
 # Plain `cargo test`/`cargo clippy` cover the library crates, too, but not the
 # desktop app: it needs the built frontend and, on Linux, WebKitGTK.
-default-members = [".", "crates/persuader-config", "crates/persuader-models"]
+default-members = [".", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models"]
 
 [package]
 name = "Persuader"
@@ -43,12 +43,14 @@ liter-llm = "3"
 pdf-extract = { version = "0.12", optional = true }
 open = "5"
 persuader-config = { path = "crates/persuader-config" }
+persuader-extensions = { path = "crates/persuader-extensions" }
 persuader-models = { path = "crates/persuader-models" }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "rustls", "stream"] }
 rmcp = { version = "=3.17.0", default-features = false, features = ["auth", "client", "reqwest", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "which-command"] }
 roxmltree = "0.21"
 rustyline = "19"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 similar = "3"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }

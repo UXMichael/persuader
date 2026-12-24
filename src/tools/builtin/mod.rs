@@ -1,11 +1,12 @@
 //! Built-in tools: over the agent's own state (offloaded context, memory,
 //! semantic search, language servers) and over the project and the web
-//! ([`files`], [`command`], [`fetch`]).
+//! ([`files`], [`edit`], [`command`], [`fetch`]).
 //!
 //! To add one, implement [`BuiltinTool`] and list it in [`all`]. A call that
 //! is not local and read-only must ask the user: see [`BuiltinTool::approval`].
 
 pub mod command;
+pub mod edit;
 pub mod fetch;
 pub mod files;
 pub mod lsp;
@@ -13,6 +14,7 @@ pub mod memory;
 pub mod offload;
 pub mod rag;
 pub mod skill;
+pub mod todo;
 
 use super::ToolContext;
 use crate::llm::ToolSpec;
@@ -27,8 +29,11 @@ pub enum Approval {
     /// Asks like for an external tool. The text names what is approved; an
     /// "Always allow" of the user covers later calls with the same text.
     Ask(String),
-    /// A shell command: always asks, also with `--yes-always` and in brave
-    /// mode.
+    /// Like [`Approval::Ask`], but also when the user's rules let the tool run
+    /// without a question: private files.
+    AskAnyway(String),
+    /// A shell command: asks, also with `--yes-always` and in brave mode,
+    /// unless a pattern of the user covers it.
     Command(String),
 }
 
@@ -65,8 +70,11 @@ pub fn all() -> &'static [&'static dyn BuiltinTool] {
         &files::ReadFile,
         &files::FindFiles,
         &files::SearchText,
+        &edit::EditFile,
+        &edit::WriteFile,
         &command::RunCommand,
         &fetch::FetchUrl,
+        &todo::UpdateTodos,
         &skill::LoadSkill,
         &lsp::Diagnostics,
         &lsp::Definition,

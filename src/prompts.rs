@@ -105,6 +105,7 @@ prompts! {
     RENAME_WITH_SHELL => "RENAME_WITH_SHELL",
     GO_AHEAD_TIP => "GO_AHEAD_TIP",
     AGENT_TOOLS => "AGENT_TOOLS",
+    OPEN_TODOS => "OPEN_TODOS",
     MEMORY_INDEX => "MEMORY_INDEX",
     SKILLS_INDEX => "SKILLS_INDEX",
     RAG_CONTEXT_PREFIX => "RAG_CONTEXT_PREFIX",
@@ -114,6 +115,7 @@ prompts! {
     TEAM_LEAD => "TEAM_LEAD",
     TEAM_MEMBER => "TEAM_MEMBER",
     TEAM_REQUEST => "TEAM_REQUEST",
+    SUBAGENT => "SUBAGENT",
     EDITS_APPLIED_BEFORE_TOOLS => "EDITS_APPLIED_BEFORE_TOOLS",
     EDITS_FAILED_BEFORE_TOOLS => "EDITS_FAILED_BEFORE_TOOLS",
 }
@@ -161,6 +163,8 @@ pub fn prompt_dirs(
     git_root: Option<&Path>,
     explicit: Option<&Path>,
 ) -> Vec<PathBuf> {
+    let project_dir =
+        |dir: &Path| persuader_config::project_path(dir, Path::new(".persuader").join(PROMPTS_DIR));
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut push = |dir: PathBuf| {
         if !dirs.contains(&dir) {
@@ -171,9 +175,9 @@ pub fn prompt_dirs(
         push(dir.to_path_buf());
     }
     if let Some(root) = git_root {
-        push(root.join(".persuader").join(PROMPTS_DIR));
+        push(project_dir(root));
     }
-    push(cwd.join(".persuader").join(PROMPTS_DIR));
+    push(project_dir(cwd));
     if let Some(dir) = explicit {
         push(dir.to_path_buf());
     }

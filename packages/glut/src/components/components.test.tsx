@@ -3,11 +3,18 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  Approval,
+  axisSteps,
+  BarChart,
+  BottomPanel,
   Button,
+  Entry,
+  EntryList,
   ErrorSummary,
   Field,
   Input,
   matchingOptions,
+  Meter,
   NavBar,
   Segment,
   SideNav,
@@ -15,6 +22,8 @@ import {
   Stepper,
   TabPanel,
   Tabs,
+  TaskList,
+  TodoList,
   DataTable,
   IconToggle,
   StarIcon,
@@ -28,6 +37,20 @@ const byName = (name: string) => screen.getByRole("button", { name });
 test("a button submits a form only on request", () => {
   render(<Button>Go</Button>);
   expect(byName("Go").getAttribute("type")).toBe("button");
+});
+
+test("a meter says how full it is and warns near the end", () => {
+  const meter = (value: number) => <Meter label="Context" value={value} max={200} text={`${value} of 200`} />;
+  const { container, rerender } = render(meter(20));
+  const bar = screen.getByRole("meter", { name: "Context" });
+  expect(bar.getAttribute("aria-valuetext")).toBe("20 of 200");
+  const tone = () => container.querySelector(".g-meter")!.className;
+  expect(tone()).toBe("g-meter");
+  rerender(meter(150));
+  expect(tone()).toContain("g-meter--warning");
+  rerender(meter(230));
+  expect(tone()).toContain("g-meter--danger");
+  expect(bar.getAttribute("aria-valuenow")).toBe("200");
 });
 
 test("an error replaces the hint and belongs to the control", () => {
@@ -205,4 +228,100 @@ test("an icon toggle tells its state", async () => {
   expect(byName("Favorite").getAttribute("aria-pressed")).toBe("true");
   await user.click(byName("Favorite"));
   expect(change).toHaveBeenCalledWith(false);
+});
+
+test("the task list groups tasks, names their state and reports the chosen one", async () => {
+  const choose = vi.fn();
+  const items = [
+    { value: "a", label: "Fix export", detail: "task/fix", state: { label: "Working", tone: "info" as const } },
+    { value: "b", label: "Docs", actions: <Button small>Close Docs</Button> },
+  ];
+  render(<TaskList label="Tasks" groups={[{ id: "shop", title: "shop", items }]} value="a" onChange={choose} />);
+  const group = within(screen.getByRole("region", { name: "shop" }));
+  expect(group.getByRole("button", { name: "Fix export Working task/fix" }).getAttribute("aria-current")).toBe("true");
+  await user.click(byName("Close Docs"));
+  expect(choose).not.toHaveBeenCalled();
+  await user.click(byName("Docs"));
+  expect(choose).toHaveBeenCalledWith("b");
+});
+
+test("a question is not answered before its buttons are armed, and takes no focus", async () => {
+  const onDecide = vi.fn();
+  const actions = [{ id: "yes", label: "Allow" }];
+  render(<Approval label="Question" title="Go?" actions={actions} onDecide={onDecide} delay={50} />);
+  const allow = screen.getByRole<HTMLButtonElement>("button", { name: "Allow" });
+  expect(allow.disabled).toBe(true);
+  expect(document.activeElement).toBe(document.body);
+  await user.click(allow);
+  expect(onDecide).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(allow.disabled).toBe(false));
+  await user.click(allow);
+  expect(onDecide).toHaveBeenCalledWith("yes");
+});
+
+test("the axis of a chart has round steps", () => {
+  expect(axisSteps(2.86)).toEqual([0, 1, 2, 3]);
+  expect(axisSteps(0.3)).toEqual([0, 0.1, 0.2, 0.3]);
+  expect(axisSteps(170_000)).toEqual([0, 50_000, 100_000, 150_000, 200_000]);
+  expect(axisSteps(0)).toEqual([0]);
+});
+
+test("a chart tells its values with the pointer and the keyboard", async () => {
+  const bars = [1, 4, 2].map((value, index) => ({
+    key: String(index),
+    tick: `D${index}`,
+    label: `Day ${index}`,
+    value,
+    details: [`${value * 10} requests`],
+  }));
+  const { container, rerender } = render(<BarChart label="Costs" bars={bars} format={(value) => `$${value}`} />);
+  const slots = screen.getAllByRole("img");
+  expect(slots[1]!.getAttribute("aria-label")).toBe("Day 1: $4, 40 requests");
+  await user.tab();
+  expect(document.activeElement).toBe(slots[2]);
+  await user.keyboard("{ArrowLeft}");
+  expect(container.querySelector(".g-tooltip")!.textContent).toContain("$4 Day 1");
+  const none = bars.map((bar) => ({ ...bar, value: 0 }));
+  rerender(<BarChart label="Costs" bars={none} format={String} empty="Nothing yet." />);
+  expect(screen.getByText("Nothing yet.")).toBeTruthy();
+});
+
+test("steps say their state in words, not only in color", () => {
+  render(
+    <TodoList
+      title="Steps"
+      items={[
+        { text: "Read", status: "done" },
+        { text: "Write", status: "active" },
+      ]}
+    />,
+  );
+  expect(screen.getByText("1 of 2 done")).toBeTruthy();
+  const steps = screen.getAllByRole("listitem");
+  expect(steps[0]!.textContent).toBe("Done: Read");
+  expect(steps[1]!.getAttribute("aria-current")).toBe("step");
+});
+
+test("the edge of a panel moves with the arrow keys, within limits", async () => {
+  render(
+    <BottomPanel title="Log" defaultHeight={200} minHeight={190}>
+      text
+    </BottomPanel>,
+  );
+  const edge = screen.getByRole("separator", { name: "Height" });
+  edge.focus();
+  await user.keyboard("{ArrowUp}");
+  expect(edge.getAttribute("aria-valuenow")).toBe("224");
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(edge.getAttribute("aria-valuenow")).toBe("190");
+});
+
+test("an entry is named by its title", () => {
+  render(
+    <EntryList aria-label="Printers">
+      <Entry title="Office" meta="2" description="Second floor" actions={<Button small>Add</Button>} />
+    </EntryList>,
+  );
+  const entry = within(screen.getByRole("listitem", { name: "Office" }));
+  expect(entry.getByRole("button", { name: "Add" })).toBeTruthy();
 });

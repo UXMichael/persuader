@@ -19,6 +19,22 @@ pub struct GitRepo {
     pub root: PathBuf,
 }
 
+/// Commits and reflog entries need a name, also where the user has set none.
+fn ensure_identity(repo: &mut gix::Repository) -> Result<()> {
+    if repo.committer().is_none() || repo.author().is_none() {
+        use gix::config::tree::{Key, User};
+        let mut config = repo.config_snapshot_mut();
+        if config.string(User::NAME.logical_name().as_str()).is_none() {
+            config.set_raw_value(User::NAME, FALLBACK_NAME)?;
+        }
+        if config.string(User::EMAIL.logical_name().as_str()).is_none() {
+            config.set_raw_value(User::EMAIL, FALLBACK_EMAIL)?;
+        }
+        config.commit()?;
+    }
+    Ok(())
+}
+
 impl GitRepo {
     pub fn discover(path: &Path) -> Option<Self> {
         let repo = gix::discover(path).ok()?;
@@ -147,17 +163,7 @@ impl GitRepo {
         }
         let paths: Vec<String> = files.iter().map(|file| self.relative_path(file)).collect();
         let mut repo = self.open()?;
-        if repo.committer().is_none() || repo.author().is_none() {
-            use gix::config::tree::{Key, User};
-            let mut config = repo.config_snapshot_mut();
-            if config.string(User::NAME.logical_name().as_str()).is_none() {
-                config.set_raw_value(User::NAME, FALLBACK_NAME)?;
-            }
-            if config.string(User::EMAIL.logical_name().as_str()).is_none() {
-                config.set_raw_value(User::EMAIL, FALLBACK_EMAIL)?;
-            }
-            config.commit()?;
-        }
+        ensure_identity(&mut repo)?;
 
         let head_tree = repo.head_tree_id_or_empty()?.detach();
         let mut editor = repo.edit_tree(head_tree)?;
@@ -286,7 +292,8 @@ impl GitRepo {
     }
 
     pub fn undo_last_persuader_commit(&self) -> Result<()> {
-        let repo = self.open()?;
+        let mut repo = self.open()?;
+        ensure_identity(&mut repo)?;
         let head = repo.head_commit()?;
         let message = head.message_raw()?.to_str_lossy().to_string();
         let subject = message.lines().next().unwrap_or_default();
@@ -303,7 +310,8 @@ impl GitRepo {
     /// resets the index entries of `files` to its parent. The files themselves
     /// are left alone.
     pub fn undo_commit(&self, id: &str, files: &[PathBuf]) -> Result<()> {
-        let repo = self.open()?;
+        let mut repo = self.open()?;
+        ensure_identity(&mut repo)?;
         let head = repo.head_commit()?;
         if head.id != gix::ObjectId::from_hex(id.as_bytes())? {
             return Err(anyhow!("the commit of this change is not the latest one"));
@@ -476,6 +484,54 @@ mod tests {
         let tree = repo.find_tree(tree).unwrap();
         let entry = tree.lookup_entry_by_path(path).unwrap().unwrap();
         String::from_utf8(repo.find_blob(entry.object_id()).unwrap().data.clone()).unwrap()
+    }
+
+    #[test]
+    fn a_repository_without_a_user_gets_a_name() {
+        let temp = tempfile::tempdir().unwrap();
+        gix::init(temp.path()).unwrap();
+        // Without the config of the user who runs the tests.
+        let isolated = gix::open::Options::isolated();
+        let mut repo = gix::open_opts(temp.path(), isolated).unwrap();
+        assert!(repo.committer().is_none());
+        ensure_identity(&mut repo).unwrap();
+        assert_eq!(repo.committer().unwrap().unwrap().name, FALLBACK_NAME);
+        assert!(repo.author().is_some());
+    }
+
+    #[test]
+    fn a_linked_worktree_commits_to_its_own_branch() {
+        let temp = tempfile::tempdir().unwrap();
+        let (main, task) = (temp.path().join("main"), temp.path().join("task"));
+        let repo = init_repo(&main);
+        fs::write(main.join("a.txt"), "before\n").unwrap();
+        let initial = repo
+            .commit(&[main.join("a.txt")], "initial")
+            .unwrap()
+            .unwrap();
+        let output = Command::new("git")
+            .args(["worktree", "add", "-q", "-b", "task"])
+            .arg(&task)
+            .current_dir(&main)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+
+        let linked = GitRepo::discover(&task).unwrap();
+        fs::write(task.join("a.txt"), "after\n").unwrap();
+        let commit = linked
+            .commit(&[linked.root.join("a.txt")], "persuader: change")
+            .unwrap()
+            .unwrap();
+        assert_eq!(linked.last_commit().unwrap(), commit);
+        assert_eq!(repo.last_commit().unwrap(), initial);
+        assert!(repo.dirty_files().unwrap().is_empty());
+        assert!(linked.dirty_files().unwrap().is_empty());
+
+        linked
+            .undo_commit(&commit, &[linked.root.join("a.txt")])
+            .unwrap();
+        assert_eq!(linked.last_commit().unwrap(), initial);
     }
 
     #[test]

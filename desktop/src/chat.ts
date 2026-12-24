@@ -1,11 +1,13 @@
 // The conversation as a list of items, built from the agent's events.
-import type { AgentEvent, FileDiff, SessionUpdate, ToolContent } from "./api";
+import type { AgentEvent, FileDiff, SessionUpdate, ToolContent, Usage } from "./api";
 import type { Json } from "./config";
 
 export type Item =
   | { kind: "user" | "agent" | "thought"; text: string }
   | ToolItem
-  | { kind: "note"; text: string; error?: boolean };
+  | { kind: "note"; text: string; error?: boolean }
+  /** What the answer above used. */
+  | { kind: "usage"; usage: Usage };
 
 export interface ToolItem {
   kind: "tool";
@@ -58,6 +60,11 @@ function applyUpdate(items: Item[], update: SessionUpdate) {
       else items.push({ kind, text });
       break;
     }
+    case "session_info_update": {
+      const usage = update._meta?.persuader?.usage;
+      if (usage) items.push({ kind: "usage", usage: usage.answer });
+      break;
+    }
     case "tool_call":
       items.push({
         kind: "tool",
@@ -96,3 +103,7 @@ export const visible = (text: string) =>
     /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
+
+/** Like `visible` for the text of a file, where tabs and line endings are normal. */
+export const visibleFile = (text: string) =>
+  text.replace(/\r\n/g, "\n").split("\t").map(visible).join("\t");
