@@ -66,7 +66,7 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 ## Layout
 
 ```
-build.rs              linker arguments for the prebuilt ONNX Runtime on Apple Silicon
+build.rs              linker arguments: 8 MB main stack on Windows, prebuilt ONNX Runtime on Apple Silicon
 crates/persuader-config/
                       config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
