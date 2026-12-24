@@ -589,6 +589,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 |--------------------------------------------------------|---------------------------------------------------|
 | `EDITBLOCK_*`, `WHOLEFILE_*`, `UDIFF_*`                | system prompt and rules of each edit format       |
 | `examples/*_EXAMPLES`                                  | few-shot examples of each edit format             |
+| `EXAMPLES_*`                                           | what sets the examples apart from the real chat   |
 | `ASK_MAIN`, `ARCHITECT_MAIN`                           | system prompts of the `ask` and `architect` modes |
 | `SHELL_CMD_*`, `NO_SHELL_CMD_PROMPT`, `RENAME_WITH_SHELL`, `GO_AHEAD_TIP` | suggested shell commands       |
 | `FILES_*`, `READ_ONLY_*`, `REPO_CONTENT_*`, `ASK_FILES_*`, `ASK_REPO_CONTENT_PREFIX` | how chat files and the repo map are introduced |

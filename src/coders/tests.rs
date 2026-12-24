@@ -700,6 +700,49 @@ fn formats_prompt_examples_reminders_and_context_as_messages() {
         && message.content == prompts::FILES_CONTENT_ASSISTANT_REPLY.text()));
 }
 
+/// Models took the examples for earlier requests of the user.
+#[test]
+fn examples_are_set_apart_from_the_chat() {
+    let temp = tempfile::tempdir().unwrap();
+    let messages = |model: &str| {
+        let mut coder = Coder::new(
+            temp.path().to_path_buf(),
+            ModelSettings::from_name(model, Some("diff")),
+            Box::new(MockBackend::default()),
+            None,
+        );
+        coder
+            .messages
+            .push(ChatMessage::new("user", "Start the task"));
+        coder.format_messages()
+    };
+    let is_example = |message: &ChatMessage| message.content.contains("get_factorial()");
+
+    // Claude gets them as a part of the instructions.
+    let claude = messages("claude-cli/sonnet");
+    let system = &claude[0].content;
+    let prefix = system
+        .find(prompts::EXAMPLES_SYSTEM_PREFIX.text().trim_end())
+        .unwrap();
+    assert!(prefix < system.find("get_factorial()").unwrap());
+    assert!(!claude[1..].iter().any(is_example));
+
+    // Others as messages, which end with a note.
+    let other = messages("lemonade/some-model");
+    let last = other.iter().rposition(is_example).unwrap();
+    let end = other
+        .iter()
+        .position(|message| message.content == prompts::EXAMPLES_END.text().trim_end())
+        .unwrap();
+    assert!(last < end);
+    assert_eq!(other[end + 1].role, "assistant");
+    assert!(
+        other[end + 1..]
+            .iter()
+            .any(|m| m.content.contains("Start the task"))
+    );
+}
+
 #[tokio::test]
 async fn architect_plan_is_sent_to_the_editor_and_restores_the_original_mode() {
     let temp = tempfile::tempdir().unwrap();
