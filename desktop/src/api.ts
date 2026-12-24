@@ -564,13 +564,30 @@ export type TerminalEvent =
   /** `bytes` is to be acknowledged once the text is drawn. */
   { type: "output"; text: string; bytes: number } | { type: "exited"; code: number };
 
+/** The backend works on commands at the same time; opening and closing a task's terminal needs an order. */
+const terminalOrder = new Map<string, Promise<unknown>>();
+
+function inOrder<T>(task: string, work: () => Promise<T>): Promise<T> {
+  const result = (terminalOrder.get(task) ?? Promise.resolve()).then(work);
+  const settled = result
+    .catch(() => {})
+    .then(() => {
+      if (terminalOrder.get(task) === settled) terminalOrder.delete(task);
+    });
+  terminalOrder.set(task, settled);
+  return result;
+}
+
 /** Opens a shell in place of the task's terminal; returns its id. */
 export const openTerminal = (
   task: string,
   folder: string,
   size: TerminalSize,
   onEvent: (event: TerminalEvent) => void,
-) => invoke<number>("open_terminal", { task, folder, size, onEvent: new Channel(onEvent) });
+) =>
+  inOrder(task, () =>
+    invoke<number>("open_terminal", { task, folder, size, onEvent: new Channel(onEvent) }),
+  );
 
 export const writeTerminal = (task: string, id: number, text: string) =>
   invoke<void>("write_terminal", { task, id, text });
@@ -581,7 +598,8 @@ export const resizeTerminal = (task: string, id: number, size: TerminalSize) =>
 export const acknowledgeTerminal = (task: string, id: number, bytes: number) =>
   invoke<void>("acknowledge_terminal", { task, id, bytes });
 
-export const closeTerminal = (task: string) => invoke<void>("close_terminal", { task });
+export const closeTerminal = (task: string) =>
+  inOrder(task, () => invoke<void>("close_terminal", { task }));
 
 /** Days, or months for a year, up to today. */
 export type UsagePeriod = "week" | "month" | "year";
