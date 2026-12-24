@@ -206,6 +206,11 @@ pub struct Args {
     pub agent_tools: bool,
     #[arg(long, env = "PERSUADER_MAX_TOOL_CALLS", default_value_t = 25)]
     pub max_tool_calls: usize,
+    /// How often the agent goes on by itself when it ends its reply although
+    /// steps of its list are open (0: never). Each time it may call
+    /// `--max-tool-calls` tools again.
+    #[arg(long, env = "PERSUADER_MAX_CONTINUATIONS", default_value_t = 10)]
+    pub max_continuations: usize,
     /// Fraction of the context window at which old tool context is offloaded
     /// and the chat history is summarized.
     #[arg(long, env = "PERSUADER_CONTEXT_COMPACTION_THRESHOLD", default_value_t = crate::context::DEFAULT_COMPACTION_THRESHOLD)]

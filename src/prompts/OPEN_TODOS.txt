@@ -1,3 +1,3 @@
 # Open list of steps
-The list you last showed the user with `update_todos` is not finished. Go on with it if the user's message is about it, and keep it up to date; if they want something else, replace or remove it.
+The list you last showed the user with `update_todos` is not finished. If the user's message is about it, go on with it: first mark the step you work on as `in_progress` with `update_todos`, and keep the list up to date; if they want something else, replace or remove it.
 {todos}

@@ -258,10 +258,16 @@
       "$ref": "#/$defs/approvals"
     },
     "max-tool-calls": {
-      "description": "Maximum number of tool calls per message; after that the model must answer without tools. --max-tool-calls / PERSUADER_MAX_TOOL_CALLS.",
+      "description": "Maximum number of tool calls per message; after that the model must answer without tools. It gets as many again each time it goes on with open steps (max-continuations). --max-tool-calls / PERSUADER_MAX_TOOL_CALLS.",
       "type": "integer",
       "minimum": 0,
       "default": 25
+    },
+    "max-continuations": {
+      "description": "How often the agent goes on by itself when it ends its reply although steps of its list (update_todos) are open; 0 never. It stops earlier when it asks you something, when you decline a tool call or when it makes no progress. --max-continuations / PERSUADER_MAX_CONTINUATIONS.",
+      "type": "integer",
+      "minimum": 0,
+      "default": 10
     },
     "memory": {
       "description": "Keep notes across sessions: project notes in .persuader/memory/ at the Git root, user notes in memory/ next to the user config. The index goes with every request; the model reads notes with memory_read and saves them with memory_write after approval. --memory / PERSUADER_MEMORY.",

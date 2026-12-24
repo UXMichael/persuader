@@ -1514,7 +1514,7 @@ async fn the_steps_of_a_task_are_shown_as_a_plan_and_stored() {
     let backend = Arc::new(MockBackend::with_responses([
         call_reply("call_1", "update_todos", steps("in_progress")),
         call_reply("call_2", "update_todos", steps("completed")),
-        text_reply("Half done."),
+        text_reply("Half done. Shall I fix it, too?"),
         text_reply("Go on."),
     ]));
     let mut factory = TestSessions::new(Some(Arc::clone(&backend)));

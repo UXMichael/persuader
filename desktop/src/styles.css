@@ -296,8 +296,17 @@ body {
 }
 
 .todos > * {
+  box-sizing: border-box;
   max-width: 760px;
   margin: 0 auto;
+}
+
+.todos > * + * {
+  margin-top: var(--space-2);
+}
+
+.todos .g-btn {
+  margin-top: var(--space-2);
 }
 
 .todos + .composer {

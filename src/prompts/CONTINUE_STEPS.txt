@@ -1,0 +1,2 @@
+Go on with the open steps of your list; this message is automatic, the user did not write it. Your changes so far are in place. The results of your earlier tool calls are no longer in the chat, so read again what you need.
+Mark steps that are done as `completed` with `update_todos`, and remove steps that are no longer needed. Stop only when no step is open, or when you need a decision from the user: then ask one question and end your reply with it.
