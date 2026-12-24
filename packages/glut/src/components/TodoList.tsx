@@ -1,4 +1,5 @@
 import { classes } from "../classes.ts";
+import { useLabels } from "../labels.ts";
 
 export interface TodoItem {
   text: string;
@@ -40,7 +41,7 @@ function Mark({ status }: { status: TodoItem["status"] }) {
 
 /** The steps of a longer task and how far it is. Someone else ticks them off, for example an agent. */
 export function TodoList({ title, items, defaultOpen = true, labels, className }: TodoListProps) {
-  const text = { ...LABELS, ...labels };
+  const text = useLabels("todoList", LABELS, labels);
   const done = items.filter(({ status }) => status === "done").length;
   const current = items.find(({ status }) => status === "active");
   return (

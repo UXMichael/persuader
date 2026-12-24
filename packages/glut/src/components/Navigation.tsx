@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { useLabels } from "../labels.ts";
 import type { Choice } from "./Segment.tsx";
 
 export interface NavBarItem<Value extends string | number> extends Choice<Value> {
@@ -60,20 +61,28 @@ export interface SideNavItem<Value extends string | number> extends Choice<Value
   group?: string;
 }
 
+export interface SideNavLabels {
+  /** Reads the number of mistakes aloud. */
+  errors: (count: number) => string;
+}
+
+const LABELS: SideNavLabels = {
+  errors: (count) => (count === 1 ? "1 error" : `${count} errors`),
+};
+
 export interface SideNavProps<Value extends string | number> {
   items: readonly SideNavItem<Value>[];
   /** The current section; null when none is, for example while searching. */
   value: Value | null;
   onChange: (value: Value) => void;
-  /** Reads the number of mistakes aloud. */
-  errorLabel?: (count: number) => string;
+  labels?: Partial<SideNavLabels>;
 }
 
 /** The sections of an area, on request below headings. Put it into a `<nav>` with a name. */
 export function SideNav<Value extends string | number>(props: SideNavProps<Value>) {
   const { items, value, onChange } = props;
   const id = useId();
-  const errorLabel = props.errorLabel ?? ((count) => (count === 1 ? "1 error" : `${count} errors`));
+  const labels = useLabels("sideNav", LABELS, props.labels);
 
   const groups: { name: string | undefined; items: SideNavItem<Value>[] }[] = [];
   for (const item of items) {
@@ -91,7 +100,7 @@ export function SideNav<Value extends string | number>(props: SideNavProps<Value
       >
         {item.label}
         {!!item.errors && (
-          <span className="g-count" role="img" aria-label={errorLabel(item.errors)}>
+          <span className="g-count" role="img" aria-label={labels.errors(item.errors)}>
             {item.errors}
           </span>
         )}

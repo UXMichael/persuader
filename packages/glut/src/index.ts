@@ -57,6 +57,7 @@ export {
   NavBar,
   SideNav,
   type SideNavItem,
+  type SideNavLabels,
   type NavBarItem,
   type NavBarProps,
   type SideNavProps,
@@ -83,7 +84,7 @@ export {
   type TaskListProps,
   type TaskState,
 } from "./components/TaskList.tsx";
-export { Thinking, type ThinkingProps } from "./components/Thinking.tsx";
+export { Thinking, type ThinkingLabels, type ThinkingProps } from "./components/Thinking.tsx";
 export {
   matchingOptions,
   Typeahead,
@@ -97,4 +98,5 @@ export {
   type TodoListLabels,
   type TodoListProps,
 } from "./components/TodoList.tsx";
+export { LabelsProvider, type Labels, type TranslatedLabels } from "./labels.ts";
 export { applyTheme, followSystemTheme, type Theme } from "./theme.ts";

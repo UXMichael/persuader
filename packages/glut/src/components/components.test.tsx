@@ -13,6 +13,7 @@ import {
   ErrorSummary,
   Field,
   Input,
+  LabelsProvider,
   matchingOptions,
   Meter,
   NavBar,
@@ -23,6 +24,7 @@ import {
   TabPanel,
   Tabs,
   TaskList,
+  Thinking,
   TodoList,
   DataTable,
   IconToggle,
@@ -324,4 +326,23 @@ test("an entry is named by its title", () => {
   );
   const entry = within(screen.getByRole("listitem", { name: "Office" }));
   expect(entry.getByRole("button", { name: "Add" })).toBeTruthy();
+});
+
+test("a provider translates the texts of components, their own property wins", () => {
+  const items = [{ id: "a", label: "A" }];
+  render(
+    <LabelsProvider
+      value={{ thinking: { thinking: "Denkt nach" }, errorSummary: { title: (count) => `${count} Feld prüfen:` } }}
+    >
+      <Thinking />
+      <ErrorSummary items={items} onSelect={() => {}} />
+      <ErrorSummary items={items} onSelect={() => {}} labels={{ title: () => "Eigener Text" }} />
+      <TodoList title="Schritte" items={[{ text: "Lesen", status: "done" }]} />
+    </LabelsProvider>,
+  );
+  screen.getByText("Denkt nach");
+  screen.getByText("1 Feld prüfen:");
+  screen.getByText("Eigener Text");
+  // What the provider leaves out stays English.
+  screen.getByText("1 of 1 done");
 });

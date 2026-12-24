@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useLabels } from "../labels.ts";
 
 export interface ErrorSummaryItem<Id extends string | number> {
   id: Id;
@@ -32,7 +33,7 @@ const LABELS: ErrorSummaryLabels = {
  */
 export function ErrorSummary<Id extends string | number>(props: ErrorSummaryProps<Id>) {
   const { items, onSelect, max = 3 } = props;
-  const labels = { ...LABELS, ...props.labels };
+  const labels = useLabels("errorSummary", LABELS, props.labels);
   return (
     <div className="g-error-summary" role="status">
       {items.length > 0 && (
