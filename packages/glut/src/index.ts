@@ -84,6 +84,13 @@ export {
   type TaskListProps,
   type TaskState,
 } from "./components/TaskList.tsx";
+export {
+  TeamChart,
+  type TeamChartAgent,
+  type TeamChartFact,
+  type TeamChartProps,
+  type TeamChartTag,
+} from "./components/TeamChart.tsx";
 export { Thinking, type ThinkingLabels, type ThinkingProps } from "./components/Thinking.tsx";
 export {
   matchingOptions,

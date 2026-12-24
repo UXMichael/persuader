@@ -24,6 +24,7 @@ import {
   TabPanel,
   Tabs,
   TaskList,
+  TeamChart,
   Thinking,
   TodoList,
   DataTable,
@@ -345,4 +346,31 @@ test("a provider translates the texts of components, their own property wins", (
   screen.getByText("Eigener Text");
   // What the provider leaves out stays English.
   screen.getByText("1 of 1 done");
+});
+
+test("the whole card of an agent chooses it, and problems are said in words", async () => {
+  const onChange = vi.fn();
+  render(
+    <TeamChart
+      label="Team"
+      lead={{ id: "1", name: "boss" }}
+      members={[
+        {
+          id: "2",
+          name: "dba",
+          facts: [{ label: "Tools", tags: [{ label: "db", count: 0 }, { label: "sonar", problem: "not connected" }] }],
+        },
+      ]}
+      value="1"
+      onChange={onChange}
+    />,
+  );
+  const [lead, member] = screen.getAllByRole("button");
+  expect(lead!.getAttribute("aria-pressed")).toBe("true");
+  await userEvent.click(member!);
+  expect(onChange).toHaveBeenCalledWith("2");
+  // The members are a list inside of the lead's entry.
+  expect(lead!.closest("li")!.contains(member!)).toBe(true);
+  expect(screen.getByText("db").parentElement!.textContent).toBe("db 0");
+  expect(screen.getByText("sonar").parentElement!.textContent).toBe("sonar not connected");
 });
