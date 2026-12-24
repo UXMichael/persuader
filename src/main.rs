@@ -789,3 +789,19 @@ async fn follow_up_after_response(
     }
     Ok(())
 }
+
+#[cfg(all(test, windows))]
+mod stack_tests {
+    /// The linker argument of `build.rs` must reach the executable: with the 1 MB
+    /// that Windows programs get by default, a debug build overflows at startup.
+    #[test]
+    fn main_thread_has_a_large_stack() {
+        let exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        let header = u32::from_le_bytes(exe[0x3c..0x40].try_into().unwrap()) as usize;
+        // The optional header follows the signature (4 bytes) and the COFF header (20).
+        let optional = &exe[header + 24..];
+        assert_eq!(&optional[..2], &[0x0b, 0x02], "expected a 64-bit executable");
+        let reserve = u64::from_le_bytes(optional[72..80].try_into().unwrap());
+        assert_eq!(reserve, 8 * 1024 * 1024);
+    }
+}
