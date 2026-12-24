@@ -326,7 +326,7 @@
     "llm": { "$ref": "#/$defs/llm" },
     "sap_adt": { "$ref": "#/$defs/sap_adt" },
     "team": {
-      "description": "Team mode: a team lead (the agent you talk to) coordinates the members in agents. It hands them tasks with the team_ask tool; members can ask each other the same way. Each agent has its own prompt and may have its own model and llm provider settings, otherwise it uses the default ones. Members share the MCP tools and ask for approval like the lead. Needs lead and at least one agent.",
+      "description": "Team mode: a team lead (the agent you talk to) coordinates the members in agents. It hands them tasks with the team_ask tool; members can ask each other the same way. Each agent has its own prompt and may have its own model and llm provider settings, otherwise it uses the default ones. Each can also have MCP servers and documents of its own next to the shared ones. Members ask for approval like the lead. Needs lead and at least one agent.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -565,6 +565,22 @@
       "patternErrorMessage": "May only contain letters, digits, _ and -."
     },
 
+    "agent_mcp_servers": {
+      "description": "MCP servers only this agent uses, by name, as in the top-level mcp_servers. A name stands for one server in the whole team: use another one than the shared servers, and the same one for two agents only if the servers are the same.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/mcp_server" }
+    },
+    "agent_shared_mcp_servers": {
+      "description": "Also use the MCP servers that all agents share: those of the top-level mcp_servers, .mcp.json, sap_adt and extensions.",
+      "type": "boolean",
+      "default": true
+    },
+    "agent_shared_docs": {
+      "description": "Also find the documents that all agents share. Its own documents (added on the page Team, or with /docs add --agent <name>) and the files of the repository are always searched.",
+      "type": "boolean",
+      "default": true
+    },
+
     "team_lead": {
       "description": "The team lead: the agent you talk to, in the terminal and in ACP mode. It plans the work, asks the members and gives the final answer.",
       "type": "object",
@@ -590,7 +606,10 @@
         "llm": {
           "description": "Provider settings of the lead (liter-llm LlmConfig, like the top-level llm object; not merged with it). Default: the top-level llm settings.",
           "$ref": "#/$defs/llm"
-        }
+        },
+        "mcp_servers": { "$ref": "#/$defs/agent_mcp_servers" },
+        "shared_mcp_servers": { "$ref": "#/$defs/agent_shared_mcp_servers" },
+        "shared_docs": { "$ref": "#/$defs/agent_shared_docs" }
       }
     },
 
@@ -701,6 +720,9 @@
           "description": "Provider settings of the member (liter-llm LlmConfig, like the top-level llm object; not merged with it). Default: the top-level llm settings.",
           "$ref": "#/$defs/llm"
         },
+        "mcp_servers": { "$ref": "#/$defs/agent_mcp_servers" },
+        "shared_mcp_servers": { "$ref": "#/$defs/agent_shared_mcp_servers" },
+        "shared_docs": { "$ref": "#/$defs/agent_shared_docs" },
         "mode": {
           "description": "code (edit files, default) or ask (answer without editing).",
           "enum": ["code", "ask"],

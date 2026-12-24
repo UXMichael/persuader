@@ -594,12 +594,9 @@ mod tests {
         );
     }
 
-    /// A stdio server as a shell script: answers the handshake and offers a
-    /// tool named after its working directory.
     #[cfg(unix)]
     #[tokio::test]
     async fn only_allowed_servers_start_and_run_in_the_project() {
-        use std::os::unix::fs::PermissionsExt;
         let definition = r#"{"command": "./server.sh", "args": ["ARG"]}"#;
         let (_temp, dirs, state) = project(&format!(
             r#"{{"mcpServers": {{"yes": {}, "no": {}, "open": {}}}}}"#,
@@ -607,22 +604,7 @@ mod tests {
             definition.replace("ARG", "no"),
             definition.replace("ARG", "open"),
         ));
-        let script = dirs[0].join("server.sh");
-        fs::write(
-            &script,
-            r#"#!/bin/sh
-touch "started-$1"
-while read -r line; do
-  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-  case "$line" in
-    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"t","version":"1"}}}\n' "$id" ;;
-    *'"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"hello","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
-  esac
-done
-"#,
-        )
-        .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::mcp::testing::write_server(&dirs[0].join("server.sh"));
         let mut found = find(&dirs, &state);
         found.decide("yes", Choice::Allow).unwrap();
         found.decide("no", Choice::Reject).unwrap();

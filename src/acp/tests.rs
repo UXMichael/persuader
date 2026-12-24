@@ -166,18 +166,25 @@ impl SessionFactory for TestSessions {
         Ok(coder)
     }
 
-    async fn finish(&self, coder: &mut Coder) -> Result<()> {
-        let Some(member) = &self.team_member else {
-            return Ok(());
-        };
+    fn team(&self) -> Result<Option<(TeamConfig, bool)>> {
+        if self.team_member.is_none() {
+            return Ok(None);
+        }
         let mut lead = json!({"prompt": "Coordinate."});
         if let Some(model) = self.lead_model {
             lead["model"] = json!(model);
         }
-        let config = crate::team::TeamConfig::parse(&json!({
+        TeamConfig::parse(&json!({
             "lead": lead,
             "agents": {"coder": {"prompt": "Write code."}},
-        }))?;
+        }))
+        .map(|team| Some((team, true)))
+    }
+
+    async fn finish(&self, coder: &mut Coder) -> Result<()> {
+        let (Some(member), Some((config, _))) = (&self.team_member, self.team()?) else {
+            return Ok(());
+        };
         let args = <Args as clap::Parser>::try_parse_from(["persuader"])?;
         let member = Arc::clone(member);
         let backend = move |_: &str, _: liter_llm::LlmConfig| -> Box<dyn LlmBackend> {
@@ -190,6 +197,7 @@ impl SessionFactory for TestSessions {
                 args: &args,
                 llm: &liter_llm::LlmConfig::default(),
                 probe_context_window: false,
+                notify: &|_| {},
                 backend: &backend,
             },
         )
@@ -1065,6 +1073,54 @@ async fn notes_and_documents_can_be_managed() {
         let documents = documents["result"]["documents"].as_array().unwrap();
         assert_eq!(documents.len(), 1);
         assert_eq!(documents[0]["name"], "import/sub/guide.md");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn clients_see_the_team_and_manage_the_documents_of_its_agents() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("guide.md"), "# Guide\n\nInstall the turbine.").unwrap();
+    let mut factory = TestSessions::new(None);
+    factory.knowledge = true;
+    factory.team_member = Some(Arc::new(MockBackend::new(Vec::<String>::new())));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, root).await;
+        let mut id = 1;
+        let mut call = async |method: &str, mut params: Value| {
+            id += 1;
+            params["sessionId"] = json!(session);
+            client
+                .request(id, &format!("_persuader/{method}"), params)
+                .await;
+            client.exchange(id, None).await.response
+        };
+        let add = json!({"scope": "project", "agent": "coder", "paths": ["guide.md"]});
+        assert_eq!(call("docs/add", add).await["result"]["added"], 1);
+        // They are not among those that all agents share.
+        let shared = call("docs/list", json!({})).await;
+        assert_eq!(shared["result"]["documents"], json!([]));
+        let own = call("docs/list", json!({"agent": "coder"})).await;
+        assert_eq!(own["result"]["documents"][0]["name"], "guide.md");
+        // The name is a part of a path.
+        let outside = json!({"scope": "project", "agent": "../..", "paths": ["guide.md"]});
+        let refused = call("docs/add", outside).await;
+        assert_eq!(refused["error"]["code"], rpc::INVALID_PARAMS);
+
+        let shown = call("team/get", json!({})).await;
+        let team = &shown["result"]["team"];
+        assert_eq!(team["enabled"], true);
+        assert_eq!(team["running"], true);
+        assert_eq!(team["agents"][0]["lead"], true);
+        assert_eq!(team["agents"][1]["name"], "coder");
+        assert_eq!(team["agents"][1]["prompt"], "Write code.");
+        assert_eq!(team["agents"][1]["documents"][0]["name"], "guide.md");
+
+        let delete = json!({"scope": "project", "agent": "coder", "name": "guide.md"});
+        assert!(call("docs/delete", delete).await["result"].is_object());
+        let own = call("docs/list", json!({"agent": "coder"})).await;
+        assert_eq!(own["result"]["documents"], json!([]));
     })
     .await;
 }

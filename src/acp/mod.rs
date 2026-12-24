@@ -44,7 +44,9 @@
 //!   (`persuader.usage`, see [`Usage`](crate::llm::usage::Usage)); stored sessions replay it.
 //! - The steps the agent keeps with `update_todos` arrive as `plan`.
 //! - What ACP lacks are extension methods named `_persuader/...`: [`files`],
-//!   [`undo`], [`knowledge`].
+//!   [`undo`], [`knowledge`], and `_persuader/team/get`: the agents of the team with
+//!   their prompts, tools and documents ([`crate::team::overview`]), also when team mode
+//!   is off, and `null` when the config has none.
 
 mod commands;
 pub(crate) mod files;
@@ -73,6 +75,7 @@ use crate::llm::usage::{UsageLog, UsageMeter};
 use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::mcp::project::{Choice, FILE, ProjectMcp, ProjectServer};
 use crate::repo::GitRepo;
+use crate::team::TeamConfig;
 use crate::tools::approvals::patterns_for;
 use crate::tools::builtin::edit;
 use crate::tools::builtin::todo::{Todo, TodoList};
@@ -111,7 +114,7 @@ pub struct AgentSetup {
     pub llm_config: liter_llm::LlmConfig,
     pub api_key_configured: bool,
     /// The team in team mode (`--team`).
-    pub team: Option<crate::team::TeamConfig>,
+    pub team: Option<TeamConfig>,
 }
 
 /// Creates the coder for a new session.
@@ -140,6 +143,10 @@ pub trait SessionFactory {
     /// Limit for starting an MCP server.
     fn mcp_timeout(&self) -> Duration {
         Duration::from_secs(crate::MCP_TIMEOUT_SECS)
+    }
+    /// The team of the config, and whether team mode is on.
+    fn team(&self) -> Result<Option<(TeamConfig, bool)>> {
+        Ok(None)
     }
     /// Whether external tool calls run without asking (`--yes-always`, `--brave`).
     fn auto_approve(&self) -> bool;
@@ -222,12 +229,24 @@ impl SessionFactory for AgentSetup {
             llm: &self.llm_config,
             probe_context_window: true,
             backend: &crate::team::provider_backend,
+            notify: &|message| eprintln!("{message}"),
         };
         match &self.team {
             Some(team) => crate::team::setup(coder, team, &defaults).await,
             None => crate::team::setup_subagents(coder, &defaults),
         }
         Ok(())
+    }
+
+    fn team(&self) -> Result<Option<(TeamConfig, bool)>> {
+        match (&self.team, &self.args.team_config) {
+            (Some(team), _) => Ok(Some((team.clone(), true))),
+            // Only `enabled`, or no section at all, is no mistake.
+            (None, section) if section.get("lead").is_none() && section.get("agents").is_none() => {
+                Ok(None)
+            }
+            (None, section) => TeamConfig::parse(section).map(|team| Some((team, false))),
+        }
     }
 
     fn project_mcp(&self, cwd: &Path, editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
@@ -513,6 +532,8 @@ where
                 .and_then(|session| {
                     undo::handle(&mut session.coder, &method[undo::PREFIX.len()..], params)
                 }),
+            "_persuader/team/get" => session_for(&mut sessions, params)
+                .and_then(|session| team_overview(&session.coder, factory)),
             method if knowledge::handles(method) => match session_for(&mut sessions, params) {
                 Ok(session) => knowledge::handle(&session.coder, method, params).await,
                 Err(error) => Err(error),
@@ -564,7 +585,7 @@ fn initialize_result(stores_sessions: bool) -> Value {
             "sessionCapabilities": session_capabilities,
             "promptCapabilities": {"image": false, "audio": false, "embeddedContext": true},
             "mcpCapabilities": {"http": true, "sse": true},
-            "_meta": {"persuader": {"files": true, "undo": true, "memory": true, "docs": true}},
+            "_meta": {"persuader": {"files": true, "undo": true, "memory": true, "docs": true, "team": true}},
         },
         "authMethods": [],
         "agentInfo": {
@@ -573,6 +594,18 @@ fn initialize_result(stores_sessions: bool) -> Value {
             "version": env!("CARGO_PKG_VERSION"),
         },
     })
+}
+
+fn team_overview(coder: &Coder, factory: &dyn SessionFactory) -> Result<Value, RpcError> {
+    let team = factory
+        .team()
+        .map_err(|error| RpcError::internal(format!("{error:#}")))?;
+    let team = team.map(|(team, enabled)| {
+        let mut shown = crate::team::overview(&team, coder);
+        shown["enabled"] = json!(enabled);
+        shown
+    });
+    Ok(json!({"team": team}))
 }
 
 fn modes_state(current: &str) -> Value {

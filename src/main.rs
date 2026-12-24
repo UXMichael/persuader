@@ -571,11 +571,13 @@ async fn run() -> Result<()> {
         llm: &llm_config,
         probe_context_window: true,
         backend: &crate::team::provider_backend,
+        notify: &notify,
     };
     match &team {
         Some(team) => team::setup(&mut coder, team, &defaults).await,
         None => team::setup_subagents(&mut coder, &defaults),
     }
+    show_notices(&mut coder, &io);
 
     if let Some(message) = args.message {
         let result = run_message(&message, &mut coder, &mut io, api_key_configured).await;
