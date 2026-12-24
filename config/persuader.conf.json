@@ -140,6 +140,10 @@
     //             "mode": "ask",
     //             "model": "openai/qwen3-coder",
     //             "llm": { "base_url": "http://localhost:1234/v1" },
+    //             // Only for this agent; its own documents: /docs add --agent reviewer <path>
+    //             "mcp_servers": { "sonar": { "command": "sonar-mcp" } },
+    //             "shared_mcp_servers": false,
+    //             "shared_docs": true,
     //         },
     //     },
     // },

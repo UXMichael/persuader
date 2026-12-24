@@ -100,6 +100,7 @@ const info: api.AgentInfo = {
   undo: true,
   memory: true,
   docs: true,
+  team: true,
   sessions: true,
   sessionId: "new-1",
   model: "openai/gpt-a",
@@ -892,7 +893,7 @@ test("documents are added to the chosen scope and searched", async () => {
   expect(screen.getByText("a/manual.md")).toBeTruthy();
   vi.mocked(api.chooseDocuments).mockResolvedValue(["/x/spec.md"]);
   await go("Add files…");
-  expect(api.addDocuments).toHaveBeenCalledWith(ANY, "user", ["/x/spec.md"]);
+  expect(api.addDocuments).toHaveBeenCalledWith(ANY, "user", ["/x/spec.md"], undefined);
 
   const excerpt = { location: "docs/a/manual.md:3", title: "Setup", text: "Turn it on." };
   vi.mocked(api.searchDocuments).mockResolvedValue({

@@ -121,6 +121,21 @@ fn rejects_a_team_without_lead_prompts_or_members() {
             json!({"lead": {"prompt": "x"}, "agents": {"a": {"prompt": "x", "llm": {"timeout_secs": "soon"}}}}),
             "invalid `team.agents.a.llm`",
         ),
+        (
+            json!({"lead": {"prompt": "x"}, "agents": {"a": {"prompt": "x", "mcp_servers": {"db": {}}}}}),
+            "invalid `team.agents.a.mcp_servers`: mcp server `db` needs",
+        ),
+        (
+            json!({"lead": {"prompt": "x"}, "agents": {"a": {"prompt": "x", "shared_docs": "no"}}}),
+            "`team.agents.a.shared_docs` must be true or false",
+        ),
+        (
+            json!({
+                "lead": {"prompt": "x", "mcp_servers": {"db": {"command": "db", "args": ["test"]}}},
+                "agents": {"a": {"prompt": "x", "mcp_servers": {"db": {"command": "db", "args": ["live"]}}}},
+            }),
+            "the MCP server `db` of the agent `a` is defined differently",
+        ),
     ];
     for (section, expected) in cases {
         let error = format!("{:#}", TeamConfig::parse(&section).unwrap_err());
@@ -284,6 +299,7 @@ async fn setup_builds_members_with_their_roles_models_and_the_shared_observer() 
             args: &args,
             llm: &llm,
             probe_context_window: false,
+            notify: &|_| {},
             backend: &|_, _| Box::new(MockBackend::new(["unused"])),
         },
     )
@@ -342,6 +358,7 @@ async fn the_lead_uses_its_own_model_when_configured() {
             args: &args,
             llm: &llm,
             probe_context_window: false,
+            notify: &|_| {},
             backend: &|_, _| Box::new(MockBackend::new(["unused"])),
         },
     )
@@ -463,6 +480,7 @@ async fn subagents_follow_their_profile_and_never_get_more_than_the_chat() {
             args: &args.unwrap(),
             llm: &liter_llm::LlmConfig::default(),
             probe_context_window: false,
+            notify: &|_| {},
             backend: &move |name, _| match name {
                 "coder" => Box::new(Arc::clone(&coder_backend)),
                 _ => Box::new(MockBackend::new(["Nothing."])),
@@ -500,4 +518,159 @@ async fn subagents_follow_their_profile_and_never_get_more_than_the_chat() {
     main.chat_mode = "code".to_string();
     main.send("rename").await.unwrap();
     assert_eq!(fs::read_to_string(&main_file).unwrap(), "fn new() {}\n");
+}
+
+/// Every agent sees its own servers and documents, and the shared ones unless its
+/// config says otherwise.
+#[cfg(unix)]
+#[tokio::test]
+async fn agents_have_servers_and_documents_of_their_own() {
+    use crate::context::OffloadStore;
+    use crate::context::rag::Filter;
+    use crate::tools::ToolContext;
+
+    let temp = tempfile::tempdir().unwrap();
+    let server = temp.path().join("server.sh");
+    crate::mcp::testing::write_server(&server);
+    let server = json!({"command": server});
+    let write = |path: &str, text: &str| {
+        let path = temp.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(".persuader/docs/shared.md", "Invoice rules for everyone.");
+    write(".persuader/team/dba/docs/tables.md", "Invoice tables.");
+    write("user/team/writer/docs/style.md", "Invoice wording.");
+
+    let backend = Arc::new(MockBackend::new(["unused"]));
+    let mut lead = coder(temp.path(), &backend);
+    lead.rag = Some(Arc::new(RagIndex::new(
+        temp.path().to_path_buf(),
+        Some(temp.path().join(".persuader/docs")),
+        Some(temp.path().join("user/docs")),
+        None,
+    )));
+    let shared = mcp::parse_mcp_config(&json!({"wiki": server})).unwrap();
+    let timeout = std::time::Duration::from_secs(20);
+    let failed = mcp::connect_more(&mut lead.tools, shared, timeout, &|_| {}).await;
+    assert!(failed.is_empty(), "{failed:?}");
+
+    let config = TeamConfig::parse(&json!({
+        "lead": {"prompt": "Lead."},
+        "agents": {
+            "dba": {
+                "prompt": "Databases.",
+                "mcp_servers": {
+                    "db": server,
+                    "wiki": {"command": "other"},
+                    "gone": {"command": "/does/not/exist"},
+                },
+                "shared_mcp_servers": false,
+                "shared_docs": false,
+            },
+            "ops": {"prompt": "Operations.", "mcp_servers": {"db": server}},
+            "writer": {"prompt": "Texts."},
+        },
+    }))
+    .unwrap();
+    // Before the team is set up, the config tells what will be there.
+    let planned = overview(&config, &lead);
+    assert_eq!(planned["running"], false);
+    let names = |agent: &Value| -> Vec<(String, bool, bool)> {
+        let servers = agent["mcpServers"].as_array().unwrap().iter();
+        servers
+            .map(|server| {
+                let name = server["name"].as_str().unwrap().to_string();
+                (name, server["own"] == true, server["connected"] == true)
+            })
+            .collect()
+    };
+    let entry = |name: &str, own, connected| (name.to_string(), own, connected);
+    assert_eq!(
+        names(&planned["agents"][2]),
+        [entry("db", true, false), entry("wiki", false, true)]
+    );
+
+    let args = Args::try_parse_from(["persuader"]).unwrap();
+    setup(
+        &mut lead,
+        &config,
+        &Defaults {
+            args: &args,
+            llm: &liter_llm::LlmConfig::default(),
+            probe_context_window: false,
+            notify: &|_| {},
+            backend: &|_, _| Box::new(MockBackend::new(["unused"])),
+        },
+    )
+    .await;
+
+    let notices = lead.take_notices().join("\n");
+    assert!(notices.contains("`wiki` of a team agent was not started"), "{notices}");
+    assert!(notices.contains("MCP server `gone` unavailable"), "{notices}");
+    assert!(lead.team_prompt.contains("- dba: Databases. (has the tools of db)"));
+
+    let team = lead.tools.team.as_ref().unwrap().team().unwrap();
+    let member = |index: usize| team.members[index].coder.try_lock().unwrap();
+    let tools = |coder: &Coder| -> Vec<String> {
+        let specs = coder.tools.mcp.as_ref().unwrap().tool_specs();
+        specs.into_iter().map(|spec| spec.name).collect()
+    };
+    assert_eq!(tools(&lead), ["wiki__hello"]);
+    assert_eq!(tools(&member(0)), ["db__hello"]);
+    assert_eq!(tools(&member(1)), ["wiki__hello", "db__hello"]);
+    assert_eq!(tools(&member(2)), ["wiki__hello"]);
+    assert_eq!(lead.tools.mcp.as_ref().unwrap().describe(), "wiki (1 tools)\n  hello");
+
+    // What an agent does not see it cannot call either.
+    let offload = OffloadStore::default();
+    let context = ToolContext {
+        offload: &offload,
+        lsp: None,
+        root: temp.path(),
+        memory: None,
+        rag: None,
+        agent_tools: false,
+        can_edit: false,
+        skills: None,
+        todos: None,
+    };
+    let hidden = ToolCallRequest {
+        id: "call_1".into(),
+        name: "db__hello".into(),
+        arguments: "{}".into(),
+    };
+    let result = lead.tools.call(&context, &hidden).await;
+    assert_eq!(result, "Error: unknown tool `db__hello`");
+    assert!(lead.tools.mcp.as_ref().unwrap().call("db__hello", "{}").await.is_err());
+
+    let found = |coder: &Coder| -> Vec<String> {
+        let hits = coder.rag.as_ref().unwrap().search("invoice", Filter::Docs, 9).hits;
+        let mut paths: Vec<String> = hits.into_iter().map(|hit| hit.chunk.path).collect();
+        paths.sort();
+        paths
+    };
+    assert_eq!(found(&lead), [".persuader/docs/shared.md"]);
+    assert_eq!(found(&member(0)), [".persuader/team/dba/docs/tables.md"]);
+    assert_eq!(found(&member(2)), [".persuader/docs/shared.md", "team/writer/docs/style.md"]);
+
+    let shown = overview(&config, &lead);
+    assert_eq!(shown["running"], true);
+    assert_eq!(shown["sharedDocuments"], 1);
+    let agents = shown["agents"].as_array().unwrap();
+    assert_eq!(agents[0]["name"], DEFAULT_LEAD_NAME);
+    assert_eq!(agents[0]["lead"], true);
+    assert_eq!(agents[0]["prompt"], "Lead.");
+    assert_eq!(names(&agents[0]), [entry("wiki", false, true)]);
+    // The own `wiki` was not started, the shared one is off.
+    assert_eq!(
+        names(&agents[1]),
+        [entry("gone", true, false), entry("wiki", true, false), entry("db", true, true)]
+    );
+    assert_eq!(agents[1]["mcpServers"][2]["tools"][0]["name"], "hello");
+    assert_eq!(agents[1]["documents"][0]["name"], "tables.md");
+    assert_eq!(agents[1]["sharedDocs"], false);
+    assert_eq!(agents[3]["documents"][0]["scope"], "user");
+    drop(team);
+    lead.tools.shutdown().await;
 }

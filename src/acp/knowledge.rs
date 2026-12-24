@@ -14,6 +14,9 @@
 //! - `docs/add` (`scope`, `paths`): copies files or folders
 //! - `docs/delete` (`scope`, `name`)
 //!
+//! With `agent`, `docs/list`, `docs/add` and `docs/delete` mean the documents that only
+//! this agent of the team has.
+//!
 //! Lists are `null` when the config switched the feature off. There is no
 //! approval: these are actions of the user, not of the model.
 
@@ -24,6 +27,7 @@ use super::rpc::{METHOD_NOT_FOUND, RpcError};
 use crate::coders::Coder;
 use crate::context::memory::{self, MemoryStore, Note, Scope};
 use crate::context::rag::{Filter, RagIndex, Source, supported_formats};
+use crate::team::{check_name, document};
 use crate::utils::{model_path, resolve_path};
 
 const PREFIX: &str = "_persuader/";
@@ -44,7 +48,18 @@ pub async fn handle(coder: &Coder, method: &str, params: &Value) -> Result<Value
     } else {
         let action = method.strip_prefix("docs/").unwrap_or(method);
         match &coder.rag {
-            Some(rag) => documents(coder, rag, action, params).await,
+            Some(rag) => {
+                let rag = match params.get("agent").and_then(Value::as_str) {
+                    Some(agent) => {
+                        // The name becomes a part of the path.
+                        check_name(agent, "agent")
+                            .map_err(|error| RpcError::invalid_params(format!("{error:#}")))?;
+                        Arc::new(rag.for_agent(agent, false))
+                    }
+                    None => Arc::clone(rag.shared_index()),
+                };
+                documents(coder, &rag, action, params).await
+            }
             None if action == "list" => Ok(json!({"documents": null})),
             None => Err(RpcError::internal(
                 "the semantic search is disabled in the config",
@@ -123,22 +138,7 @@ async fn documents(
     };
     match action {
         "list" => {
-            let documents: Vec<Value> = rag
-                .documents()
-                .iter()
-                .map(|document| {
-                    let scope = match document.source {
-                        Source::UserDoc => Scope::User,
-                        _ => Scope::Project,
-                    };
-                    json!({
-                        "scope": scope.name(),
-                        "name": document.name,
-                        "path": model_path(&document.path),
-                        "bytes": document.bytes,
-                    })
-                })
-                .collect();
+            let documents: Vec<Value> = rag.documents().iter().map(document).collect();
             Ok(json!({"documents": documents, "formats": supported_formats()}))
         }
         "search" => {

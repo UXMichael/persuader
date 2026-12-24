@@ -66,7 +66,7 @@ import {
 import { UsageView } from "./UsageView";
 import { isWithin, problemsOf, profileNames, sameProblem, type Problem } from "./validation";
 
-type View = "chat" | "knowledge" | "models" | "extensions" | "usage" | "settings";
+type View = "chat" | "knowledge" | "team" | "models" | "extensions" | "usage" | "settings";
 /** They work without a project. */
 const GLOBAL: View[] = ["models", "extensions", "usage"];
 type Drafts = Partial<Record<LayerId, JsonObject>>;
@@ -119,14 +119,14 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
 
   const [setupDraft, setSetupDraft] = useState<JsonObject>({});
 
-  // The field of a rule that was just added, to be shown once it is there.
-  const [ruleField, setRuleField] = useState<string | null>(null);
+  // The field to show once the settings are there, for example of a rule that was just added.
+  const [wantedField, setWantedField] = useState<string | null>(null);
 
   const [view, setView] = useState<View>("chat");
   const state = project !== null && snapshot ? projectState(snapshot) : null;
   const settingUp =
     describing === null && project !== null && state !== null && state !== "configured" && !settings.setupSkipped.includes(project);
-  // The chat and the knowledge need a project.
+  // The chat, the knowledge and the team need a project.
   const area: View | null = settingUp || describing !== null
     ? null
     : project === null && !GLOBAL.includes(view)
@@ -399,13 +399,27 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     setPage("approvals");
     setQuery("");
     setView("settings");
-    setRuleField(allow_commands ? "approvals.allow_commands" : `approvals.tools.${Object.keys(tools ?? {})[0]}`);
+    setWantedField(allow_commands ? "approvals.allow_commands" : `approvals.tools.${Object.keys(tools ?? {})[0]}`);
   };
+
+  /** Shows the team, or an agent of it, in the file that defines it. */
+  const showTeamSettings = (agent?: { name: string; lead: boolean }) => {
+    const path = !agent ? ["team"] : agent.lead ? ["team", "lead"] : ["team", "agents", agent.name];
+    const defines = (layer: Layer) =>
+      path.reduce<Json | undefined>((value, key) => (isObject(value) ? value[key] : undefined), draftOf(layer, drafts));
+    const owner = layers.findLast((layer) => defines(layer) !== undefined) ?? layers.at(-1);
+    if (owner) setLayerId(owner.id);
+    setPage(agent && !agent.lead ? "members" : "team");
+    setQuery("");
+    setView("settings");
+    setWantedField(agent ? path.join(".") : "team.enabled");
+  };
+
   useEffect(() => {
-    if (ruleField === null) return;
-    showField(ruleField);
-    setRuleField(null);
-  }, [ruleField]);
+    if (wantedField === null) return;
+    showField(wantedField);
+    setWantedField(null);
+  }, [wantedField]);
 
   const projects = [...new Set(tasks.map((task) => task.project))];
   const listed = projects.length > 0 && !configuring && !(area && GLOBAL.includes(area));
@@ -511,6 +525,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
                   ? [
                       { value: "chat" as const, label: t("app:nav.chat") },
                       { value: "knowledge" as const, label: t("app:nav.knowledge") },
+                      { value: "team" as const, label: t("app:nav.team") },
                     ]
                   : []),
                 { value: "models", label: t("app:nav.models") },
@@ -584,6 +599,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
           )}
           openElsewhere={showChat}
           onAddRule={addRule}
+          onTeamSettings={showTeamSettings}
           onReport={report}
           onReview={() => {
             if (settingUp) skipSetup(true);

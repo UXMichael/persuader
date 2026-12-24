@@ -181,6 +181,8 @@ export interface AgentInfo {
   /** Whether this version can manage memory notes and documents. */
   memory: boolean;
   docs: boolean;
+  /** Whether this version shows the team. */
+  team: boolean;
   /** Whether this version stores its sessions. */
   sessions: boolean;
   sessionId: string;
@@ -448,17 +450,55 @@ export const writeNote = (task: string, scope: Scope, name: string | null, text:
 export const deleteNote = (task: string, { scope, name }: Note) =>
   knowledge<unknown>(task, "memory/delete", { scope, name });
 
-export const listDocuments = (task: string) => knowledge<Documents>(task, "docs/list");
+/** `agent`: the documents only this agent of the team has, here and below. */
+export const listDocuments = (task: string, agent?: string) =>
+  knowledge<Documents>(task, "docs/list", { agent });
 
 export const searchDocuments = (task: string, query: string) =>
   knowledge<Found & { excerpts: Excerpt[] }>(task, "docs/search", { query });
 
 /** Copies files and folders to the documents. */
-export const addDocuments = (task: string, scope: Scope, paths: string[]) =>
-  knowledge<unknown>(task, "docs/add", { scope, paths });
+export const addDocuments = (task: string, scope: Scope, paths: string[], agent?: string) =>
+  knowledge<unknown>(task, "docs/add", { scope, paths, agent });
 
-export const deleteDocument = (task: string, { scope, name }: Document) =>
-  knowledge<unknown>(task, "docs/delete", { scope, name });
+export const deleteDocument = (task: string, { scope, name }: Document, agent?: string) =>
+  knowledge<unknown>(task, "docs/delete", { scope, name, agent });
+
+export interface McpServer {
+  name: string;
+  /** Whether it belongs to the agent; otherwise all agents share it. */
+  own: boolean;
+  connected: boolean;
+  tools: { name: string; description: string | null }[];
+}
+
+/** An agent of the team, see src/team/overview.rs. */
+export interface TeamAgent {
+  name: string;
+  lead: boolean;
+  /** Null for the lead. */
+  description: string | null;
+  prompt: string;
+  model: string;
+  mode: string;
+  mcpServers: McpServer[];
+  sharedMcpServers: boolean;
+  sharedDocs: boolean;
+  /** Only its own; null when the config switches the search off. */
+  documents: Document[] | null;
+}
+
+export interface Team {
+  enabled: boolean;
+  /** Whether the agents are set up and their servers started. */
+  running: boolean;
+  sharedDocuments: number | null;
+  /** The lead first. */
+  agents: TeamAgent[];
+}
+
+/** Null when the config has no team. */
+export const getTeam = async (task: string) => (await knowledge<{ team: Team | null }>(task, "team/get")).team;
 
 /** Answers a permission request; without an option it is rejected. */
 export const answerPermission = (task: string, id: number, option: string | null) =>

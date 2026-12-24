@@ -74,6 +74,8 @@ pub struct AgentInfo {
     /// Whether this version can manage memory notes and documents.
     memory: bool,
     docs: bool,
+    /// Whether this version shows the team.
+    team: bool,
     /// Whether this version stores its sessions.
     sessions: bool,
     session_id: String,
@@ -434,6 +436,7 @@ impl Agent {
             undo: extensions["undo"] == true,
             memory: extensions["memory"] == true,
             docs: extensions["docs"] == true,
+            team: extensions["team"] == true,
             sessions,
             session_id: id.to_string(),
         })
@@ -944,7 +947,7 @@ pub async fn delete_session(
 }
 
 /// What the page may call through [`knowledge`].
-const KNOWLEDGE: [&str; 9] = [
+const KNOWLEDGE: [&str; 10] = [
     "memory/list",
     "memory/search",
     "memory/read",
@@ -954,10 +957,11 @@ const KNOWLEDGE: [&str; 9] = [
     "docs/search",
     "docs/add",
     "docs/delete",
+    "team/get",
 ];
 
-/// Manages memory notes and documents; see `src/acp/knowledge.rs` of the CLI
-/// for the methods.
+/// Manages memory notes and documents and reads what the agents of the team know;
+/// see `src/acp/knowledge.rs` and `src/team/overview.rs` of the CLI.
 #[tauri::command]
 pub async fn knowledge(
     state: tauri::State<'_, AgentState>,

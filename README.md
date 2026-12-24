@@ -1060,6 +1060,7 @@ all. The semantic search (a minimal RAG) fills that gap with the local embedding
   yourself. Supported formats: Markdown, text, reStructuredText, AsciiDoc, Org, TeX and PDF (text
   is extracted; scanned PDFs without a text layer give nothing). `/docs` lists them,
   `/docs remove [--global] <name>` deletes one, `/docs search <query>` shows what the search finds.
+  In [team mode](#own-servers-and-documents), `--agent <name>` works with the documents of one agent.
 - **Every message** is searched once before it is sent. Matching code ranks higher in the
   repository map (its files and names count as mentioned), matching document sections are added
   as excerpts with their source (`RAG_CONTEXT_PREFIX` prompt), at most `rag-context-tokens` tokens
@@ -1109,7 +1110,7 @@ search as a tool only.
 | `/memory [query]`             | List the memory notes, or search them by meaning                    |
 | `/remember [--user] <text>`   | Save a memory note (project, or user with `--user`)                 |
 | `/forget <name>`              | Delete a memory note                                                |
-| `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents |
+| `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents; `--agent <name>` for those of a team agent |
 | `/help`                       | List the commands                                                   |
 | `/exit`, `/quit`              | Leave (Ctrl-C and Ctrl-D also work)                                 |
 
@@ -1179,7 +1180,8 @@ How it behaves:
 - Clients can list, add, protect and drop the files in the chat with the extension methods
   `_persuader/files/list`, `add`, `drop` and `project` (see `src/acp/files.rs`) and take back edits
   with `_persuader/undo/next` and `run` (see `src/acp/undo.rs`). Memory notes and documents are managed
-  with `_persuader/memory/*` and `_persuader/docs/*` (see `src/acp/knowledge.rs`); the
+  with `_persuader/memory/*` and `_persuader/docs/*` (see `src/acp/knowledge.rs`);
+  `_persuader/team/get` describes the team with prompts, servers and documents. The
   [desktop app](desktop/README.md) uses them.
 - Sessions are stored in `~/.persuader/sessions/` (`PERSUADER_STATE_DIR`), so editors that support it
   can list, continue and delete them. A continued session has its messages, mode and files again, but
@@ -1247,6 +1249,39 @@ How it works:
 - Team mode needs a `lead` with a `prompt` and at least one agent with a `prompt`; persuader stops
   at startup with an error otherwise. Each agent's requests count towards its own
   `--max-tool-calls`.
+
+### Own servers and documents
+
+The lead and every member can have MCP servers and documents that no other agent sees. The agent then has
+fewer tools to choose from, and its search finds what belongs to its role:
+
+```jsonc
+"agents": {
+    "dba": {
+        "prompt": "You know the database. Write fast and safe SQL.",
+        "mcp_servers": {
+            "postgres": { "command": "npx", "args": ["-y", "my-postgres-mcp"] },
+        },
+        "shared_mcp_servers": false,       // default true: also the servers all agents share
+        "shared_docs": false,              // default true: also the documents all agents share
+    },
+}
+```
+
+- `mcp_servers` takes the same entries as the top-level [`mcp_servers`](#mcp-servers). Shared servers are
+  the top-level ones, those of `.mcp.json`, `sap_adt` and those of extensions.
+- A server name stands for one server in the whole team, because approvals go by name. Two agents may use
+  the same name only with the same definition (it is started once); an own server with the name of a shared one is
+  not started, and persuader says so.
+- Calls of own servers ask for approval like all others.
+- Own documents are in `.persuader/team/<agent>/docs/` (project) and `team/<agent>/docs/` next to the user
+  config (all projects). Add them on the page "Team" of the desktop app, with
+  `/docs add [--global] --agent <name> <path>`, or copy them there. After renaming an agent in the
+  config, rename its folder as well.
+- `shared_docs` is about documents only: every agent can search the files of the repository, and memory notes
+  belong to the whole team.
+- The page "Team" of the desktop app draws the team: who leads it, and the prompt, model, MCP tools and
+  documents of each agent.
 
 ## Repository map
 
@@ -1357,7 +1392,7 @@ accepted but does not currently alter behavior. Run `persuader --help` for the f
 - The prompt files, only when you run `persuader --init-prompts`.
 - Memory notes in `.persuader/memory/` (project) and `memory/` next to the user config, see Memory.
 - Documents you add with `/docs add` in `.persuader/docs/` (project) and `docs/` next to the user
-  config (global), and the vectors of the semantic search in `~/.persuader/rag/`.
+  config (global), those of team agents in `team/<agent>/docs/` at the same places, and the vectors of the semantic search in `~/.persuader/rag/`.
 - The tokens and costs of all requests in `~/.persuader/usage/`, see [Tokens and costs](#tokens-and-costs).
 - The model library `models.json` next to the user config, only when you save a profile or model in the
   desktop app, which also keeps its own settings there (`gui.json`).

@@ -24,7 +24,9 @@
   "team": {
     "lead": "Team mode needs a team lead.",
     "member": "Team mode needs at least one member.",
-    "nameTaken": "The team lead already has this name."
+    "nameTaken": "The team lead already has this name.",
+    "serverShared": "The shared MCP servers already have this name. Choose another one.",
+    "serverTaken": "Another agent has a different MCP server with this name. Choose another one."
   },
   "oauth": {
     "header": "Use either OAuth or an Authorization header.",

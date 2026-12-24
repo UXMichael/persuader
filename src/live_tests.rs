@@ -658,6 +658,7 @@ async fn team_mixed_providers(model: &str, api_base: &str) {
             args: &args,
             llm: &llm,
             probe_context_window: false,
+            notify: &|_| {},
             backend: &crate::team::provider_backend,
         },
     )
