@@ -2323,9 +2323,9 @@ dependencies = [
 
 [[package]]
 name = "fastembed"
-version = "8.1.0"
+version = "8.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8fa97434ba44ed9b8c35fbc81c43363dc0a871e5ac404e66e4df6b6c4dd9f18"
+checksum = "6d395623528e378504e471413388fbecbdc2efa118c271038ab44635c32cc5b3"
 dependencies = [
  "hf-hub",
  "ndarray",
@@ -7834,9 +7834,9 @@ dependencies = [
 
 [[package]]
 name = "siphasher"
-version = "1.0.5"
+version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
+checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "skrifa"
