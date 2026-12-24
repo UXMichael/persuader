@@ -468,6 +468,10 @@ terminal, in the desktop app and in editors:
   plan in editors and as lines in the terminal. Steps that are still open are part of the next request.
   The list goes away with the first message after its last step, and with `/clear`. The model decides
   when a task is worth a list; with `"update_todos": "never"` in the [approvals](#approvals) it makes none.
+- When the model ends its reply although steps of the list it works on are open, persuader asks it to go on,
+  up to `max-continuations` times (default 10, `0` never) per message. It does not when the model asks you
+  something, when you declined its last tool call or when it did nothing since the last time. If steps stay
+  open, a notice says so; write "continue" to go on, or use the button in the desktop app.
 - `"agent-tools": false` (or `--agent-tools false`) turns these tools off, for example for a small
   local model that gets confused by them.
 
@@ -598,6 +602,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `RUN_OUTPUT`, `ADDED_FILES`, `UNDONE`                  | command output, `/add` and `/undo` messages       |
 | `AGENT_TOOLS`                                          | how to use the [agent tools](#agent-tools)        |
 | `OPEN_TODOS`                                           | reminder of the steps that are still open         |
+| `CONTINUE_STEPS`                                       | asks the model to go on while steps are open      |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
@@ -644,7 +649,7 @@ project `.persuader.conf.json` (project entries override user entries with the s
   (shell commands, adding output to the chat, ...) still ask. Toggle it at runtime with
   `/brave`, `/brave on` or `/brave off`.
 - `--max-tool-calls` (default 25) limits tool calls per request; after that the model must answer
-  without tools.
+  without tools. It gets as many again each time it goes on with [open steps](#agent-tools).
 - `--mcp false` disables MCP entirely. Use `/mcp` to list connected servers and their tools.
 - Only tools are supported (no MCP resources, prompts or sampling).
 - OAuth: see [OAuth sign-in](#oauth-sign-in-for-mcp-servers) below.
@@ -1334,6 +1339,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--project-instructions <BOOL>`            | `PERSUADER_PROJECT_INSTRUCTIONS`            | `true`                         |
 | `--agent-tools <BOOL>`                     | `PERSUADER_AGENT_TOOLS`                     | `true`                         |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `25`                           |
+| `--max-continuations <N>`                  | `PERSUADER_MAX_CONTINUATIONS`               | `10` (`0`: never)              |
 | `--context-compaction-threshold <F>`       | `PERSUADER_CONTEXT_COMPACTION_THRESHOLD`    | `0.85` (of the context window) |
 | `--tool-offload-tokens <N>`                | `PERSUADER_TOOL_OFFLOAD_TOKENS`             | `20000` (`0` disables)         |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |

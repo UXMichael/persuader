@@ -137,7 +137,7 @@ const named: Page[] = [
     group: "Agents and tools",
     description: "What the agent may do on its own, what needs your consent and what is off limits.",
     parts: [
-      { title: "General", keys: ["agent-tools", "max-tool-calls"] },
+      { title: "General", keys: ["agent-tools", "max-tool-calls", "max-continuations"] },
       { keys: ["approvals.tools"] },
       {
         title: "Commands",

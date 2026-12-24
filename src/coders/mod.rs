@@ -27,19 +27,19 @@ use crate::llm::{
 };
 use crate::lsp::{self, LspManager};
 use crate::prompts::{
-    self, COMMIT_MESSAGE, EDITS_APPLIED_BEFORE_TOOLS, EDITS_FAILED_BEFORE_TOOLS, LSP_ERRORS,
-    SUMMARY_PREFIX, fmt_system_parts,
+    self, COMMIT_MESSAGE, CONTINUE_STEPS, EDITS_APPLIED_BEFORE_TOOLS, EDITS_FAILED_BEFORE_TOOLS,
+    LSP_ERRORS, SUMMARY_PREFIX, fmt_system_parts,
 };
 use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
 use crate::tools::builtin::edit::{self, Edit};
 use crate::tools::builtin::todo::{self, TODO_TOOL, Todo, TodoList};
 use crate::tools::hooks::Checked;
-use crate::tools::{Decision, ToolContext, Toolbox};
+use crate::tools::{Decision, TOOL_DECLINED, ToolContext, Toolbox};
 use crate::utils::{estimate_tokens, model_path, resolve_path};
 use similar::TextDiff;
 
-const TOOL_LIMIT_INSTRUCTION: &str = "No more tool calls are possible. Answer now using the tool results above; do not call any tool.";
+const TOOL_LIMIT_INSTRUCTION: &str = "No more tool calls are possible. Answer now using the tool results above; do not call any tool. If work is left, say what is done and what comes next.";
 
 /// Smallest size (in estimated tokens) a tool result is truncated to.
 /// Result of every `memory_write` call after the first of an answer; the
@@ -213,6 +213,9 @@ pub struct Coder {
     /// fetch web pages.
     pub agent_tools: bool,
     pub max_tool_calls: usize,
+    /// How often the model is asked to go on when it ends its reply although
+    /// steps of its list (`update_todos`) are still open.
+    pub max_continuations: usize,
     /// Messages for the user produced while sending (e.g. automatic compaction).
     pub notices: Vec<String>,
     /// Large tool results, old tool arguments and summarized transcripts.
@@ -272,6 +275,19 @@ pub struct Coder {
     pub todos: Option<TodoList>,
     /// What the edit tools wrote and nobody has committed yet.
     tool_edits: ToolEdits,
+    /// What the user asked for in the current turn.
+    request: String,
+    round: Round,
+}
+
+/// What happened since the user's message or the last request to go on.
+#[derive(Default)]
+struct Round {
+    tool_calls: usize,
+    /// The user declined the last tool call.
+    declined: bool,
+    /// The model made or changed its list of steps; kept for the whole turn.
+    planned: bool,
 }
 
 /// Edits of the tools are committed together at the end of an answer: a commit
@@ -325,6 +341,7 @@ impl Coder {
             tools: Toolbox::default(),
             agent_tools: false,
             max_tool_calls: 25,
+            max_continuations: 10,
             notices: Vec::new(),
             offload: OffloadStore::default(),
             compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
@@ -350,6 +367,8 @@ impl Coder {
             profiles: crate::profiles::Active::default(),
             undo_log: undo::UndoLog::default(),
             tool_edits: ToolEdits::default(),
+            request: String::new(),
+            round: Round::default(),
         }
     }
 
@@ -715,38 +734,16 @@ impl Coder {
         self.turn_files = std::mem::take(&mut self.new_files);
         self.skip_repo_map = false;
         self.skip_rag_context = false;
+        self.request = user_text.to_string();
+        self.round = Round::default();
         let mut turn_start = self.messages.len();
         self.messages.push(ChatMessage::new("user", user_text));
         self.search_turn(user_text).await;
-        let mut last_error = None;
         let mut compacted = false;
-        if turn_start > 0 && self.exceeds_compaction_limit() {
-            let saved = self.trim_history(turn_start);
-            if saved > 0 {
-                self.notices.push(format!(
-                    "The chat reached {:.0}% of the context window ({} tokens); reasoning and code of earlier replies were removed from the history (about {saved} tokens).",
-                    self.compaction_threshold * 100.0,
-                    self.model.context_window
-                ));
-            }
-        }
-        if turn_start > 0 && self.exceeds_compaction_limit() {
-            match self.compact_history(turn_start).await {
-                Ok(kept) => {
-                    self.notices.push(format!(
-                        "The chat reached {:.0}% of the context window ({} tokens); the chat history was compacted into a summary.",
-                        self.compaction_threshold * 100.0,
-                        self.model.context_window
-                    ));
-                    turn_start = kept;
-                    compacted = true;
-                }
-                Err(error) => self
-                    .notices
-                    .push(format!("Could not compact the chat history: {error:#}")),
-            }
-        }
-        for reflection in 0..=self.max_reflections {
+        self.make_room(&mut turn_start, &mut compacted).await;
+        let mut reflection = 0;
+        let mut continuations = 0;
+        loop {
             let response = self
                 .complete_fitting(&mut turn_start, &mut compacted)
                 .await?;
@@ -791,6 +788,7 @@ impl Coder {
                                     "user",
                                     LSP_ERRORS.text().replace("{errors}", report.trim_end()),
                                 ));
+                                reflection += 1;
                                 continue;
                             }
                             self.notices.push(format!(
@@ -801,22 +799,117 @@ impl Coder {
                             ));
                         }
                     }
-                    self.collect_shell_commands(&response.text);
-                    return Ok(response.text);
+                    if !self.goes_on(&response.text, !changed.is_empty(), continuations) {
+                        self.collect_shell_commands(&response.text);
+                        return Ok(response.text);
+                    }
+                    continuations += 1;
+                    self.show_unfinished(&response.text);
+                    self.round = Round {
+                        planned: true,
+                        ..Round::default()
+                    };
+                    // Some servers refuse a message without text.
+                    if let Some(last) = self.messages.last_mut()
+                        && last.content.trim().is_empty()
+                    {
+                        last.content = "(no text)".to_string();
+                    }
+                    // What was done so far is an earlier turn: it may be
+                    // summarized, and it stays when the next request fails.
+                    turn_start = self.messages.len();
+                    self.messages
+                        .push(ChatMessage::new("user", CONTINUE_STEPS.text().trim_end()));
+                    compacted = false;
+                    reflection = 0;
+                    self.make_room(&mut turn_start, &mut compacted).await;
                 }
                 Err(error) => {
-                    last_error = Some(error.to_string());
-                    if reflection < self.max_reflections {
-                        self.messages.push(ChatMessage::new("user", format!("The edits could not be applied: {}. Re-read the files and return corrected edits.", last_error.as_deref().unwrap_or("unknown error"))));
+                    if reflection == self.max_reflections {
+                        return Err(anyhow!(
+                            "failed to apply model edits after {} reflection(s): {error}",
+                            self.max_reflections
+                        ));
                     }
+                    self.messages.push(ChatMessage::new("user", format!("The edits could not be applied: {error}. Re-read the files and return corrected edits.")));
+                    reflection += 1;
                 }
             }
         }
-        Err(anyhow!(
-            "failed to apply model edits after {} reflection(s): {}",
-            self.max_reflections,
-            last_error.unwrap_or_else(|| "unknown error".to_string())
-        ))
+    }
+
+    /// Whether the model has to be asked to go on: only the user sees a reply
+    /// without tool calls as an end, many models just show their next edit or
+    /// what they are about to do. When it ends with open steps, a notice says so.
+    fn goes_on(&mut self, reply: &str, edited: bool, continuations: usize) -> bool {
+        // An unfinished list of an earlier task is no reason to go on with it.
+        if !self.round.planned || self.dry_run || !self.offers_agent_tools() {
+            return false;
+        }
+        let todos = self.todos.as_ref().map(TodoList::get).unwrap_or_default();
+        let open = todos
+            .iter()
+            .filter(|todo| todo.status != todo::Status::Completed)
+            .count();
+        // The user can see that a question waits for them.
+        if open == 0 || (!edited && reply.trim_end().ends_with('?')) {
+            return false;
+        }
+        let progress = (edited || self.round.tool_calls > 0) && !self.round.declined;
+        if progress && continuations < self.max_continuations {
+            return true;
+        }
+        let limit = if progress && continuations > 0 {
+            format!(" after going on {continuations} time(s) by itself (see `max-continuations`)")
+        } else {
+            String::new()
+        };
+        self.notices.push(format!(
+            "The agent stopped{limit} with {open} of {} steps open. Write \"continue\" to go on.",
+            todos.len()
+        ));
+        false
+    }
+
+    /// Sets a reply after which the model goes on apart from the next one.
+    /// Without streaming nobody has seen it yet, as only the last is returned.
+    fn show_unfinished(&self, reply: &str) {
+        let text = if self.stream { "" } else { reply };
+        match &self.observer {
+            Some(observer) => observer.text(&format!("{text}\n\n")),
+            None => println!("{text}\n"),
+        }
+    }
+
+    /// Trims and then summarizes the chat before the current turn when the chat
+    /// takes too much of the context window.
+    async fn make_room(&mut self, turn_start: &mut usize, compacted: &mut bool) {
+        if *turn_start > 0 && self.exceeds_compaction_limit() {
+            let saved = self.trim_history(*turn_start);
+            if saved > 0 {
+                self.notices.push(format!(
+                    "The chat reached {:.0}% of the context window ({} tokens); reasoning and code of earlier replies were removed from the history (about {saved} tokens).",
+                    self.compaction_threshold * 100.0,
+                    self.model.context_window
+                ));
+            }
+        }
+        if *turn_start > 0 && self.exceeds_compaction_limit() {
+            match self.compact_history(*turn_start).await {
+                Ok(kept) => {
+                    self.notices.push(format!(
+                        "The chat reached {:.0}% of the context window ({} tokens); the chat history was compacted into a summary.",
+                        self.compaction_threshold * 100.0,
+                        self.model.context_window
+                    ));
+                    *turn_start = kept;
+                    *compacted = true;
+                }
+                Err(error) => self
+                    .notices
+                    .push(format!("Could not compact the chat history: {error:#}")),
+            }
+        }
     }
 
     /// Continues a reply that was cut off by the output token limit, so that
@@ -1368,6 +1461,8 @@ impl Coder {
                         memory_writes += 1;
                     }
                     calls_made += 1;
+                    self.round.tool_calls += 1;
+                    self.round.planned |= call.name == TODO_TOOL;
                     if call.name == crate::team::TOOL {
                         // The member's edits are steps and commits of their own.
                         self.commit_tool_edits().await;
@@ -1422,6 +1517,7 @@ impl Coder {
                             None => output,
                         }
                     };
+                    self.round.declined = output.ends_with(TOOL_DECLINED);
                     match &self.observer {
                         _ if is_todos => self.show_todos(),
                         Some(observer) => observer.tool_result(call, &output),
@@ -1467,7 +1563,7 @@ impl Coder {
         if self.chat_mode != "code" || text.trim().is_empty() {
             return None;
         }
-        let request = self.last_request();
+        let request = self.request.clone();
         let result = match self.checked_changes(text).await {
             Ok(changes) if changes.is_empty() => return None,
             Ok(changes) => {
@@ -1503,16 +1599,6 @@ impl Coder {
                     .replace("{error}", &format!("{error:#}")),
             ),
         }
-    }
-
-    /// The user's latest message.
-    fn last_request(&self) -> String {
-        self.messages
-            .iter()
-            .rev()
-            .find(|message| message.role == "user")
-            .map(|message| message.content.clone())
-            .unwrap_or_default()
     }
 
     /// Runs `edit_file` or `write_file` and returns the result for the model.
@@ -1579,7 +1665,7 @@ impl Coder {
         if files.is_empty() || !self.auto_commits || self.dry_run {
             return;
         }
-        let request = self.last_request();
+        let request = self.request.clone();
         if let Err(error) = self.auto_commit(&files, &request).await {
             self.notices
                 .push(format!("Could not commit the edits: {error:#}"));

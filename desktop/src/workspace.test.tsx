@@ -137,6 +137,22 @@ test("shows the steps of the task until the agent clears them", async () => {
   expect(step()).toBeUndefined();
 });
 
+test("says that the agent stopped with open steps and lets it go on", async () => {
+  const send = vi.spyOn(api, "sendPrompt").mockResolvedValue();
+  await start();
+  const stopped = () => screen.queryByText(/The agent has stopped with/);
+  report(plan({ content: "Read", status: "completed" }, { content: "Fix it", status: "in_progress" }));
+  expect(stopped()!.textContent).toBe("The agent has stopped with 1 step open.");
+  await go("Continue");
+  expect(send.mock.calls[0]![1]).toBe("Continue with the open steps.");
+  // It works again.
+  expect(stopped()).toBeNull();
+  report({ type: "turnEnded", stopReason: "end_turn", error: null } as api.AgentEvent);
+  expect(stopped()).toBeTruthy();
+  report(plan({ content: "Read", status: "completed" }, { content: "Fix it", status: "completed" }));
+  expect(stopped()).toBeNull();
+});
+
 const change: api.AgentEvent = {
   type: "update",
   update: {

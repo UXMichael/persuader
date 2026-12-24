@@ -47,6 +47,7 @@
     "lsp-timeout": 30,
     "agent-tools": true,
     "max-tool-calls": 25,
+    "max-continuations": 10,
     // Tool calls that do not ask, always ask or are refused:
     // "approvals": {
     //     "tools": { "edit_file": "always", "fetch_url docs.rs": "always" },

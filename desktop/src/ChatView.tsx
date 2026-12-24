@@ -7,6 +7,7 @@ import {
   Disclosure,
   ForgeSymbol,
   Message as MessageFrame,
+  Notice,
   Panel,
   Select,
   Textarea,
@@ -318,6 +319,13 @@ export function ChatView(props: {
     }
   };
 
+  // Without this, an agent that stopped early looks like one that hangs.
+  const open = agent.todos.filter(({ status }) => status !== "completed").length;
+  const goOn = () => {
+    following.current = true;
+    void send("Continue with the open steps.");
+  };
+
   const edit = (next: string) => {
     setText(next);
     setMarked(0);
@@ -417,6 +425,13 @@ export function ChatView(props: {
               status: TODO_STATUS[status] ?? "pending",
             }))}
           />
+          {ready && !busy && open > 0 && (
+            <Notice kind="warn" title={`The agent has stopped with ${open} ${open === 1 ? "step" : "steps"} open.`}>
+              <Button small onClick={goOn}>
+                Continue
+              </Button>
+            </Notice>
+          )}
         </div>
       )}
       <form

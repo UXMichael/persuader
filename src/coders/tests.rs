@@ -1632,3 +1632,131 @@ async fn hooks_see_the_edits_in_a_reply_as_well() {
         assert!(coder.take_notices().iter().any(|notice| notice.contains("frozen")));
     }
 }
+
+fn todos_reply(steps: &[(&str, &str)]) -> LlmResponse {
+    let todos: Vec<_> = steps
+        .iter()
+        .map(|(text, status)| serde_json::json!({"text": text, "status": status}))
+        .collect();
+    let mut reply = tool_reply("call_todos", TODO_TOOL);
+    reply.tool_calls[0].arguments = serde_json::json!({ "todos": todos }).to_string();
+    reply
+}
+
+/// A coder that answers with `replies`, and the backend that has the requests.
+fn steps_coder(
+    replies: impl IntoIterator<Item = LlmResponse>,
+    approver: Box<dyn ToolApprover>,
+) -> (tempfile::TempDir, Coder, Arc<MockBackend>) {
+    let backend = Arc::new(MockBackend::with_responses(replies));
+    let (temp, mut coder, _) = tool_coder(Arc::clone(&backend), approver);
+    coder.agent_tools = true;
+    (temp, coder, backend)
+}
+
+const HALF: &[(&str, &str)] = &[("Rename", "in_progress"), ("Test", "pending")];
+const ALL: &[(&str, &str)] = &[("Rename", "completed"), ("Test", "completed")];
+
+#[tokio::test]
+async fn an_edit_in_the_middle_of_the_steps_does_not_end_the_work() {
+    let (temp, mut coder, backend) = steps_coder(
+        [
+            todos_reply(HALF),
+            text_reply(EDIT),
+            todos_reply(ALL),
+            text_reply("All done."),
+        ],
+        Box::new(AllowTools),
+    );
+    assert_eq!(coder.send("rename and test").await.unwrap(), "All done.");
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn new() {}\n"
+    );
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    let asked = &requests[2].last().unwrap().content;
+    assert!(asked.starts_with("Go on with the open steps"), "{asked}");
+    assert!(coder.take_notices().is_empty());
+    // Commits still name what the user asked for.
+    assert_eq!(coder.request, "rename and test");
+}
+
+#[tokio::test]
+async fn the_tool_call_limit_does_not_end_the_steps() {
+    let (_temp, mut coder, backend) = steps_coder(
+        [
+            todos_reply(HALF),
+            tool_reply("call_1", "fs__read"),
+            text_reply("Next I will rename it."),
+            todos_reply(ALL),
+            text_reply("All done."),
+        ],
+        Box::new(AllowTools),
+    );
+    coder.max_tool_calls = 2;
+    assert_eq!(coder.send("rename and test").await.unwrap(), "All done.");
+    let offered = backend.tool_requests.lock().unwrap();
+    assert!(offered[2].is_empty() && !offered[3].is_empty());
+}
+
+#[tokio::test]
+async fn going_on_with_open_steps_ends() {
+    // Without progress since the last time.
+    let (_temp, mut coder, backend) = steps_coder(
+        [
+            todos_reply(HALF),
+            text_reply("I will rename it."),
+            text_reply("I will rename it now."),
+        ],
+        Box::new(AllowTools),
+    );
+    coder.send("rename and test").await.unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 3);
+    let notices = coder.take_notices();
+    assert!(notices[0].contains("2 of 2 steps open"), "{notices:?}");
+
+    // At the limit, in spite of progress.
+    let (_temp, mut coder, backend) = steps_coder(
+        (0..3).flat_map(|_| [todos_reply(HALF), text_reply("Working on it.")]),
+        Box::new(AllowTools),
+    );
+    coder.max_continuations = 2;
+    coder.send("rename and test").await.unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 6);
+    let notices = coder.take_notices();
+    assert!(notices[0].contains("`max-continuations`"), "{notices:?}");
+}
+
+#[tokio::test]
+async fn the_user_decides_about_questions_declined_calls_and_old_lists() {
+    // A question is for the user.
+    let (_temp, mut coder, backend) = steps_coder(
+        [
+            todos_reply(HALF),
+            text_reply("Which name do you want?"),
+            text_reply("It is a function."),
+        ],
+        Box::new(AllowTools),
+    );
+    coder.send("rename and test").await.unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 2);
+    assert!(coder.take_notices().is_empty());
+
+    // The list is of an earlier task and this message is about something else.
+    coder.send("what is main.rs?").await.unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 3);
+
+    // After a "no" the agent waits.
+    let (_temp, mut coder, backend) = steps_coder(
+        [
+            todos_reply(HALF),
+            tool_reply("call_1", "fs__read"),
+            text_reply("Then I cannot go on."),
+        ],
+        Box::new(DenyTools),
+    );
+    coder.send("rename and test").await.unwrap();
+    assert_eq!(backend.requests.lock().unwrap().len(), 3);
+    assert_eq!(coder.take_notices().len(), 1);
+}
