@@ -467,6 +467,8 @@ export interface Worktree {
   /** The folder in it that matches the project. */
   folder: string;
   title: string;
+  /** What the agent is to do; null when the task only has a title. */
+  description: string | null;
   /** Null when no branch is checked out. */
   branch: string | null;
 }
@@ -492,8 +494,9 @@ export interface WorktreeState {
 export const listWorktrees = (project: string) =>
   invoke<{ problem: string | null; worktrees: Worktree[] }>("list_worktrees", { project });
 
-export const createWorktree = (project: string, title: string) =>
-  invoke<Worktree>("create_worktree", { project, title });
+/** Without a title the description gives one. */
+export const createWorktree = (project: string, title: string, description: string) =>
+  invoke<Worktree>("create_worktree", { project, title, description });
 
 export const worktreeState = (project: string, path: string) =>
   invoke<WorktreeState>("worktree_state", { project, path });
@@ -599,9 +602,9 @@ export const confirmStop = (count: number) =>
 /** `loses`: something is gone for good. */
 export const confirmRemove = (title: string, text: string, loses: boolean) =>
   ask(text, {
-    title: `Remove “${title}”?`,
+    title: `Delete “${title}”?`,
     kind: "warning",
-    okLabel: loses ? "Remove and lose this" : "Remove",
+    okLabel: loses ? "Delete and lose this" : "Delete",
     cancelLabel: "Keep",
   });
 

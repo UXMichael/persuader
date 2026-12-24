@@ -29,11 +29,15 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 
 - Works on several tasks at the same time (`src/tasks.tsx`). The list on the left shows the open projects
   with their tasks and what each one is doing; a task has an agent and a chat of its own and goes on
-  while another one is in front. "New task" creates one
+  while another one is in front. "New task" asks what the agent should do, sends that to it and creates the task
   - in a Git worktree of its own: a second copy of the project on the new branch `persuader/<name>`, so
     that tasks do not get in each other's way. It starts from the last commit. The worktrees are in
     `~/.persuader/worktrees/` (`PERSUADER_STATE_DIR`) and appear again after a restart of the app.
   - or in the project folder, together with the other tasks there.
+
+  The description of a task with a worktree is kept with its branch. As long as its chat is empty, the task
+  shows it with the button "Start implementation", which sends it to the agent, for example after a restart of
+  the app.
 
 - Offers the agent profiles of the config next to the mode and the model. The choice holds for the chat of
   one task and can bring another mode and model. The page "Agent profiles" of the settings edits them.
@@ -41,7 +45,7 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - "Merge into <branch>" takes the commits of a worktree over into the branch of the project folder. It
   needs both sides committed, and takes a merge with conflicts back.
 
-- "Remove task" deletes the worktree after a question that names the files with uncommitted changes, the
+- "Delete task", also the bin in the list of tasks, deletes the worktree after a question that names the files with uncommitted changes, the
   commits without a branch and the ignored files. If anything changes after the question, nothing is
   deleted. A branch with commits that are not merged stays.
 

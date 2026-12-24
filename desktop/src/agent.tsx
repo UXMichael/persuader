@@ -138,7 +138,8 @@ export function useAgent(task: string, revision: number) {
 
   /**
    * Starts the agent. It continues the conversation shown if that is stored, or
-   * opens the session `open`; null begins a new one.
+   * opens the session `open`; null begins a new one. True once it is ready,
+   * unless it was stopped or replaced meanwhile.
    */
   const start = useCallback(
     async (project: string, open: string | null = session.current) => {
@@ -220,13 +221,13 @@ export function useAgent(task: string, revision: number) {
       } catch (reason) {
         next = { state: "failed", error: reason as AgentError };
       }
-      if (attempt.current !== mine) return;
+      if (attempt.current !== mine) return false;
       setStatus(next);
       if (next.state !== "ready") {
         // The next start does not depend on this session.
         if (replaying) session.current = null;
         queue.current = [];
-        return;
+        return false;
       }
       if (replaying) {
         session.current = open;
@@ -241,7 +242,7 @@ export function useAgent(task: string, revision: number) {
       // The config can name files, too.
       if (can.files) void update(chatFiles(task), setFiles);
       if (can.sessions) void update(listSessions(task, project), setChats);
-      if (open !== null) return;
+      if (open !== null) return true;
       setItems((current) =>
         current.length === 0
           ? current
@@ -250,6 +251,7 @@ export function useAgent(task: string, revision: number) {
               { kind: "note", text: "New session. The agent does not know the messages above." },
             ],
       );
+      return true;
     },
     [flush, showMode, showOptions, task, update],
   );

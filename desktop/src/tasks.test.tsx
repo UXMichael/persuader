@@ -17,6 +17,7 @@ const worktree: api.Worktree = {
   path: "/w/shop/fix-export",
   folder: "/w/shop/fix-export",
   title: "Fix export",
+  description: "Fix export\n\nIt does nothing in Safari.",
   branch: "persuader/fix-export",
 };
 const clean: api.WorktreeState = {
@@ -173,13 +174,14 @@ test("a new task gets a worktree and its agent starts there", async () => {
   await go("New task in shop");
   const create = () => screen.getByRole<HTMLButtonElement>("button", { name: "Create and start" });
   expect(create().disabled).toBe(true);
-  await user.type(screen.getByRole("textbox", { name: "Name" }), "Fix export");
+  await user.type(screen.getByRole("textbox", { name: "What should the agent do?" }), "It does nothing in Safari.");
+  await user.type(screen.getByRole("textbox", { name: "Name (optional)" }), "Fix export");
   vi.mocked(api.createWorktree).mockRejectedValueOnce("the repository has no commit yet");
   await user.click(create());
   expect(await screen.findByText("the repository has no commit yet")).toBeTruthy();
   vi.mocked(api.createWorktree).mockResolvedValue(worktree);
   await user.click(create());
-  expect(api.createWorktree).toHaveBeenLastCalledWith("/shop", "Fix export");
+  expect(api.createWorktree).toHaveBeenLastCalledWith("/shop", "Fix export", "It does nothing in Safari.");
   await screen.findByText("running");
   expect(api.startAgent).toHaveBeenCalledTimes(1);
   expect(api.startAgent).toHaveBeenLastCalledWith(
@@ -188,7 +190,48 @@ test("a new task gets a worktree and its agent starts there", async () => {
     null,
     expect.anything(),
   );
-  expect(await tasks().findByRole("button", { name: "Fix export Ready persuader/fix-export" })).toBeTruthy();
+  expect(await tasks().findByRole("button", { name: "Fix export Working persuader/fix-export" })).toBeTruthy();
+  // The description is the first message, once.
+  expect(api.sendPrompt).toHaveBeenCalledTimes(1);
+  expect(api.sendPrompt).toHaveBeenCalledWith(agents[worktree.folder]!.task, "It does nothing in Safari.");
+  expect(log().getByText("It does nothing in Safari.")).toBeTruthy();
+});
+
+test("a task that has not started can be started later, also after a failure", async () => {
+  await openWorktree(clean);
+  expect(log().getByText(/It does nothing in Safari/)).toBeTruthy();
+  expect(api.startAgent).not.toHaveBeenCalled();
+  vi.mocked(api.startAgent).mockRejectedValueOnce({ message: "no persuader found", log: [] });
+  await go("Start implementation");
+  expect(await screen.findByText("no persuader found")).toBeTruthy();
+  expect(api.sendPrompt).not.toHaveBeenCalled();
+  await go("Start implementation");
+  await waitFor(() => expect(api.sendPrompt).toHaveBeenCalledTimes(1));
+  expect(api.sendPrompt).toHaveBeenCalledWith(agents[worktree.folder]!.task, worktree.description);
+  expect(screen.queryByRole("button", { name: "Start implementation" })).toBeNull();
+});
+
+test("a worktree is deleted from the list of tasks, but not while its agent works", async () => {
+  vi.mocked(api.listWorktrees).mockResolvedValue({ problem: null, worktrees: [worktree] });
+  await open("/shop");
+  await tasks().findByRole("button", { name: "Delete Fix export" });
+  vi.mocked(api.confirmRemove).mockResolvedValueOnce(false);
+  await go("Delete Fix export");
+  await waitFor(() => expect(api.confirmRemove).toHaveBeenCalledTimes(1));
+  // It came to the front and stays.
+  expect(screen.getByRole("region", { name: "Worktree" })).toBeTruthy();
+  expect(api.removeWorktree).not.toHaveBeenCalled();
+
+  const button = () => screen.getByRole<HTMLButtonElement>("button", { name: "Delete Fix export" });
+  await go("Start implementation");
+  await waitFor(() => expect(button().disabled).toBe(true));
+  agents[worktree.folder]!.report(ended);
+  await waitFor(() => expect(button().disabled).toBe(false));
+  vi.mocked(api.confirmRemove).mockResolvedValue(true);
+  await user.click(button());
+  await waitFor(() => expect(tasks().queryByRole("button", { name: /^Fix export/ })).toBeNull());
+  expect(api.confirmRemove).toHaveBeenCalledTimes(2);
+  expect(api.removeWorktree).toHaveBeenCalledTimes(1);
 });
 
 test("without Git a task works in the project folder and can be closed", async () => {
@@ -226,17 +269,17 @@ test("a worktree is removed only after a question that names what is lost", asyn
   await openWorktree(dirty);
   await screen.findByText(/1 file not committed/);
   vi.mocked(api.confirmRemove).mockResolvedValueOnce(false);
-  await go("Remove task");
+  await go("Delete task");
   expect(api.confirmRemove).toHaveBeenCalledWith("Fix export", expect.stringContaining("• a.txt"), true);
   expect(api.removeWorktree).not.toHaveBeenCalled();
 
   vi.mocked(api.confirmRemove).mockResolvedValue(true);
   vi.mocked(api.removeWorktree).mockRejectedValueOnce("the files have changed meanwhile");
-  await go("Remove task");
+  await go("Delete task");
   expect(await screen.findByText("the files have changed meanwhile")).toBeTruthy();
   expect(tasks().getByRole("button", { name: /^Fix export/ })).toBeTruthy();
 
-  await go("Remove task");
+  await go("Delete task");
   await waitFor(() => expect(tasks().queryByRole("button", { name: /^Fix export/ })).toBeNull());
   expect(api.removeWorktree).toHaveBeenLastCalledWith("/shop", worktree.path, "t2");
   expect(api.loadConfig).toHaveBeenLastCalledWith("/shop");

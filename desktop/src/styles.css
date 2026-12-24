@@ -240,6 +240,15 @@ body {
   max-width: 72ch;
 }
 
+.task-prompt {
+  max-width: 72ch;
+  max-height: 40vh;
+  margin: 0 0 var(--space-4);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .thought > .g-disclosure__body {
   color: var(--ink-muted);
   white-space: pre-wrap;

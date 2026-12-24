@@ -3,7 +3,8 @@
 //!
 //! The worktrees are in `worktrees/` of persuader's state directory, one folder
 //! per project, each with a branch `persuader/<name>`. Git itself keeps the
-//! list of them, and the title of a task is the description of its branch.
+//! list of them. The description of the branch holds the title of the task and,
+//! after an empty line, what its agent is to do.
 //!
 //! Removing a worktree deletes files for good. [`remove`] therefore does
 //! that only with the token of the [`State`] the user has seen, and refuses
@@ -26,6 +27,10 @@ const BRANCH_PREFIX: &str = "persuader/";
 const MAX_NAME: usize = 40;
 /// Files named in a [`State`].
 const MAX_FILES: usize = 20;
+/// Longest description, in bytes: Git gets it as an argument, which Windows limits.
+const MAX_DESCRIPTION: usize = 12_000;
+/// Longest title made from a description, in characters.
+const MAX_TITLE: usize = 80;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +40,8 @@ pub struct Worktree {
     /// The folder in it that matches the project.
     folder: PathBuf,
     title: String,
+    /// What the agent is to do; `None` for tasks that only have a title.
+    description: Option<String>,
     /// `None` when no branch is checked out.
     branch: Option<String>,
 }
@@ -167,7 +174,8 @@ fn prefix(project: &Path) -> Result<String> {
     git_line(project, &["rev-parse", "--show-prefix"])
 }
 
-fn title_of(project: &Path, branch: Option<&str>, path: &Path) -> String {
+/// The title and the description of the task in the worktree at `path`.
+fn task_of(project: &Path, branch: Option<&str>, path: &Path) -> (String, Option<String>) {
     let described = branch.and_then(|branch| {
         git_line(
             project,
@@ -175,12 +183,37 @@ fn title_of(project: &Path, branch: Option<&str>, path: &Path) -> String {
         )
         .ok()
     });
-    described
-        .filter(|title| !title.is_empty())
-        .unwrap_or_else(|| {
-            let name = path.file_name().unwrap_or_default();
-            name.to_string_lossy().into_owned()
-        })
+    let Some(text) = described.filter(|text| !text.is_empty()) else {
+        let name = path.file_name().unwrap_or_default();
+        return (name.to_string_lossy().into_owned(), None);
+    };
+    match text.split_once('\n') {
+        Some((title, description)) => {
+            let description = description.trim();
+            let description = (!description.is_empty()).then(|| description.to_string());
+            (title.trim().to_string(), description)
+        }
+        None => (text, None),
+    }
+}
+
+/// The first line of the description that says something, shortened at a word.
+fn title_from(description: &str) -> String {
+    let line = description
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    let line = one_line(line.unwrap_or_default());
+    if line.chars().count() <= MAX_TITLE {
+        return line;
+    }
+    let cut: String = line.chars().take(MAX_TITLE).collect();
+    let end = cut.rfind(' ').unwrap_or(cut.len());
+    format!("{}…", &cut[..end])
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn list(base: &Path, project: &Path) -> Result<Vec<Worktree>> {
@@ -201,9 +234,11 @@ fn list(base: &Path, project: &Path) -> Result<Vec<Worktree>> {
         // Git may write the same path in another way.
         let path = home.join(path.file_name().unwrap_or_default());
         let branch = value("branch ").map(|name| name.trim_start_matches("refs/heads/"));
+        let (title, description) = task_of(project, branch, &path);
         worktrees.push(Worktree {
             folder: folder_in(&path, &prefix),
-            title: title_of(project, branch, &path),
+            title,
+            description,
             branch: branch.map(str::to_string),
             path,
         });
@@ -229,10 +264,23 @@ fn find(base: &Path, project: &Path, path: &Path) -> Result<Worktree> {
         .ok_or_else(|| anyhow!("{} is no worktree of this project", path.display()))
 }
 
-fn create(base: &Path, project: &Path, title: &str) -> Result<Worktree> {
-    // The description of a branch is one line in Git's config.
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    ensure!(!title.is_empty(), "enter a name for the task");
+/// Without a title the description gives one.
+fn create(base: &Path, project: &Path, title: &str, description: &str) -> Result<Worktree> {
+    let description = description.replace("\r\n", "\n").trim().to_string();
+    ensure!(
+        description.len() <= MAX_DESCRIPTION,
+        "the description is too long; put the details into a file of the project"
+    );
+    let title = match one_line(title) {
+        title if title.is_empty() => title_from(&description),
+        title => title,
+    };
+    ensure!(!title.is_empty(), "describe the task or enter a name");
+    // They cannot be passed to Git.
+    ensure!(
+        !title.contains('\0') && !description.contains('\0'),
+        "the description has characters that are not text"
+    );
     let prefix = prefix(project)?;
     git(project, &["rev-parse", "--verify", "--quiet", "HEAD"])
         .map_err(|_| anyhow!("the repository has no commit yet, which a worktree starts from"))?;
@@ -272,14 +320,20 @@ fn create(base: &Path, project: &Path, title: &str) -> Result<Worktree> {
         let _ = git(project, &["branch", "-d", &branch]);
         bail!("the project folder is not in the last commit, so a worktree would not have it");
     }
+    let text = format!("{title}\n\n{description}");
     git(
         project,
-        &["config", &format!("branch.{branch}.description"), &title],
+        &[
+            "config",
+            &format!("branch.{branch}.description"),
+            text.trim_end(),
+        ],
     )?;
     Ok(Worktree {
         path,
         folder,
         title,
+        description: (!description.is_empty()).then_some(description),
         branch: Some(branch),
     })
 }
@@ -477,8 +531,15 @@ pub async fn list_worktrees(project: PathBuf) -> Result<Overview, String> {
 }
 
 #[tauri::command]
-pub async fn create_worktree(project: PathBuf, title: String) -> Result<Worktree, String> {
-    run(project, move |base, project| create(base, project, &title)).await
+pub async fn create_worktree(
+    project: PathBuf,
+    title: String,
+    description: String,
+) -> Result<Worktree, String> {
+    run(project, move |base, project| {
+        create(base, project, &title, &description)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -558,11 +619,11 @@ mod tests {
     #[test]
     fn worktrees_are_created_listed_and_removed_with_their_branch() {
         let Setup { base, project, .. } = &setup();
-        let first = create(base, project, "  Größe\n ändern! ").unwrap();
+        let first = create(base, project, "  Größe\n ändern! ", "").unwrap();
         assert_eq!(first.title, "Größe ändern!");
         assert_eq!(first.branch.as_deref(), Some("persuader/groesse-aendern"));
         assert!(first.folder.join("app/a.txt").is_file());
-        let second = create(base, project, "Größe ändern").unwrap();
+        let second = create(base, project, "Größe ändern", "").unwrap();
         assert!(second.path.ends_with("groesse-aendern-2"));
         assert_eq!(list(base, project).unwrap(), [first.clone(), second]);
         // The user's own worktrees are none of the app's business.
@@ -587,9 +648,31 @@ mod tests {
     }
 
     #[test]
+    fn the_description_of_a_task_is_kept() {
+        let Setup { base, project, .. } = &setup();
+        let text = "Add an \"export\" button.\r\n\r\n- as CSV; # not Excel\n- größer\\n";
+        let task = create(base, project, "", text).unwrap();
+        assert_eq!(task.title, "Add an \"export\" button.");
+        let description = "Add an \"export\" button.\n\n- as CSV; # not Excel\n- größer\\n";
+        assert_eq!(task.description.as_deref(), Some(description));
+        let named = create(base, project, "Export", "Add a button").unwrap();
+        assert_eq!(named.title, "Export");
+        // Tasks of older versions only have a title.
+        let old = create(base, project, "Old", "").unwrap();
+        assert_eq!(old.description, None);
+        assert_eq!(list(base, project).unwrap(), [task, named, old]);
+
+        assert!(create(base, project, " ", "\n").is_err());
+        assert!(create(base, project, "", &"x".repeat(MAX_DESCRIPTION + 1)).is_err());
+        assert_eq!(list(base, project).unwrap().len(), 3);
+        let title = title_from(&"größer ".repeat(30));
+        assert!(title.ends_with("größer…") && title.chars().count() <= MAX_TITLE);
+    }
+
+    #[test]
     fn uncommitted_work_is_removed_only_as_the_user_has_seen_it() {
         let Setup { base, project, .. } = &setup();
-        let task = create(base, project, "Lose nothing").unwrap();
+        let task = create(base, project, "Lose nothing", "").unwrap();
         let clean = state(project, &task).unwrap();
         fs::write(task.path.join("new.txt"), "draft").unwrap();
         fs::create_dir(task.path.join("build")).unwrap();
@@ -613,7 +696,7 @@ mod tests {
     #[test]
     fn commits_survive_the_worktree() {
         let Setup { base, project, .. } = &setup();
-        let mut task = create(base, project, "Keep the branch").unwrap();
+        let mut task = create(base, project, "Keep the branch", "").unwrap();
         fs::write(task.path.join("new.txt"), "x").unwrap();
         commit(&task.path, "work");
         let branch = task.branch.clone().unwrap();
@@ -622,7 +705,7 @@ mod tests {
         assert_eq!(remove(project, &task, &seen.token).unwrap(), Some(branch));
 
         // Without a branch the commits would be gone, which the state says.
-        task = create(base, project, "Detached").unwrap();
+        task = create(base, project, "Detached", "").unwrap();
         git(&task.path, &["checkout", "-q", "--detach"]).unwrap();
         fs::write(task.path.join("new.txt"), "x").unwrap();
         commit(&task.path, "loose");
@@ -634,7 +717,7 @@ mod tests {
     #[test]
     fn a_merge_takes_the_commits_over_or_leaves_everything_as_it_was() {
         let Setup { base, project, .. } = &setup();
-        let task = create(base, project, "Merge me").unwrap();
+        let task = create(base, project, "Merge me", "").unwrap();
         assert_eq!(merge(project, &task).unwrap(), 0);
         fs::write(task.path.join("app/a.txt"), "two\n").unwrap();
         let error = merge(project, &task).unwrap_err().to_string();
@@ -670,12 +753,12 @@ mod tests {
     fn a_project_below_the_root_keeps_its_place() {
         let Setup { base, project, .. } = &setup();
         let app = project.join("app");
-        let task = create(base, &app, "Part").unwrap();
+        let task = create(base, &app, "Part", "").unwrap();
         assert_eq!(task.folder, task.path.join("app"));
         assert_eq!(list(base, &app).unwrap(), [task]);
         assert!(list(base, project).unwrap().is_empty());
         fs::create_dir(project.join("fresh")).unwrap();
-        let error = create(base, &project.join("fresh"), "x").unwrap_err();
+        let error = create(base, &project.join("fresh"), "x", "").unwrap_err();
         assert!(error.to_string().contains("last commit"), "{error}");
         assert!(list(base, &project.join("fresh")).unwrap().is_empty());
     }

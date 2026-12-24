@@ -1,6 +1,6 @@
 // Tasks that go on at the same time. Each has an agent and a chat of its own and
 // works in the project folder or in a Git worktree, which the Rust side manages.
-import { Badge, Button, Field, Icon, Input, Notice, Panel, Radio, type TaskState } from "@uxmichael/glut";
+import { Badge, Button, Field, Icon, Input, Notice, Panel, Radio, Textarea, type TaskState } from "@uxmichael/glut";
 import { useCallback, useEffect, useState } from "react";
 import { AgentBar, useAgent, type Agent } from "./agent";
 import {
@@ -30,6 +30,8 @@ export interface Task {
   worktree: Worktree | null;
   /** Starts the agent at once, because the user has just asked for the task. */
   start: boolean;
+  /** What the agent is to do: its first message. Null for a chat without a task. */
+  prompt: string | null;
 }
 
 let created = 0;
@@ -38,7 +40,9 @@ export const createTask = (
   project: string,
   worktree: Worktree | null = null,
   start = false,
-): Task => ({ id: `task-${++created}`, project, worktree, start });
+  // Older tasks only have a title, which is what the user wanted.
+  prompt = worktree && (worktree.description ?? worktree.title),
+): Task => ({ id: `task-${++created}`, project, worktree, start, prompt });
 
 export const folderOf = ({ project, worktree }: Task) => worktree?.folder ?? project;
 
@@ -81,10 +85,11 @@ export function CloseIcon() {
   );
 }
 
-/** The first line the user wrote, without commands. */
-function titleOf({ items }: Agent): string {
+/** The first line the user wrote, without commands, or of what is to be done. */
+function titleOf({ items }: Agent, prompt: string | null): string {
   const first = items.find((item) => item.kind === "user" && !item.text.startsWith("/"));
-  const line = first?.kind === "user" ? first.text.trim().split("\n")[0]! : "";
+  const text = first?.kind === "user" ? first.text : (prompt ?? "");
+  const line = text.trim().split("\n")[0]!;
   return line === "" ? NEW.title : visible(line.slice(0, 80));
 }
 
@@ -103,22 +108,35 @@ export function TaskView(props: {
   onAddRule: (rule: ApprovalRules) => void;
   onReport: (id: string, report: Report) => void;
   onReview: () => void;
+  /** The user wants to delete it, from the list of tasks. */
+  removing: boolean;
+  /** The question for that is on its way. */
+  onRemoving: () => void;
   onRemoved: () => void;
 }) {
   const { task, active, area, library, revision, onReport } = props;
   const folder = folderOf(task);
   const agent = useAgent(task.id, revision);
-  const { status, busy, session, start } = agent;
+  const { status, busy, session, start, send } = agent;
+  const { prompt } = task;
 
   useEffect(() => {
-    if (task.start) void start(folder);
-  }, [task, folder, start]);
+    if (!task.start) return;
+    void (async () => {
+      if ((await start(folder)) && prompt !== null) await send(prompt);
+    })();
+  }, [task, prompt, folder, start, send]);
+
+  const begin = async () => {
+    if (prompt === null) return;
+    if (status.state === "ready" || (await start(folder))) await send(prompt);
+  };
 
   const [terminal, setTerminal] = useState<"closed" | "hidden" | "open">("closed");
 
   const { state } = status;
   const waiting = agent.permissions.length > 0;
-  const title = titleOf(agent);
+  const title = titleOf(agent, prompt);
   useEffect(
     () => onReport(task.id, { state, busy, waiting, title, session }),
     [onReport, task.id, state, busy, waiting, title, session],
@@ -156,6 +174,8 @@ export function TaskView(props: {
           hidden={area !== "chat"}
           terminal={terminal !== "closed"}
           onCloseTerminal={() => setTerminal("closed")}
+          removing={props.removing}
+          onRemoving={props.onRemoving}
           onRemoved={props.onRemoved}
         />
       )}
@@ -163,6 +183,8 @@ export function TaskView(props: {
         agent={agent}
         library={library}
         project={folder}
+        prompt={prompt}
+        onBegin={() => void begin()}
         hidden={area !== "chat"}
         openElsewhere={props.openElsewhere}
         onAddRule={props.onAddRule}
@@ -180,6 +202,9 @@ export function TaskView(props: {
     </div>
   );
 }
+
+/** Why a task cannot be deleted now. */
+export const STOP_FIRST = "The agent is working. Stop it first.";
 
 const amount = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
@@ -219,9 +244,11 @@ function WorktreeBar(props: {
   /** Something may still run in the terminal of the task. */
   terminal: boolean;
   onCloseTerminal: () => void;
+  removing: boolean;
+  onRemoving: () => void;
   onRemoved: () => void;
 }) {
-  const { project, worktree, agent, active, projectBusy, hidden, terminal, onRemoved } = props;
+  const { project, worktree, agent, active, projectBusy, hidden, terminal, removing, onRemoving, onRemoved } = props;
   const { path } = worktree;
   const [state, setState] = useState<WorktreeState | null>(null);
   const [running, setRunning] = useState(false);
@@ -290,6 +317,13 @@ function WorktreeBar(props: {
       onRemoved();
     });
 
+  useEffect(() => {
+    if (!removing) return;
+    onRemoving();
+    if (!busy && !running) void remove();
+    // Asked once for each click; `remove` is new with every rendering.
+  }, [removing]);
+
   const target = state?.target ?? "the project";
   const blocked =
     state === null || state.commits === 0
@@ -325,8 +359,14 @@ function WorktreeBar(props: {
         >
           Merge into {target}
         </Button>
-        <Button small variant="ghost" disabled={busy || running} onClick={() => void remove()}>
-          Remove task
+        <Button
+          small
+          variant="ghost"
+          disabled={busy || running}
+          title={busy ? STOP_FIRST : "Deletes the worktree, after a question"}
+          onClick={() => void remove()}
+        >
+          Delete task
         </Button>
       </div>
       {result && (
@@ -346,6 +386,7 @@ export function NewTask(props: {
 }) {
   const { project, onCreate, onCancel } = props;
   const [separate, setSeparate] = useState(true);
+  const [description, setDescription] = useState("");
   const [title, setTitle] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -368,11 +409,12 @@ export function NewTask(props: {
   }, [project]);
 
   const create = async () => {
-    if (!separate) return onCreate(createTask(project, null, true));
+    const prompt = description.trim();
+    if (!separate) return onCreate(createTask(project, null, true, prompt || null));
     setCreating(true);
     setError(null);
     try {
-      onCreate(createTask(project, await createWorktree(project, title), true));
+      onCreate(createTask(project, await createWorktree(project, title, prompt), true, prompt));
     } catch (reason) {
       setError(String(reason));
       setCreating(false);
@@ -388,6 +430,22 @@ export function NewTask(props: {
             void create();
           }}
         >
+          <Field
+            label="What should the agent do?"
+            hint={separate ? "It starts with this at once." : "It starts with this at once. Leave it empty to only open a chat."}
+          >
+            {(control) => (
+              <Textarea
+                {...control}
+                autoFocus
+                rows={6}
+                placeholder="The export button does nothing in Safari. Find out why and fix it, with a test."
+                disabled={creating}
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+            )}
+          </Field>
           <fieldset disabled={creating}>
             <legend>Where it works</legend>
             <Radio
@@ -411,11 +469,13 @@ export function NewTask(props: {
             </p>
           </fieldset>
           {separate && (
-            <Field label="Name" hint="Names the branch, too." error={error}>
+            <Field
+              label="Name (optional)"
+              hint="Names the branch, too. Without one the start of the description does."
+            >
               {(control) => (
                 <Input
                   {...control}
-                  autoFocus
                   maxLength={100}
                   placeholder="Fix the Safari export"
                   disabled={creating}
@@ -425,11 +485,16 @@ export function NewTask(props: {
               )}
             </Field>
           )}
+          {error && (
+            <Notice kind="danger" title="Could not create the task">
+              {error}
+            </Notice>
+          )}
           <div className="row">
             <Button
               type="submit"
               variant="primary"
-              disabled={creating || (separate && title.trim() === "")}
+              disabled={creating || (separate && description.trim() === "")}
               title="Starts the MCP and language servers of this project's config, too"
             >
               Create and start

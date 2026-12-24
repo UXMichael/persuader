@@ -7,6 +7,7 @@ import {
   Disclosure,
   ForgeSymbol,
   Message as MessageFrame,
+  Panel,
   Select,
   Textarea,
   Thinking,
@@ -251,12 +252,15 @@ export function ChatView(props: {
   library: LibraryState;
   /** The folder the agent works in. */
   project: string;
+  /** What the task is about, offered as the first message; null for a chat without a task. */
+  prompt: string | null;
+  onBegin: () => void;
   hidden: boolean;
   openElsewhere: ShowChat;
   /** Offers a rule for a question to the user, in the settings. */
   onAddRule: (rule: ApprovalRules) => void;
 }) {
-  const { agent, library, project, hidden, openElsewhere, onAddRule } = props;
+  const { agent, library, project, prompt, hidden, openElsewhere, onAddRule } = props;
   // Other tasks have a list, too.
   const list = `commands-${agent.task}`;
   const optionId = (name: string) => `${list}-${name}`;
@@ -360,7 +364,23 @@ export function ChatView(props: {
           if (clientHeight > 0) following.current = scrollHeight - scrollTop - clientHeight < 40;
         }}
       >
-        {items.length === 0 && (
+        {items.length === 0 && prompt !== null && (
+          <Panel
+            small
+            title="Task"
+            subtitle={
+              agent.chats.length > 0
+                ? "It has earlier chats: open one under “Chats” to go on there."
+                : "Start it, or write to the agent first."
+            }
+          >
+            <p className="task-prompt">{visibleFile(prompt)}</p>
+            <Button variant="primary" disabled={busy || status.state === "starting"} onClick={props.onBegin}>
+              {status.state === "starting" ? "Starting the agent" : "Start implementation"}
+            </Button>
+          </Panel>
+        )}
+        {items.length === 0 && prompt === null && (
           <p className="origin">
             {ready
               ? "Describe a change or ask about the code."
