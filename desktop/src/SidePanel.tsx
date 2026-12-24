@@ -20,12 +20,11 @@ import { useEffect, useMemo, useState } from "react";
 import type { Agent } from "./agent";
 import { chooseFiles, confirmDelete, projectFiles, type ChatFile } from "./api";
 import { visible } from "./chat";
+import { formatDate, formatNumber, useTexts } from "./i18n";
 import { useSettings } from "./settings";
 
 /** Most matches shown at once. */
 const MAX_MATCHES = 50;
-
-const number = new Intl.NumberFormat("en");
 
 /** The paths that contain all words, those with a match in the name first. */
 export function search(paths: string[], query: string): string[] {
@@ -48,6 +47,7 @@ function Path({ path }: { path: string }) {
 }
 
 function Picker({ agent, project, onDone }: { agent: Agent; project: string; onDone: () => void }) {
+  const t = useTexts();
   const { task, files, addFiles, busy } = agent;
   const [paths, setPaths] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,24 +73,24 @@ function Picker({ agent, project, onDone }: { agent: Agent; project: string; onD
   return (
     <div className="picker">
       <Field
-        label="Project files"
+        label={t("sidebar:picker.label")}
         live
         error={error}
         hint={
           paths === null
-            ? "Loading…"
+            ? t("loading")
             : matches.length === 0
-              ? "No matching file."
+              ? t("sidebar:picker.noMatch")
               : matches.length > MAX_MATCHES
-                ? `First ${MAX_MATCHES} of ${number.format(matches.length)} files. Enter adds the first match.`
-                : "Enter adds the first match."
+                ? t("sidebar:picker.limited", { shown: MAX_MATCHES, total: formatNumber(matches.length) })
+                : t("sidebar:picker.enter")
         }
       >
         {(control) => (
           <Input
             {...control}
             type="search"
-            placeholder="Part of the path"
+            placeholder={t("sidebar:picker.placeholder")}
             autoFocus
             spellCheck={false}
             value={query}
@@ -104,11 +104,11 @@ function Picker({ agent, project, onDone }: { agent: Agent; project: string; onD
           />
         )}
       </Field>
-      <ul className="matches" aria-label="Matching files">
+      <ul className="matches" aria-label={t("sidebar:picker.matches")}>
         {matches.slice(0, MAX_MATCHES).map((path) => (
           <li key={path}>
             <FileOption
-              aria-label={`Add ${visible(path)}`}
+              aria-label={t("sidebar:picker.addNamed", { name: visible(path) })}
               disabled={busy}
               onClick={() => void addFiles([path], false)}
             >
@@ -126,10 +126,10 @@ function Picker({ agent, project, onDone }: { agent: Agent; project: string; onD
             if (chosen) await addFiles(chosen, false);
           }}
         >
-          Browse…
+          {t("sidebar:picker.browse")}
         </Button>
         <Button small variant="ghost" onClick={onDone}>
-          Done
+          {t("done")}
         </Button>
       </div>
     </div>
@@ -137,28 +137,29 @@ function Picker({ agent, project, onDone }: { agent: Agent; project: string; onD
 }
 
 function Entry({ file, agent }: { file: ChatFile; agent: Agent }) {
+  const t = useTexts();
   const { path, readOnly, tokens } = file;
   const shown = visible(path);
   return (
     <li>
       <Path path={path} />
-      <FileActions size={tokens === null ? "not readable" : `${number.format(tokens)} tokens`}>
+      <FileActions size={tokens === null ? t("sidebar:files.notReadable") : t("sidebar:files.tokens", { tokens: formatNumber(tokens) })}>
         <Checkbox
-          aria-label={`${shown} is read-only`}
+          aria-label={t("sidebar:files.readOnlyNamed", { name: shown })}
           checked={readOnly}
           disabled={agent.busy}
           onChange={() => void agent.addFiles([path], !readOnly)}
         >
-          Read-only
+          {t("sidebar:files.readOnly")}
         </Checkbox>
         <Button
           small
           variant="ghost"
-          aria-label={`Remove ${shown}`}
+          aria-label={t("removeNamed", { name: shown })}
           disabled={agent.busy}
           onClick={() => void agent.dropFiles([path])}
         >
-          Remove
+          {t("remove")}
         </Button>
       </FileActions>
     </li>
@@ -166,6 +167,7 @@ function Entry({ file, agent }: { file: ChatFile; agent: Agent }) {
 }
 
 function Files({ agent, project }: { agent: Agent; project: string }) {
+  const t = useTexts();
   const { status, files, busy } = agent;
   const [picking, setPicking] = useState(false);
   if (status.state !== "ready") return null;
@@ -174,15 +176,15 @@ function Files({ agent, project }: { agent: Agent; project: string }) {
     <section>
       {!status.files ? (
         <p className="origin">
-          persuader {status.version} cannot manage them here. Install a newer version.
+          {t("sidebar:files.tooOld", { version: status.version })}
         </p>
       ) : (
         <>
           <p className="origin">
             {files.length === 0
-              ? "None yet. The model edits best what it sees in full."
-              : `About ${number.format(total)} tokens per request.`}
-            {busy && " They can be changed after this answer."}
+              ? t("sidebar:files.empty")
+              : t("sidebar:files.total", { tokens: formatNumber(total) })}
+            {busy && ` ${t("sidebar:files.busy")}`}
           </p>
           {files.length > 0 && (
             <FileList>
@@ -195,7 +197,7 @@ function Files({ agent, project }: { agent: Agent; project: string }) {
             <Picker agent={agent} project={project} onDone={() => setPicking(false)} />
           ) : (
             <Button small onClick={() => setPicking(true)}>
-              Add files
+              {t("sidebar:files.add")}
             </Button>
           )}
         </>
@@ -205,12 +207,13 @@ function Files({ agent, project }: { agent: Agent; project: string }) {
 }
 
 function LastChange({ agent }: { agent: Agent }) {
+  const t = useTexts();
   const { change, undo, busy } = agent;
-  if (!change) return <p className="origin">No change of this session to undo.</p>;
+  if (!change) return <p className="origin">{t("sidebar:changes.empty")}</p>;
   return (
     <section>
       <p className="origin">
-        {change.files.length === 1 ? "The last change, in 1 file." : `The last change, in ${change.files.length} files.`}
+        {t("sidebar:changes.last", { count: change.files.length })}
       </p>
       {change.commit && <p className="commit">{visible(change.commit.message)}</p>}
       <FileList>
@@ -223,12 +226,12 @@ function LastChange({ agent }: { agent: Agent }) {
       <Button
         small
         disabled={busy}
-        title="Restores the files and removes the commit"
+        title={t("sidebar:changes.undoHint")}
         onClick={() => void undo(change)}
       >
-        Undo change
+        {t("sidebar:changes.undo")}
       </Button>
-      {busy && <p className="origin">It can be undone after this answer.</p>}
+      {busy && <p className="origin">{t("sidebar:changes.busy")}</p>}
     </section>
   );
 }
@@ -240,12 +243,11 @@ const earlierChats = ({ status, chats }: Agent) =>
 /** Chats shown until "Show all". */
 const RECENT_CHATS = 10;
 
-const dates = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
-
 /** Shows the task that has a chat open, if another one does. */
 export type ShowChat = (session: string) => (() => void) | undefined;
 
 function Chats(props: { agent: Agent; project: string; openElsewhere: ShowChat }) {
+  const t = useTexts();
   const { agent, project, openElsewhere } = props;
   const { status, busy, start, newChat, deleteChat, items } = agent;
   const [all, setAll] = useState(false);
@@ -255,20 +257,20 @@ function Chats(props: { agent: Agent; project: string; openElsewhere: ShowChat }
   return (
     <section>
       <p className="origin">
-        {earlier.length === 0 ? "Earlier chats of this project appear here." : "Open one to continue it."}
-        {busy && " That is possible after this answer."}
+        {earlier.length === 0 ? t("sidebar:chats.empty") : t("sidebar:chats.open")}
+        {busy && ` ${t("sidebar:chats.busy")}`}
       </p>
       {shown.length > 0 && (
         <FileList>
           {shown.map(({ sessionId, title, updatedAt }) => {
-            const name = visible(title ?? "Untitled chat");
+            const name = visible(title ?? t("sidebar:chats.untitled"));
             // Two agents would write over each other's part of the chat.
             const show = openElsewhere(sessionId);
             if (show) {
               return (
                 <li key={sessionId} className="earlier">
                   <FileOption onClick={show}>
-                    <FileName name={name} detail="Open in another task" />
+                    <FileName name={name} detail={t("sidebar:chats.elsewhere")} />
                   </FileOption>
                 </li>
               );
@@ -276,18 +278,18 @@ function Chats(props: { agent: Agent; project: string; openElsewhere: ShowChat }
             return (
               <li key={sessionId} className="earlier">
                 <FileOption disabled={busy} onClick={() => void start(project, sessionId)}>
-                  <FileName name={name} detail={updatedAt && dates.format(new Date(updatedAt))} />
+                  <FileName name={name} detail={updatedAt && formatDate(new Date(updatedAt), { dateStyle: "medium", timeStyle: "short" })} />
                 </FileOption>
                 <Button
                   small
                   variant="ghost"
-                  aria-label={`Delete chat ${name}`}
+                  aria-label={t("sidebar:chats.delete", { name })}
                   disabled={busy}
                   onClick={async () => {
                     if (await confirmDelete(name)) await deleteChat(project, sessionId);
                   }}
                 >
-                  Delete
+                  {t("delete")}
                 </Button>
               </li>
             );
@@ -296,11 +298,11 @@ function Chats(props: { agent: Agent; project: string; openElsewhere: ShowChat }
       )}
       <div className="row">
         <Button small disabled={busy || items.length === 0} onClick={() => void newChat(project)}>
-          New chat
+          {t("sidebar:chats.new")}
         </Button>
         {earlier.length > RECENT_CHATS && (
           <Button small variant="ghost" onClick={() => setAll(!all)}>
-            {all ? "Show fewer" : `Show all ${earlier.length}`}
+            {all ? t("sidebar:chats.fewer") : t("sidebar:chats.all", { total: earlier.length })}
           </Button>
         )}
       </div>
@@ -311,6 +313,7 @@ function Chats(props: { agent: Agent; project: string; openElsewhere: ShowChat }
 type Tab = "files" | "changes" | "chats";
 
 export function SidePanel(props: { agent: Agent; project: string; openElsewhere: ShowChat }) {
+  const t = useTexts();
   const { agent, project, openElsewhere } = props;
   const tabsId = `project-${agent.task}`;
   const { settings, change } = useSettings();
@@ -321,22 +324,22 @@ export function SidePanel(props: { agent: Agent; project: string; openElsewhere:
 
   // An older persuader does not know the changes and chats.
   const tabs: TabItem<Tab>[] = [
-    { value: "files", label: "Files", count: agent.files.length },
+    { value: "files", label: t("sidebar:tab.files"), count: agent.files.length },
     ...(status.undo
-      ? [{ value: "changes" as const, label: "Changes", count: agent.change?.files.length }]
+      ? [{ value: "changes" as const, label: t("sidebar:tab.changes"), count: agent.change?.files.length }]
       : []),
     ...(status.sessions
-      ? [{ value: "chats" as const, label: "Chats", count: earlierChats(agent).length }]
+      ? [{ value: "chats" as const, label: t("sidebar:tab.chats"), count: earlierChats(agent).length }]
       : []),
   ];
   const tab = tabs.some(({ value }) => value === chosen) ? chosen : "files";
 
   return (
     <Panel
-      title="Project"
+      title={t("sidebar:title")}
       collapsed={collapsed}
       onToggle={() => void change({ kind: "collapseSidePanel", on: !collapsed })}
-      toolbar={<Tabs id={tabsId} label="Project" items={tabs} value={tab} onChange={setChosen} />}
+      toolbar={<Tabs id={tabsId} label={t("sidebar:title")} items={tabs} value={tab} onChange={setChosen} />}
     >
       <TabPanel tabs={tabsId} value="files" current={tab}>
         <Files agent={agent} project={project} />

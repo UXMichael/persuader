@@ -1,0 +1,41 @@
+{
+  "required": "This is required.",
+  "wrongType": "Must be {{type}}.",
+  "oneOf": "Must be one of {{values}}.",
+  "or": " or ",
+  "type": {
+    "object": "an object",
+    "array": "a list",
+    "string": "text",
+    "boolean": "on or off",
+    "number": "a number",
+    "integer": "a whole number"
+  },
+  "format": "Has the wrong format.",
+  "minimum": "Must be at least {{limit}}.",
+  "greaterThan": "Must be greater than {{limit}}.",
+  "maximum": "Must be at most {{limit}}.",
+  "unknownKeys_one": "{{keys}} is not a known key.",
+  "unknownKeys_other": "{{keys}} are not known keys.",
+  "quoted": "“{{text}}”",
+  "enter": "Enter {{keys}}.",
+  "json": "This is not valid JSON yet.",
+  "chooseModel": "Choose a model.",
+  "team": {
+    "lead": "Team mode needs a team lead.",
+    "member": "Team mode needs at least one member.",
+    "nameTaken": "The team lead already has this name."
+  },
+  "oauth": {
+    "header": "Use either OAuth or an Authorization header.",
+    "sse": "OAuth does not work with the sse transport.",
+    "together": "Required together with {{other}}.",
+    "clientId": "Required when the endpoints are set."
+  },
+  "sap": "Required when SAP ADT is on.",
+  "languageServer": {
+    "command": "A new server needs a command.",
+    "extensions": "A new server needs extensions or file_names."
+  },
+  "profile": "There is no agent profile “{{name}}”."
+}

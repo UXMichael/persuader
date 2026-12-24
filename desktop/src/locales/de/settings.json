@@ -1,0 +1,117 @@
+{
+  "nav": "Einstellungen",
+  "searchLabel": "Einstellungen durchsuchen",
+  "search": "Suchen",
+  "results": "Suchergebnisse",
+  "noMatch": "Keine Einstellung passt zu „{{query}}“.",
+  "file": {
+    "label": "Konfigurationsdatei",
+    "user": "Benutzerkonfiguration",
+    "repository": "Repository-Konfiguration",
+    "project": "Projektkonfiguration",
+    "app": "Diese App",
+    "unsaved": "{{file}} (ungespeichert)",
+    "created": "wird beim Speichern angelegt",
+    "unreadable": "Diese Datei kann nicht gelesen werden",
+    "unknown": "Diese Datei enthält unbekannte Einstellungen"
+  },
+  "changes": {
+    "none": "Keine ungespeicherten Änderungen",
+    "count_one": "{{count}} ungespeicherte Änderung",
+    "count_other": "{{count}} ungespeicherte Änderungen",
+    "discard": "Verwerfen"
+  },
+  "sapPassword": {
+    "set": "Das Passwort wird nur aus der Umgebungsvariable PERSUADER_SAP_ADT_PASSWORD gelesen (für diese App derzeit gesetzt).",
+    "notSet": "Das Passwort wird nur aus der Umgebungsvariable PERSUADER_SAP_ADT_PASSWORD gelesen (für diese App derzeit nicht gesetzt)."
+  },
+  "app": {
+    "description": "Wie die App aussieht und was sie sich merkt. Das Terminal verwendet diese Einstellungen nicht.",
+    "error": "Die Einstellungen der App konnten nicht gelesen oder gespeichert werden",
+    "appearance": "Darstellung",
+    "theme": {
+      "label": "Farbschema",
+      "system": "Wie das System",
+      "light": "Hell",
+      "dark": "Dunkel"
+    },
+    "language": {
+      "label": "Sprache",
+      "hint": "Für die Texte dieser App. Die Sprache der Antworten legt „chat-language“ auf der Seite „Unterhaltung“ fest.",
+      "system": "Wie das System ({{language}})"
+    },
+    "projects": {
+      "title": "Projekte",
+      "subtitle": "Beim Entfernen aus der Liste bleiben die Dateien unverändert.",
+      "empty": "Hier erscheinen Projekte, die Sie öffnen.",
+      "open": "geöffnet"
+    }
+  },
+  "field": {
+    "from": "aus: {{source}}",
+    "default": "Standard",
+    "notSet": "nicht gesetzt",
+    "setHere": "hier gesetzt",
+    "overridden": "überschrieben durch: {{source}}",
+    "reset": "Zurücksetzen",
+    "resetNamed": "{{name}} zurücksetzen",
+    "errors_one": "{{count}} Fehler",
+    "errors_other": "{{count}} Fehler",
+    "allowCommandsShared": "In dieser Datei hat es keine Wirkung, weil sie von jemand anderem stammen kann. Verwenden Sie die Benutzerkonfiguration.",
+    "secretShared": "Diese Datei gehört zum Projekt und wird möglicherweise committet. Verwenden Sie für Geheimnisse besser eine Umgebungsvariable oder die Benutzerkonfiguration.",
+    "secretSet": "gesetzt",
+    "example": "z. B. {{value}}",
+    "asInChat": "Wie im Chat",
+    "on": "ein",
+    "off": "aus",
+    "unset": "Nicht gesetzt",
+    "unsetWith": "Nicht gesetzt ({{value}})",
+    "invalid": "{{value}} (ungültig)",
+    "noEffect": "{{value}} (hier ohne Wirkung)",
+    "custom": "Benutzerdefiniert",
+    "listHint": "Ein Eintrag pro Zeile"
+  },
+  "entry": {
+    "name": "Name",
+    "new": "Neuer Name",
+    "exists": "{{name}} gibt es bereits.",
+    "override": "Überschreiben",
+    "overrideNamed": "{{name}} überschreiben",
+    "inherited": "{{total}} aus: {{source}}",
+    "numbered": "Eintrag {{number}}",
+    "removeNumbered": "Eintrag {{number}} entfernen",
+    "add": "Eintrag hinzufügen"
+  },
+  "rule": {
+    "label": "Werkzeuge",
+    "always": "Immer ausführen",
+    "ask": "Nachfragen",
+    "never": "Nie erlauben",
+    "withoutProfile": "Wie ohne das Profil",
+    "stricter": "auch in: {{source}}. Die strengere Regel gilt",
+    "other": "Anderes Werkzeug, z. B. server/*"
+  },
+  "model": {
+    "provider": "Anbieter",
+    "providerHint": "Wer das Modell ausführt: Ihre eigenen Einträge unter providers weiter unten oder ein Anbieter, den liter-llm mitbringt.",
+    "modelHint": "Das Modell dieses Anbieters. Ohne Anbieter: eine vollständige ID (Anbieter/Modell) oder ein Alias von persuader, etwa sonnet.",
+    "option": "die Option model",
+    "custom": "eigener",
+    "needsPrefixes": "braucht model_prefixes",
+    "searchProviders": "Anbieter suchen",
+    "searchModels": "Modelle suchen",
+    "default": "Standardmodell",
+    "name": "Modellname",
+    "providersFailed": "Die mitgelieferten Anbieter konnten nicht gelesen werden: {{reason}}",
+    "askFirst": "Dieses Projekt nennt den Server {{server}}. Beim Abfragen seiner Modelle wird ihm Ihr API-Schlüssel gesendet, falls vorhanden.",
+    "loading": "Modelle werden geladen…",
+    "failed": "Die Modelle konnten nicht geladen werden, geben Sie den Namen ein. {{reason}}",
+    "noList": "Dieser Anbieter hat keine Modellliste, geben Sie den Namen ein.",
+    "missing": "{{name}} ist nicht unter den {{total}} Modellen.",
+    "missingFrom": "{{name}} ist nicht unter den {{total}} Modellen von {{server}}.",
+    "listed": "{{total}} Modelle",
+    "listedFrom": "{{total}} Modelle von {{server}}",
+    "load": "Modelle laden",
+    "reload": "Modelle neu laden"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "openProject": "Projektordner öffnen",
+  "addFiles": "Dateien zum Chat hinzufügen",
+  "addDocuments": "Dokumente hinzufügen",
+  "chooseExtension": "Ordner einer Erweiterung wählen",
+  "keep": "Behalten",
+  "delete": {
+    "title": "Löschen?",
+    "text": "„{{name}}“ wird gelöscht. Das lässt sich nicht rückgängig machen.",
+    "titleNamed": "„{{name}}“ löschen?",
+    "confirmLoss": "Löschen und verlieren"
+  },
+  "discard": {
+    "title": "Änderungen verwerfen?",
+    "text": "Nicht gespeicherte Änderungen gehen verloren.",
+    "confirm": "Verwerfen",
+    "cancel": "Weiter bearbeiten"
+  },
+  "stop": {
+    "title": "Arbeit abbrechen?",
+    "text_one": "Ein Agent arbeitet noch. Er stoppt mitten in seiner Antwort.",
+    "text_other": "{{count}} Agenten arbeiten noch. Sie stoppen mitten in ihren Antworten.",
+    "confirm": "Stoppen",
+    "cancel": "Weiterarbeiten"
+  }
+}

@@ -4,6 +4,7 @@
 // mirror the checks persuader makes when it starts.
 import { z } from "zod";
 import { isObject, merge, resolve, schema, type Json, type JsonObject, type Schema } from "./config";
+import { fromSource, t } from "./i18n";
 
 // The content security policy of the app forbids generated code.
 z.config({ jitless: true });
@@ -18,20 +19,23 @@ export interface Problem {
 
 type Type = NonNullable<Schema["type"]>;
 
-const TYPES: Record<Type, { base: () => z.ZodType; name: string }> = {
-  object: { base: () => z.looseObject({}), name: "an object" },
-  array: { base: () => z.array(z.any()), name: "a list" },
-  string: { base: () => z.string(), name: "text" },
-  boolean: { base: () => z.boolean(), name: "on or off" },
-  number: { base: () => z.number(), name: "a number" },
-  integer: { base: () => z.int(), name: "a whole number" },
+const TYPES: Record<Type, () => z.ZodType> = {
+  object: () => z.looseObject({}),
+  array: () => z.array(z.any()),
+  string: () => z.string(),
+  boolean: () => z.boolean(),
+  number: () => z.number(),
+  integer: () => z.int(),
 };
 
-const REQUIRED = "This is required.";
+// The schemas are kept, so every message is looked up when a mistake is found: in
+// the language the app has then.
+const required = () => t("validation:required");
+const typeName = (type: Type) => t(`validation:type.${type}`);
 
 const wrongType = (type: Type) => ({
   error: (issue: { input?: unknown }) =>
-    issue.input === undefined ? REQUIRED : `Must be ${TYPES[type].name}.`,
+    issue.input === undefined ? required() : t("validation:wrongType", { type: typeName(type) }),
 });
 
 const compiled = new WeakMap<Schema, z.ZodType>();
@@ -50,7 +54,7 @@ function build(node: Schema): z.ZodType {
   if (node.enum) {
     return z.enum(node.enum, {
       error: ({ input }) =>
-        input === undefined ? REQUIRED : `Must be one of ${node.enum!.join(", ")}.`,
+        input === undefined ? required() : t("validation:oneOf", { values: node.enum!.join(", ") }),
     });
   }
   switch (node.type) {
@@ -62,7 +66,12 @@ function build(node: Schema): z.ZodType {
       const text = z.string(wrongType("string"));
       return node.pattern === undefined
         ? text
-        : text.regex(new RegExp(node.pattern), node.patternErrorMessage ?? "Has the wrong format.");
+        : text.regex(new RegExp(node.pattern), {
+            error: () =>
+              node.patternErrorMessage === undefined
+                ? t("validation:format")
+                : fromSource("config", node.patternErrorMessage),
+          });
     }
     case "boolean":
       return z.boolean(wrongType("boolean"));
@@ -70,11 +79,13 @@ function build(node: Schema): z.ZodType {
     case "number": {
       let number = node.type === "integer" ? z.int(wrongType("integer")) : z.number(wrongType("number"));
       const { minimum, exclusiveMinimum, maximum } = node;
-      if (minimum !== undefined) number = number.min(minimum, `Must be at least ${minimum}.`);
+      if (minimum !== undefined) number = number.min(minimum, { error: () => t("validation:minimum", { limit: minimum }) });
       if (exclusiveMinimum !== undefined) {
-        number = number.gt(exclusiveMinimum, `Must be greater than ${exclusiveMinimum}.`);
+        number = number.gt(exclusiveMinimum, {
+          error: () => t("validation:greaterThan", { limit: exclusiveMinimum }),
+        });
       }
-      if (maximum !== undefined) number = number.max(maximum, `Must be at most ${maximum}.`);
+      if (maximum !== undefined) number = number.max(maximum, { error: () => t("validation:maximum", { limit: maximum }) });
       return number;
     }
   }
@@ -95,8 +106,8 @@ function buildObject(node: Schema): z.ZodType {
       ? z.strictObject(shape, {
           error: (issue) => {
             if (issue.code !== "unrecognized_keys") return wrongType("object").error(issue);
-            const keys = issue.keys.map((key) => `“${key}”`).join(", ");
-            return issue.keys.length === 1 ? `${keys} is not a known key.` : `${keys} are not known keys.`;
+            const keys = issue.keys.map((text) => t("validation:quoted", { text })).join(", ");
+            return t("validation:unknownKeys", { count: issue.keys.length, keys });
           },
         })
       : z
@@ -116,7 +127,7 @@ function buildObject(node: Schema): z.ZodType {
         context.addIssue({
           code: "custom",
           path: [alternatives[0]!],
-          message: `Enter ${alternatives.join(" or ")}.`,
+          message: t("validation:enter", { keys: alternatives.join(t("validation:or")) }),
         });
       }
     },
@@ -128,10 +139,10 @@ function buildObject(node: Schema): z.ZodType {
 /** The mistakes of the alternative with the type of the value explain best what is wrong. */
 function buildAlternatives(options: Schema[]): z.ZodType {
   return z.any().superRefine((value, context) => {
-    const option = options.find(({ type }) => type && TYPES[type].base().safeParse(value).success);
+    const option = options.find(({ type }) => type && TYPES[type]().safeParse(value).success);
     if (!option) {
-      const names = options.flatMap(({ type }) => (type ? [TYPES[type].name] : []));
-      context.addIssue({ code: "custom", message: `Must be ${names.join(" or ")}.` });
+      const names = options.flatMap(({ type }) => (type ? [typeName(type)] : []));
+      context.addIssue({ code: "custom", message: t("validation:wrongType", { type: names.join(t("validation:or")) }) });
       return;
     }
     for (const { path, message } of toZod(option).safeParse(value).error?.issues ?? []) {
@@ -161,15 +172,15 @@ function teamRules(config: JsonObject, report: Report) {
   const team = objectAt(config, "team");
   if (team.enabled !== true) return;
   // An incomplete lead is reported by the schema.
-  if (team.lead === undefined) report(["team", "lead", "prompt"], "Team mode needs a team lead.");
+  if (team.lead === undefined) report(["team", "lead", "prompt"], t("validation:team.lead"));
   const agents = objectAt(team, "agents");
   if (Object.keys(agents).length === 0) {
-    report(["team", "agents"], "Team mode needs at least one member.");
+    report(["team", "agents"], t("validation:team.member"));
   }
   const lead = objectAt(team, "lead").name;
   const leadName = typeof lead === "string" && !isBlank(lead) ? lead.trim() : "teamlead";
   if (Object.hasOwn(agents, leadName)) {
-    report(["team", "agents", leadName], "The team lead already has this name.");
+    report(["team", "agents", leadName], t("validation:team.nameTaken"));
   }
 }
 
@@ -182,20 +193,20 @@ function mcpRules(config: JsonObject, report: Report) {
     const { oauth } = server;
     if (oauth === undefined || oauth === false) continue;
     if (Object.keys(objectAt(server, "headers")).some((key) => key.toLowerCase() === "authorization")) {
-      report([...path, "oauth"], "Use either OAuth or an Authorization header.");
+      report([...path, "oauth"], t("validation:oauth.header"));
     }
     if ((server.type ?? server.transport) === "sse") {
-      report([...path, "oauth"], "OAuth does not work with the sse transport.");
+      report([...path, "oauth"], t("validation:oauth.sse"));
     }
     if (!isObject(oauth)) continue;
     const endpoints = ["authorization_endpoint", "token_endpoint"];
     const missing = endpoints.filter((key) => isBlank(oauth[key]));
     if (missing.length === 1) {
       const other = endpoints.find((key) => key !== missing[0]);
-      report([...path, "oauth", missing[0]!], `Required together with ${other}.`);
+      report([...path, "oauth", missing[0]!], t("validation:oauth.together", { other }));
     }
     if (missing.length === 0 && isBlank(oauth.client_id)) {
-      report([...path, "oauth", "client_id"], "Required when the endpoints are set.");
+      report([...path, "oauth", "client_id"], t("validation:oauth.clientId"));
     }
   }
 }
@@ -206,7 +217,7 @@ function sapRules(config: JsonObject, report: Report, environment: string[]) {
   if (sap.enabled !== true || config.mcp === false) return;
   for (const key of ["url", "user"]) {
     if (isBlank(sap[key]) && !environment.includes(`PERSUADER_SAP_ADT_${key.toUpperCase()}`)) {
-      report(["sap_adt", key], "Required when SAP ADT is on.");
+      report(["sap_adt", key], t("validation:sap"));
     }
   }
 }
@@ -225,9 +236,9 @@ function lspRules(config: JsonObject, report: Report) {
     if (!isObject(server) || server.enabled === false) continue;
     if (BUILT_IN_LANGUAGE_SERVERS.includes(name)) continue;
     const path = ["lsp_servers", name];
-    if (server.command === undefined) report([...path, "command"], "A new server needs a command.");
+    if (server.command === undefined) report([...path, "command"], t("validation:languageServer.command"));
     if (server.extensions === undefined && server.file_names === undefined) {
-      report([...path, "extensions"], "A new server needs extensions or file_names.");
+      report([...path, "extensions"], t("validation:languageServer.extensions"));
     }
   }
 }
@@ -241,7 +252,7 @@ function profileRules(config: JsonObject, report: Report, others: string[]) {
   if (typeof chosen !== "string") return;
   const name = chosen.trim();
   if (name === "" || name === "none" || profileNames(config).includes(name) || others.includes(name)) return;
-  report(["agent-profile"], `There is no agent profile “${name}”.`);
+  report(["agent-profile"], t("validation:profile", { name }));
 }
 
 const rules = (environment: string[], extensionProfiles: string[]) =>

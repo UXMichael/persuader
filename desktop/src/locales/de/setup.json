@@ -1,0 +1,46 @@
+{
+  "label": "Projekt einrichten",
+  "project": {
+    "title": "Projekt",
+    "heading": "Dieses Repository einrichten",
+    "intro": "Dieses Git-Repository hat noch keine persuader-Konfiguration. Die nächsten Schritte legen eine an. Was Sie offen lassen, folgt Ihrer Benutzerkonfiguration."
+  },
+  "model": {
+    "title": "Modell",
+    "heading": "Modell wählen",
+    "intro": "Welches Modell an diesem Projekt arbeitet und wie es startet."
+  },
+  "changes": {
+    "title": "Änderungen",
+    "heading": "Commits und Tests",
+    "intro": "Was geschieht, nachdem das Modell Dateien geändert hat."
+  },
+  "context": {
+    "title": "Kontext",
+    "heading": "Sprache und Kontext",
+    "intro": "Was das Modell über das Projekt weiß und wie es antwortet."
+  },
+  "review": {
+    "title": "Überblick",
+    "heading": "Prüfen und anlegen",
+    "intro": "Die Datei wird mit diesen Werten angelegt. Sie lassen sich später unter „Einstellungen“ ändern. Zum Teilen committen Sie die Datei."
+  },
+  "folder": "Ordner",
+  "repository": "Git-Repository",
+  "file": "Neue Konfigurationsdatei",
+  "target": {
+    "label": "Die Konfiguration gilt für",
+    "repository": "Gesamtes Repository",
+    "project": "Nur diesen Ordner"
+  },
+  "rest": "Alles andere",
+  "all": "Alle Einstellungen",
+  "inherited": "aus Ihrer Benutzerkonfiguration oder den Standardwerten",
+  "skip": "Einrichtung überspringen",
+  "create": "Projekt anlegen",
+  "noProject": {
+    "title": "Dieser Ordner ist noch kein Projekt",
+    "text": "Er enthält keine .persuader.conf.json und liegt in keinem Git-Repository. Führen Sie im Ordner <code>git init</code> aus und kehren Sie zu diesem Fenster zurück, um ihn einzurichten. Sie können auch ohne Projekt arbeiten; die Änderungen des Modells werden dann nicht committet.",
+    "continue": "Ohne Projekt fortfahren"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "diff": {
+    "newFile": "new file",
+    "tooLarge": "Too many changes to compare.",
+    "unchanged": "No changes in the text.",
+    "changes": "Changes: {{title}}",
+    "commentLine": "Comment on line {{line}}",
+    "commentRemovedLine": "Comment on removed line {{line}}",
+    "commentText": "Comment",
+    "addComment": "Add comment",
+    "cancelComment": "Cancel",
+    "removeComment": "Remove comment"
+  },
+  "errorSummary": {
+    "title_one": "1 field needs attention:",
+    "title_other": "{{count}} fields need attention:",
+    "more": "and {{more}} more"
+  },
+  "errors_one": "{{count}} error",
+  "errors_other": "{{count}} errors",
+  "sidePanel": {
+    "toggle": "Side panel",
+    "expand": "Expand side panel",
+    "collapse": "Collapse side panel"
+  },
+  "todoList": {
+    "pending": "Open",
+    "active": "In progress",
+    "done": "Done",
+    "progress": "{{done}} of {{total}} done"
+  },
+  "typeahead": {
+    "noMatch": "No match",
+    "more": "{{more}} more, type to narrow the list"
+  }
+}

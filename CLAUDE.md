@@ -92,7 +92,7 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       ChatView.tsx (model output is untrusted: no raw HTML, no images, links only in the
                       browser),
                       ModelsView.tsx + library.tsx (page "Models", model of a chat), settings.tsx (the
-                      app's own settings), testing.ts (stand-in for the tests);
+                      app's own settings), i18n.ts + locales/ (languages, texts by area), testing.ts (stand-in for the tests);
                       Setup.tsx (is the folder a project? stepper that creates its config);
                       SidePanel.tsx (tabs: files in the chat, undo, chats), tasks.tsx (tasks that run at the same
                       time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents),
@@ -245,6 +245,9 @@ DEVELOP.md            longer build/run/debug guide for humans
 - **App settings:** only what the terminal has no use for goes into `gui.json`
   (`desktop/src-tauri/src/settings.rs`); everything about the agent stays in the shared config files
   and `models.json`. `models.json` never holds an API key, only the name of its environment variable.
+- **Texts of the desktop app:** never in the code, but in `desktop/src/locales/en/` and `de/` (see "Languages" in
+  `desktop/README.md`). A changed description in the config schema, slash command, ACP mode, answer or
+  extension of the catalog also needs its German text in `locales/de/sources/`; `desktop/src/i18n.test.tsx` checks it.
 - **New model alias/settings:** `crates/persuader-models/src/alias.rs`, `src/llm/models.rs` and the model table in `README.md`.
 - **New slash command:** `src/cli/commands.rs`: the handler and an entry in `COMMANDS` (`/help`,
   completion, ACP), and the README command table. Handlers in `run_command` also run in ACP mode;

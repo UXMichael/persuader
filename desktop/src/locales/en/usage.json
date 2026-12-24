@@ -1,0 +1,80 @@
+{
+  "title": "Usage",
+  "intro": "All requests of the app and the terminal on this computer. Costs are estimated from the prices on the page “Models”.",
+  "unreadable": "Could not read the usage",
+  "empty": "Nothing in this period.",
+  "noRequests": "No requests in this period.",
+  "noCosts": "No costs are known for this period.",
+  "filter": {
+    "period": "Period",
+    "week": "7 days",
+    "month": "30 days",
+    "year": "12 months",
+    "project": "Project",
+    "allProjects": "All projects",
+    "measure": "Measure"
+  },
+  "costs": "Costs",
+  "tokens": "Tokens",
+  "tokensIn": "Tokens in",
+  "tokensOut": "Tokens out",
+  "requests": "Requests",
+  "models": "Models",
+  "model": "Model",
+  "projects": "Projects",
+  "folder": "Folder",
+  "month": "Month",
+  "day": "Day",
+  "chart": {
+    "costs": {
+      "month": "Costs by month",
+      "day": "Costs by day"
+    },
+    "costsInDollars": {
+      "month": "Costs in US dollars by month",
+      "day": "Costs in US dollars by day"
+    },
+    "tokens": {
+      "month": "Tokens by month",
+      "day": "Tokens by day"
+    },
+    "numbers": {
+      "month": "Numbers by month",
+      "day": "Numbers by day"
+    },
+    "usage": {
+      "month": "Usage by month",
+      "day": "Usage by day"
+    }
+  },
+  "requestCount_one": "{{number}} request",
+  "requestCount_other": "{{number}} requests",
+  "withoutPrice": "{{requests}} without a known price",
+  "cached": "{{tokens}} from the cache",
+  "estimated": "{{number}} with estimated tokens",
+  "damaged_one": "{{count}} line of the log could not be read.",
+  "damaged_other": "{{count}} lines of the log could not be read.",
+  "under": "under {{cost}}",
+  "atLeast": "at least {{cost}}",
+  "answer": {
+    "summary": "{{input}} tokens in, {{output}} out",
+    "summaryEstimated": "about {{input}} tokens in, {{output}} out",
+    "session": "Session: {{summary}}",
+    "requests": "{{requests}}, including commit messages, summaries and team members",
+    "in": "In: {{tokens}} tokens, {{cached}} of them from the provider's cache",
+    "out": "Out: {{tokens}} tokens",
+    "estimated_one": "The server did not report the tokens of {{number}} request; they are estimated",
+    "estimated_other": "The server did not report the tokens of {{number}} requests; they are estimated",
+    "costs": "Costs are estimated from the prices on the page “Models”",
+    "unpriced_one": "{{number}} request used a model without a known price. You can enter it on the page “Models”",
+    "unpriced_other": "{{number}} requests used a model without a known price. You can enter it on the page “Models”"
+  },
+  "context": {
+    "label": "Context",
+    "normal": "{{share}}% of {{size}}",
+    "filling": "{{share}}% of {{size}}, filling up",
+    "full": "{{share}}% of {{size}}, almost full",
+    "over": "{{share}}% of {{size}}, over the limit",
+    "hint": "{{used}} of {{size}} tokens of the context window.\nIf it gets full, persuader shortens and summarizes the earlier chat."
+  }
+}

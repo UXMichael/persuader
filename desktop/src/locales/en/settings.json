@@ -1,0 +1,117 @@
+{
+  "nav": "Settings",
+  "searchLabel": "Search settings",
+  "search": "Search",
+  "results": "Search results",
+  "noMatch": "No setting matches “{{query}}”.",
+  "file": {
+    "label": "Config file",
+    "user": "User config",
+    "repository": "Repository config",
+    "project": "Project config",
+    "app": "This app",
+    "unsaved": "{{file}} (unsaved)",
+    "created": "created when you save",
+    "unreadable": "This file cannot be read",
+    "unknown": "This file has unknown settings"
+  },
+  "changes": {
+    "none": "No unsaved changes",
+    "count_one": "{{count}} unsaved change",
+    "count_other": "{{count}} unsaved changes",
+    "discard": "Discard"
+  },
+  "sapPassword": {
+    "set": "The password is only read from the environment variable PERSUADER_SAP_ADT_PASSWORD (currently set for this app).",
+    "notSet": "The password is only read from the environment variable PERSUADER_SAP_ADT_PASSWORD (currently not set for this app)."
+  },
+  "app": {
+    "description": "How the app looks and what it remembers. The terminal does not use these settings.",
+    "error": "The settings of the app could not be read or saved",
+    "appearance": "Appearance",
+    "theme": {
+      "label": "Theme",
+      "system": "Like the system",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "language": {
+      "label": "Language",
+      "hint": "For the texts of this app. The language of the answers is “chat-language” on the page “Conversation”.",
+      "system": "Like the system ({{language}})"
+    },
+    "projects": {
+      "title": "Projects",
+      "subtitle": "Removing one from the list leaves its files alone.",
+      "empty": "Projects you open appear here.",
+      "open": "open"
+    }
+  },
+  "field": {
+    "from": "from {{source}}",
+    "default": "default",
+    "notSet": "not set",
+    "setHere": "set here",
+    "overridden": "overridden by {{source}}",
+    "reset": "Reset",
+    "resetNamed": "Reset {{name}}",
+    "errors_one": "{{count}} error",
+    "errors_other": "{{count}} errors",
+    "allowCommandsShared": "It has no effect in this file, which may come from someone else. Use the user config.",
+    "secretShared": "This file belongs to the project and may be committed. Prefer an environment variable or the user config for secrets.",
+    "secretSet": "set",
+    "example": "e.g. {{value}}",
+    "asInChat": "As in the chat",
+    "on": "on",
+    "off": "off",
+    "unset": "Not set",
+    "unsetWith": "Not set ({{value}})",
+    "invalid": "{{value}} (invalid)",
+    "noEffect": "{{value}} (no effect here)",
+    "custom": "Custom",
+    "listHint": "One entry per line"
+  },
+  "entry": {
+    "name": "name",
+    "new": "New name",
+    "exists": "{{name}} already exists.",
+    "override": "Override",
+    "overrideNamed": "Override {{name}}",
+    "inherited": "{{total}} from {{source}}",
+    "numbered": "Entry {{number}}",
+    "removeNumbered": "Remove entry {{number}}",
+    "add": "Add entry"
+  },
+  "rule": {
+    "label": "Tools",
+    "always": "Always run",
+    "ask": "Ask",
+    "never": "Never allow",
+    "withoutProfile": "As without the profile",
+    "stricter": "also in {{source}}, the stricter rule counts",
+    "other": "Other tool, e.g. server/*"
+  },
+  "model": {
+    "provider": "provider",
+    "providerHint": "Who runs the model: your own entries in providers below, or a provider built into liter-llm.",
+    "modelHint": "The model of this provider. Without a provider: a full id (provider/model) or one of persuader's aliases, such as sonnet.",
+    "option": "the model option",
+    "custom": "custom",
+    "needsPrefixes": "needs model_prefixes",
+    "searchProviders": "Search providers",
+    "searchModels": "Search models",
+    "default": "Default model",
+    "name": "Model name",
+    "providersFailed": "The built-in providers could not be read: {{reason}}",
+    "askFirst": "This project names the server {{server}}. Asking it for its models sends it your API key, if you have one.",
+    "loading": "Loading the models…",
+    "failed": "The models could not be loaded, type the name. {{reason}}",
+    "noList": "This provider has no list of models, type the name.",
+    "missing": "{{name}} is not among the {{total}} models.",
+    "missingFrom": "{{name}} is not among the {{total}} models from {{server}}.",
+    "listed": "{{total}} models",
+    "listedFrom": "{{total}} models from {{server}}",
+    "load": "Load models",
+    "reload": "Reload models"
+  }
+}

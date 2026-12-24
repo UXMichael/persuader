@@ -3,6 +3,7 @@ import {
   Button,
   ErrorSummary,
   Input,
+  LabelsProvider,
   NavBar,
   Notice,
   Panel,
@@ -33,6 +34,7 @@ import {
 import {
   describe,
   diff,
+  englishDescription,
   isObject,
   merge,
   normalize,
@@ -42,6 +44,7 @@ import {
 } from "./config";
 import { Field, Form, Problems, Property, type FieldProblem } from "./fields";
 import { extensionProfiles, ExtensionsView, useExtensions, waitingCount } from "./ExtensionsView";
+import { componentLabels, useTexts } from "./i18n";
 import { useLibrary, type LibraryState } from "./library";
 import { ModelsView } from "./ModelsView";
 import { addressesOf } from "./providers";
@@ -53,10 +56,9 @@ import {
   createTask,
   folderOf,
   folderName,
-  NEW,
+  newReport,
   NewTask,
   stateOf,
-  STOP_FIRST,
   TaskView,
   type Report,
   type Task,
@@ -64,11 +66,6 @@ import {
 import { UsageView } from "./UsageView";
 import { isWithin, problemsOf, profileNames, sameProblem, type Problem } from "./validation";
 
-const LABELS: Record<LayerId, string> = {
-  user: "User config",
-  repository: "Repository config",
-  project: "Project config",
-};
 type View = "chat" | "knowledge" | "models" | "extensions" | "usage" | "settings";
 /** They work without a project. */
 const GLOBAL: View[] = ["models", "extensions", "usage"];
@@ -86,6 +83,7 @@ export function App() {
 }
 
 function Window({ loaded }: { loaded: LoadedSettings }) {
+  const t = useTexts();
   const app = useSettingsState(loaded);
   const { settings, change } = app;
   const library = useLibrary();
@@ -98,7 +96,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   /** Where the task in front works: the project or its worktree. */
   const folder = active && folderOf(active);
   const [reports, setReports] = useState<Record<string, Report>>({});
-  const reportOf = (task: Task) => reports[task.id] ?? NEW;
+  const reportOf = (task: Task) => reports[task.id] ?? newReport();
   /** Tasks that were completed out of sight. */
   const [finished, setFinished] = useState<ReadonlySet<string>>(new Set());
   /** The project a new task is described for. */
@@ -164,7 +162,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
       setError(null);
       return true;
     } catch (reason) {
-      setError({ title: "Could not read the config", text: String(reason) });
+      setError({ title: t("app:error.readConfig"), text: String(reason) });
       return false;
     }
   }, []);
@@ -342,7 +340,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
       configChanged(layer.id);
       setError(null);
     } catch (reason) {
-      setError({ title: "Could not save the config", text: String(reason) });
+      setError({ title: t("app:error.saveConfig"), text: String(reason) });
     } finally {
       setSaving(false);
     }
@@ -374,7 +372,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
       configChanged(target);
       setError(null);
     } catch (reason) {
-      setError({ title: "Could not set up the project", text: String(reason) });
+      setError({ title: t("app:error.setUp"), text: String(reason) });
     } finally {
       setSaving(false);
     }
@@ -423,13 +421,17 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   const taskList = (
     <SidePanel
       side="left"
-      title="Tasks"
-      labels={{ toggle: "Task list", expand: "Expand task list", collapse: "Collapse task list" }}
+      title={t("tasks:list.title")}
+      labels={{
+        toggle: t("tasks:list.toggle"),
+        expand: t("tasks:list.expand"),
+        collapse: t("tasks:list.collapse"),
+      }}
       collapsed={settings.taskListCollapsed}
       onToggle={() => void change({ kind: "collapseTaskList", on: !settings.taskListCollapsed })}
     >
       <TaskList
-        label="Tasks"
+        label={t("tasks:list.title")}
         value={describing === null ? activeId : null}
         onChange={(id) => {
           const task = tasks.find((other) => other.id === id);
@@ -446,10 +448,10 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
               <Button
                 small
                 variant="ghost"
-                aria-label={`New task in ${folderName(path)}`}
+                aria-label={t("tasks:list.newIn", { project: folderName(path) })}
                 onClick={() => setDescribing(path)}
               >
-                New task
+                {t("tasks:list.new")}
               </Button>
             ),
             items: own.map((task) => {
@@ -457,15 +459,15 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
               return {
                 value: task.id,
                 label: title,
-                detail: task.worktree ? (task.worktree.branch ?? "no branch") : undefined,
+                detail: task.worktree ? (task.worktree.branch ?? t("tasks:list.noBranch")) : undefined,
                 state: stateOf(reportOf(task), finished.has(task.id)),
                 // One chat in the project folder stays.
                 actions: task.worktree ? (
                   <Button
                     small
                     variant="ghost"
-                    aria-label={`Delete ${title}`}
-                    title={reportOf(task).busy ? STOP_FIRST : "Delete this task and its worktree, after a question"}
+                    aria-label={t("deleteNamed", { name: title })}
+                    title={reportOf(task).busy ? t("tasks:stopFirst") : t("tasks:list.deleteHint")}
                     disabled={reportOf(task).busy}
                     onClick={() => void deleteTask(task)}
                   >
@@ -475,8 +477,8 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
                   <Button
                     small
                     variant="ghost"
-                    aria-label={`Close ${title}`}
-                    title="Close this task. Its chat stays under “Chats”."
+                    aria-label={t("tasks:list.close", { title })}
+                    title={t("tasks:list.closeHint")}
                     onClick={() => void closeTask(task)}
                   >
                     <CloseIcon />
@@ -492,6 +494,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
 
   return (
     <SettingsProvider value={app}>
+    <LabelsProvider value={componentLabels()}>
     <div className="app g-root">
       <NavBar
         brand={
@@ -500,23 +503,25 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
             persuader
           </>
         }
-        label="Main"
+        label={t("app:nav.label")}
         items={
           !settingUp
             ? [
                 ...(project
                   ? [
-                      { value: "chat" as const, label: "Chat" },
-                      { value: "knowledge" as const, label: "Knowledge" },
+                      { value: "chat" as const, label: t("app:nav.chat") },
+                      { value: "knowledge" as const, label: t("app:nav.knowledge") },
                     ]
                   : []),
-                { value: "models", label: "Models" },
+                { value: "models", label: t("app:nav.models") },
                 {
                   value: "extensions",
-                  label: waitingCount(extensions) > 0 ? `Extensions (${waitingCount(extensions)} new)` : "Extensions",
+                  label: waitingCount(extensions) > 0
+                      ? t("app:nav.extensionsNew", { count: waitingCount(extensions) })
+                      : t("app:nav.extensions"),
                 },
-                { value: "usage", label: "Usage" },
-                { value: "settings", label: `Settings${dirty ? " (unsaved)" : ""}` },
+                { value: "usage", label: t("app:nav.usage") },
+                { value: "settings", label: dirty ? t("app:nav.settingsUnsaved") : t("app:nav.settings") },
               ]
             : []
         }
@@ -536,29 +541,29 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
                 void showTask(waiting);
               }}
             >
-              Review tool call in another task
+              {t("app:reviewElsewhere")}
             </Button>
           )}
           <span className="project-path" title={project ?? undefined}>
-            {project ? <bdi>{project}</bdi> : "No project open"}
+            {project ? <bdi>{project}</bdi> : t("app:project.none")}
           </span>
-          {state === "configured" && <Badge tone="ok">Project</Badge>}
-          {state === "repository" && <Badge tone="warn">Not set up</Badge>}
-          {state === "folder" && <Badge>No Git repository</Badge>}
+          {state === "configured" && <Badge tone="ok">{t("app:project.configured")}</Badge>}
+          {state === "repository" && <Badge tone="warn">{t("app:project.notSetUp")}</Badge>}
+          {state === "folder" && <Badge>{t("app:project.noRepository")}</Badge>}
           {state === "repository" && !settingUp && (
             <Button small onClick={startSetup}>
-              Set up project
+              {t("app:project.setUp")}
             </Button>
           )}
           <Button small onClick={async () => {
             const chosen = await chooseFolder();
             if (chosen) await openProject(chosen);
           }}>
-            Open project
+            {t("app:project.open")}
           </Button>
           {project && (
             <Button small variant="ghost" onClick={() => void closeProject(project)}>
-              Close project
+              {t("app:project.close")}
             </Button>
           )}
         </div>
@@ -621,13 +626,14 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
       {configuring && (
         <div className="layers">
           <Segment
-            label="Config file"
+            label={t("settings:file.label")}
             options={[
-              ...layers.map((other) => ({
-                value: other.id,
-                label: `${LABELS[other.id]}${changesOf(other, drafts).length > 0 ? " (unsaved)" : ""}`,
-              })),
-              { value: "app" as const, label: "This app" },
+              ...layers.map((other) => {
+                const file = t(`settings:file.${other.id}`);
+                const unsaved = changesOf(other, drafts).length > 0;
+                return { value: other.id, label: unsaved ? t("settings:file.unsaved", { file }) : file };
+              }),
+              { value: "app" as const, label: t("settings:file.app") },
             ]}
             value={layer?.id ?? layerId}
             onChange={setLayerId}
@@ -642,7 +648,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
               <bdi>{app.path}</bdi>
             </span>
           )}
-          {layer && !layer.exists && <span className="origin new-file">created when you save</span>}
+          {layer && !layer.exists && <span className="origin new-file">{t("settings:file.created")}</span>}
         </div>
       )}
       {configuring && layer && snapshot && (
@@ -682,6 +688,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
       </div>
       </div>
     </div>
+    </LabelsProvider>
     </SettingsProvider>
   );
 }
@@ -707,6 +714,7 @@ function Editor(props: {
   onSave: () => void;
   onDiscard: () => void;
 }) {
+  const t = useTexts();
   const { snapshot, index, drafts, query, invalid, changeCount, reportInvalid } = props;
   // After an attempt to save, empty fields that need a value are marked, too.
   const [attempted, setAttempted] = useState(false);
@@ -742,14 +750,14 @@ function Editor(props: {
   const unknown = loud.filter((problem) => problem.path === "");
 
   const sources = (key: string, from: Layer[]) =>
-    from.map((other) => ({ label: LABELS[other.id], value: draftOf(other, drafts)[key] }));
+    from.map((other) => ({ label: t(`settings:file.${other.id}`), value: draftOf(other, drafts)[key] }));
 
   // Without any `model`, llm.model names the model.
   const llm = merge(below, draft) as JsonObject;
   const llmModel = { label: "llm.model", value: isObject(llm.llm) ? llm.llm.model : undefined };
 
   const page = pages.find(({ id }) => id === props.page) ?? pages[0]!;
-  const parts = useMemo(() => (query === "" ? page.parts : matching(query)), [query, page]);
+  const parts = useMemo(() => (query === "" ? page.parts : matching(query)), [query, page, t]);
   const shown = parts.flatMap(({ keys }) => keys);
   // Objects that are spread over pages have no field that shows their own problems.
   const spread = [...new Set(shown.map(splitKey).flatMap(([top, name]) => (name ? [top] : [])))];
@@ -832,20 +840,20 @@ function Editor(props: {
   return (
     <>
       <div className="settings">
-        <nav aria-label="Settings">
+        <nav aria-label={t("settings:nav")}>
           <Input
             small
             type="search"
-            aria-label="Search settings"
-            placeholder="Search"
+            aria-label={t("settings:searchLabel")}
+            placeholder={t("settings:search")}
             value={query}
             onChange={(event) => props.onQuery(event.target.value)}
           />
           <SideNav
             items={pages.map(({ id, title, group }) => ({
               value: id,
-              label: title,
-              group,
+              label: t(`pages:${title}`),
+              group: t(`pages:${group}`),
               errors: paths.filter((path) => pageOf(path)?.id === id).length,
             }))}
             value={query === "" ? page.id : null}
@@ -856,15 +864,15 @@ function Editor(props: {
           />
         </nav>
         <main key={query === "" ? page.id : "search"}>
-          <h2 className="title-2">{query === "" ? page.title : "Search results"}</h2>
-          {query === "" && <p className="page-description">{page.description}</p>}
+          <h2 className="title-2">{query === "" ? t(`pages:${page.title}`) : t("settings:results")}</h2>
+          {query === "" && <p className="page-description">{t(`pages:${page.description}`)}</p>}
           {layer.error && (
-            <Notice kind="danger" title="This file cannot be read">
+            <Notice kind="danger" title={t("settings:file.unreadable")}>
               {layer.error}
             </Notice>
           )}
           {unknown.length > 0 && (
-            <Notice kind="danger" title="This file has unknown settings">
+            <Notice kind="danger" title={t("settings:file.unknown")}>
               {unknown.map(({ message }) => message).join(" ")}
             </Notice>
           )}
@@ -877,23 +885,22 @@ function Editor(props: {
                 <Panel
                   small
                   key={part.title ?? part.keys[0]}
-                  title={part.title}
-                  subtitle={part.description}
+                  title={part.title && t(`pages:${part.title}`)}
+                  subtitle={part.description && t(`pages:${part.description}`)}
                 >
                   {part.keys.map((key) => field(key))}
                 </Panel>
               ))}
               {shown.some((key) => splitKey(key)[0] === "sap_adt") && (
                 <p className="description">
-                  The password is only read from the environment variable PERSUADER_SAP_ADT_PASSWORD
-                  (currently{" "}
-                  {snapshot.environment.includes("PERSUADER_SAP_ADT_PASSWORD") ? "set" : "not set"}{" "}
-                  for this app).
+                  {snapshot.environment.includes("PERSUADER_SAP_ADT_PASSWORD")
+                    ? t("settings:sapPassword.set")
+                    : t("settings:sapPassword.notSet")}
                 </p>
               )}
             </fieldset>
           </Form.Provider>
-          {shown.length === 0 && <p>No setting matches “{query}”.</p>}
+          {shown.length === 0 && <p>{t("settings:noMatch", { query })}</p>}
         </main>
       </div>
       <footer>
@@ -902,14 +909,14 @@ function Editor(props: {
         </div>
         <span>
           {changeCount === 0
-            ? "No unsaved changes"
-            : `${changeCount} unsaved ${changeCount === 1 ? "change" : "changes"}`}
+            ? t("settings:changes.none")
+            : t("settings:changes.count", { count: changeCount })}
         </span>
         <Button
           disabled={(changeCount === 0 && Object.keys(invalid).length === 0) || props.saving}
           onClick={props.onDiscard}
         >
-          Discard
+          {t("settings:changes.discard")}
         </Button>
         <Button
           variant="primary"
@@ -918,7 +925,7 @@ function Editor(props: {
           }
           onClick={save}
         >
-          Save
+          {t("save")}
         </Button>
       </footer>
     </>
@@ -942,7 +949,7 @@ function showField(path: string) {
   control?.focus({ preventScroll: true });
 }
 
-/** The settings that match the search, by page. */
+/** The settings that match the search, by page. The config files and docs are English, so that finds them, too. */
 function matching(query: string): Part[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return pages
@@ -951,7 +958,8 @@ function matching(query: string): Part[] {
       keys: parts
         .flatMap(({ keys }) => keys)
         .filter((key) => {
-          const text = `${key} ${describe(nodeOf(key))}`.toLowerCase();
+          const node = nodeOf(key);
+          const text = `${key} ${describe(node)} ${englishDescription(node)}`.toLowerCase();
           return words.every((word) => text.includes(word));
         }),
     }))

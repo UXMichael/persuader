@@ -1,0 +1,28 @@
+{
+  "nav": {
+    "label": "Main",
+    "chat": "Chat",
+    "knowledge": "Knowledge",
+    "models": "Models",
+    "extensions": "Extensions",
+    "extensionsNew": "Extensions ({{count}} new)",
+    "usage": "Usage",
+    "settings": "Settings",
+    "settingsUnsaved": "Settings (unsaved)"
+  },
+  "project": {
+    "none": "No project open",
+    "configured": "Project",
+    "notSetUp": "Not set up",
+    "noRepository": "No Git repository",
+    "setUp": "Set up project",
+    "open": "Open project",
+    "close": "Close project"
+  },
+  "reviewElsewhere": "Review tool call in another task",
+  "error": {
+    "readConfig": "Could not read the config",
+    "saveConfig": "Could not save the config",
+    "setUp": "Could not set up the project"
+  }
+}

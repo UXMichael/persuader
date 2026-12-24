@@ -1,0 +1,89 @@
+{
+  "conversation": "Conversation",
+  "you": "You",
+  "thoughts": "Thoughts",
+  "image": "[image: {{name}}]",
+  "tool": {
+    "arguments": "Arguments",
+    "output": "Output",
+    "status": {
+      "running": "running",
+      "done": "done",
+      "failed": "failed"
+    }
+  },
+  "approval": {
+    "label": "Approval needed",
+    "runCommand": "Run this command?",
+    "kind": {
+      "edit": "Edit",
+      "command": "Command",
+      "web": "Web",
+      "privateFile": "Private file",
+      "tool": "Tool",
+      "new": "New"
+    },
+    "alwaysLasting": "“{{option}}” also holds for later chats, until something about it changes.",
+    "alwaysEdits": "“{{option}}” covers every later edit by a tool until the agent stops, except of private files and of files that steer the agent.",
+    "alwaysTool": "“{{option}}” covers every later “{{tool}}”, with any arguments, until the agent stops.",
+    "reject": "Reject",
+    "addRule": "Add a rule…",
+    "addRuleHint": "Opens the settings with a rule that allows this from the next start of the agent on",
+    "details": "Details",
+    "command": "Command",
+    "arguments": "Arguments"
+  },
+  "task": {
+    "title": "Task",
+    "earlierChats": "It has earlier chats: open one under “Chats” to go on there.",
+    "startOrWrite": "Start it, or write to the agent first.",
+    "starting": "Starting the agent",
+    "start": "Start implementation"
+  },
+  "empty": {
+    "ready": "Describe a change or ask about the code.",
+    "stopped": "Start the agent to chat about this project."
+  },
+  "waiting": "Waiting for your decision",
+  "thinking": "Thinking",
+  "steps": {
+    "title": "Steps",
+    "open_one": "The agent has stopped with {{count}} step open.",
+    "open_other": "The agent has stopped with {{count}} steps open.",
+    "continue": "Continue",
+    "continueMessage": "Continue with the open steps."
+  },
+  "composer": {
+    "commands": "Commands",
+    "label": "Message",
+    "placeholder": "Message (Enter sends, Shift+Enter starts a new line)",
+    "placeholderCommands": "Message (Enter sends, Shift+Enter starts a new line, / shows the commands)",
+    "profile": "Profile",
+    "mode": "Mode",
+    "model": "Model",
+    "stop": "Stop",
+    "send": "Send"
+  },
+  "model": {
+    "inUse": "In use",
+    "favorite": "Favorite",
+    "setHere": "Set here"
+  },
+  "review": {
+    "label": "Comments on changes",
+    "pending_one": "1 comment goes with your next message.",
+    "pending_other": "{{count}} comments go with your next message.",
+    "line": "{{file}}, line {{line}}",
+    "removedLine": "{{file}}, removed line {{line}}",
+    "remove": "Remove comment on {{place}}"
+  },
+  "terminal": {
+    "title": "Terminal",
+    "openHint": "A terminal in {{folder}}",
+    "height": "Height of the terminal",
+    "ended": "The shell has ended (exit code {{code}}).",
+    "restart": "Start again",
+    "hideHint": "What runs in it goes on",
+    "closeHint": "Ends what runs in it"
+  }
+}

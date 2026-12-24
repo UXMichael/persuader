@@ -1,0 +1,89 @@
+{
+  "conversation": "Unterhaltung",
+  "you": "Sie",
+  "thoughts": "Gedanken",
+  "image": "[Bild: {{name}}]",
+  "tool": {
+    "arguments": "Argumente",
+    "output": "Ausgabe",
+    "status": {
+      "running": "läuft",
+      "done": "fertig",
+      "failed": "fehlgeschlagen"
+    }
+  },
+  "approval": {
+    "label": "Freigabe erforderlich",
+    "runCommand": "Diesen Befehl ausführen?",
+    "kind": {
+      "edit": "Änderung",
+      "command": "Befehl",
+      "web": "Web",
+      "privateFile": "Private Datei",
+      "tool": "Werkzeug",
+      "new": "Neu"
+    },
+    "alwaysLasting": "„{{option}}“ gilt auch für spätere Chats, bis sich daran etwas ändert.",
+    "alwaysEdits": "„{{option}}“ gilt für jede weitere Änderung durch ein Werkzeug, bis der Agent stoppt. Ausgenommen sind private Dateien und Dateien, die den Agenten steuern.",
+    "alwaysTool": "„{{option}}“ gilt für jeden weiteren Aufruf „{{tool}}“ mit beliebigen Argumenten, bis der Agent stoppt.",
+    "reject": "Ablehnen",
+    "addRule": "Regel hinzufügen…",
+    "addRuleHint": "Öffnet die Einstellungen mit einer Regel, die dies ab dem nächsten Start des Agenten erlaubt",
+    "details": "Details",
+    "command": "Befehl",
+    "arguments": "Argumente"
+  },
+  "task": {
+    "title": "Aufgabe",
+    "earlierChats": "Es gibt frühere Chats: Unter „Chats“ lässt sich einer öffnen und fortsetzen.",
+    "startOrWrite": "Starten Sie die Aufgabe oder schreiben Sie dem Agenten zuerst.",
+    "starting": "Agent startet",
+    "start": "Umsetzung starten"
+  },
+  "empty": {
+    "ready": "Beschreiben Sie eine Änderung oder stellen Sie eine Frage zum Code.",
+    "stopped": "Starten Sie den Agenten, um über dieses Projekt zu chatten."
+  },
+  "waiting": "Wartet auf Ihre Entscheidung",
+  "thinking": "Denkt nach",
+  "steps": {
+    "title": "Schritte",
+    "open_one": "Der Agent hat angehalten, {{count}} Schritt ist noch offen.",
+    "open_other": "Der Agent hat angehalten, {{count}} Schritte sind noch offen.",
+    "continue": "Fortfahren",
+    "continueMessage": "Fahre mit den offenen Schritten fort."
+  },
+  "composer": {
+    "commands": "Befehle",
+    "label": "Nachricht",
+    "placeholder": "Nachricht (Enter sendet, Umschalt+Enter beginnt eine neue Zeile)",
+    "placeholderCommands": "Nachricht (Enter sendet, Umschalt+Enter beginnt eine neue Zeile, / zeigt die Befehle)",
+    "profile": "Profil",
+    "mode": "Modus",
+    "model": "Modell",
+    "stop": "Stopp",
+    "send": "Senden"
+  },
+  "model": {
+    "inUse": "In Verwendung",
+    "favorite": "Favorit",
+    "setHere": "Hier gesetzt"
+  },
+  "review": {
+    "label": "Kommentare zu Änderungen",
+    "pending_one": "1 Kommentar geht mit Ihrer nächsten Nachricht mit.",
+    "pending_other": "{{count}} Kommentare gehen mit Ihrer nächsten Nachricht mit.",
+    "line": "{{file}}, Zeile {{line}}",
+    "removedLine": "{{file}}, entfernte Zeile {{line}}",
+    "remove": "Kommentar zu {{place}} entfernen"
+  },
+  "terminal": {
+    "title": "Terminal",
+    "openHint": "Ein Terminal in {{folder}}",
+    "height": "Höhe des Terminals",
+    "ended": "Die Shell wurde beendet (Exit-Code {{code}}).",
+    "restart": "Neu starten",
+    "hideHint": "Was darin läuft, läuft weiter",
+    "closeHint": "Beendet, was darin läuft"
+  }
+}

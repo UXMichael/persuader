@@ -27,6 +27,8 @@ export function startWith(start: Partial<api.Settings> = {}) {
     const next: Partial<api.Settings> =
       change.kind === "theme"
         ? { theme: change.theme }
+        : change.kind === "language"
+          ? { language: change.language }
         : change.kind === "openProject"
           ? {
               project: change.path,

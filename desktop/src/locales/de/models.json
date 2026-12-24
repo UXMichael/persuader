@@ -1,0 +1,73 @@
+{
+  "library": "Modellbibliothek",
+  "all": "Alle Modelle",
+  "favorites": "Favoriten",
+  "providers": "Anbieter",
+  "profiles": "Profile",
+  "addProfile": "Profil hinzufügen",
+  "unreadable": "Die Modellbibliothek konnte nicht gelesen werden",
+  "table": {
+    "label": "Modelle",
+    "favorite": "Favorit",
+    "favoriteNamed": "{{name}} als Favorit",
+    "model": "Modell",
+    "context": "Kontext",
+    "maxOutput": "Max. Ausgabe",
+    "inputPrice": "Eingabe $/Mio.",
+    "outputPrice": "Ausgabe $/Mio.",
+    "actions": "Aktionen",
+    "ownValues": "eigene Werte",
+    "hidden": "ausgeblendet",
+    "units": "Kontext und Ausgabe in Tokens, Preise in USD pro Million Tokens.",
+    "more": "{{more}} weitere, per Suche eingrenzen",
+    "loading": "Modelle werden geladen…",
+    "noFavorites": "Markieren Sie Modelle mit dem Stern. Sie stehen bei der Modellauswahl im Chat an erster Stelle.",
+    "noSources": "Fügen Sie ein Profil hinzu, um die Modelle eines Anbieters zu sehen.",
+    "noMatch": "Kein Modell passt."
+  },
+  "search": "Modelle suchen",
+  "showHidden": "Ausgeblendete anzeigen ({{hidden}})",
+  "addModel": "Modell hinzufügen",
+  "listMissing": "{{name}}: Die Modellliste fehlt",
+  "source": {
+    "claudeCli": "Ihr Claude-Abonnement, ohne API-Schlüssel",
+    "keyFrom": "API-Schlüssel aus {{variable}}",
+    "fromConfig": "{{facts}}. Stammt aus Ihrer Benutzerkonfiguration, siehe Einstellungen.",
+    "edit": "Profil bearbeiten",
+    "delete": "Profil löschen",
+    "keyMissing": "Die Umgebungsvariable {{variable}} ist nicht gesetzt",
+    "keyMissingHint": "Weisen Sie ihr den API-Schlüssel zu und starten Sie die App neu."
+  },
+  "form": {
+    "failed": "Speichern fehlgeschlagen",
+    "wholeNumber": "Geben Sie eine ganze Zahl ein.",
+    "number": "Geben Sie eine Zahl ein."
+  },
+  "profile": {
+    "subtitle": "Ein Anbieter mit eigenem Konto oder Server. Auch im Terminal verwendbar.",
+    "provider": "Anbieter",
+    "providerHint": "Für einen Server mit OpenAI-kompatibler API wählen Sie OpenAI und geben seine Adresse ein.",
+    "searchProviders": "Anbieter suchen",
+    "id": "ID",
+    "idFixed": "Die ID lässt sich nicht ändern, weil die Namen der Modelle damit beginnen.",
+    "idHint": "Die Namen der Modelle beginnen damit: {{example}}",
+    "name": "Name (optional)",
+    "nameExample": "OpenAI im Büro",
+    "address": "Adresse (optional)",
+    "addressHint": "Nur für einen eigenen Server oder Proxy, sonst gilt die Adresse des Anbieters.",
+    "key": "Umgebungsvariable mit dem API-Schlüssel (optional)",
+    "keyHint": "Ihr Name, nicht der Schlüssel. Ohne Angabe gilt die übliche Variable des Anbieters, aber nie für eine eigene Adresse."
+  },
+  "model": {
+    "contextWindow": "Kontextfenster (Tokens)",
+    "maxOutput": "Max. Ausgabe (Tokens)",
+    "inputPrice": "Eingabepreis (USD pro Million Tokens)",
+    "outputPrice": "Ausgabepreis (USD pro Million Tokens)",
+    "editHint": "Ihre Werte haben Vorrang vor den bekannten. Bei leeren Feldern gelten die bekannten.",
+    "addHint": "Für Modelle, die in der Liste von {{source}} fehlen.",
+    "reset": "Eigene Werte entfernen",
+    "name": "Modell",
+    "nameHint": "Wie es beim Anbieter heißt.",
+    "unknown": "unbekannt"
+  }
+}

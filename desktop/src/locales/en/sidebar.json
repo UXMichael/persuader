@@ -1,0 +1,48 @@
+{
+  "title": "Project",
+  "tab": {
+    "files": "Files",
+    "changes": "Changes",
+    "chats": "Chats"
+  },
+  "files": {
+    "tooOld": "persuader {{version}} cannot manage them here. Install a newer version.",
+    "empty": "None yet. The model edits best what it sees in full.",
+    "total": "About {{tokens}} tokens per request.",
+    "busy": "They can be changed after this answer.",
+    "add": "Add files",
+    "notReadable": "not readable",
+    "tokens": "{{tokens}} tokens",
+    "readOnly": "Read-only",
+    "readOnlyNamed": "{{name}} is read-only"
+  },
+  "picker": {
+    "label": "Project files",
+    "noMatch": "No matching file.",
+    "limited": "First {{shown}} of {{total}} files. Enter adds the first match.",
+    "enter": "Enter adds the first match.",
+    "placeholder": "Part of the path",
+    "matches": "Matching files",
+    "addNamed": "Add {{name}}",
+    "browse": "Browse…"
+  },
+  "changes": {
+    "empty": "No change of this session to undo.",
+    "last_one": "The last change, in 1 file.",
+    "last_other": "The last change, in {{count}} files.",
+    "undo": "Undo change",
+    "undoHint": "Restores the files and removes the commit",
+    "busy": "It can be undone after this answer."
+  },
+  "chats": {
+    "empty": "Earlier chats of this project appear here.",
+    "open": "Open one to continue it.",
+    "busy": "That is possible after this answer.",
+    "untitled": "Untitled chat",
+    "elsewhere": "Open in another task",
+    "delete": "Delete chat {{name}}",
+    "new": "New chat",
+    "fewer": "Show fewer",
+    "all": "Show all {{total}}"
+  }
+}

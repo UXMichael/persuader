@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { visible } from "./chat";
 import { ChatView } from "./ChatView";
+import { t, useTexts } from "./i18n";
 import { KnowledgeView } from "./KnowledgeView";
 import type { LibraryState } from "./library";
 import type { ShowChat } from "./SidePanel";
@@ -59,22 +60,22 @@ export interface Report {
   session: string | null;
 }
 
-export const NEW: Report = {
+export const newReport = (): Report => ({
   state: "stopped",
   busy: false,
   waiting: false,
-  title: "New chat",
+  title: t("tasks:list.untitled"),
   session: null,
-};
+});
 
 /** `finished`: its last answer was completed while another task was in front. */
 export function stateOf({ state, busy, waiting }: Report, finished: boolean): TaskState {
-  if (state === "failed") return { label: "Failed", tone: "danger" };
-  if (waiting) return { label: "Needs a decision", tone: "warn" };
-  if (state === "starting") return { label: "Starting", tone: "info" };
-  if (busy) return { label: "Working", tone: "info" };
-  if (finished) return { label: "Done", tone: "ok" };
-  return { label: state === "ready" ? "Ready" : "Stopped" };
+  if (state === "failed") return { label: t("tasks:state.failed"), tone: "danger" };
+  if (waiting) return { label: t("tasks:state.waiting"), tone: "warn" };
+  if (state === "starting") return { label: t("tasks:state.starting"), tone: "info" };
+  if (busy) return { label: t("tasks:state.working"), tone: "info" };
+  if (finished) return { label: t("tasks:state.done"), tone: "ok" };
+  return { label: state === "ready" ? t("tasks:state.ready") : t("tasks:state.stopped") };
 }
 
 export function CloseIcon() {
@@ -90,7 +91,7 @@ function titleOf({ items }: Agent, prompt: string | null): string {
   const first = items.find((item) => item.kind === "user" && !item.text.startsWith("/"));
   const text = first?.kind === "user" ? first.text : (prompt ?? "");
   const line = text.trim().split("\n")[0]!;
-  return line === "" ? NEW.title : visible(line.slice(0, 80));
+  return line === "" ? t("tasks:list.untitled") : visible(line.slice(0, 80));
 }
 
 /** One task with its agent. It stays mounted while others are in front, so its work goes on. */
@@ -114,6 +115,7 @@ export function TaskView(props: {
   onRemoving: () => void;
   onRemoved: () => void;
 }) {
+  const t = useTexts();
   const { task, active, area, library, revision, onReport } = props;
   const folder = folderOf(task);
   const agent = useAgent(task.id, revision);
@@ -155,10 +157,10 @@ export function TaskView(props: {
                 small
                 variant="ghost"
                 aria-pressed={terminal === "open"}
-                title={`A terminal in ${folder}`}
+                title={t("chat:terminal.openHint", { folder })}
                 onClick={() => setTerminal(terminal === "open" ? "hidden" : "open")}
               >
-                Terminal
+                {t("chat:terminal.title")}
               </Button>
             )
           }
@@ -203,17 +205,12 @@ export function TaskView(props: {
   );
 }
 
-/** Why a task cannot be deleted now. */
-export const STOP_FIRST = "The agent is working. Stop it first.";
-
-const amount = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-
 /** Files named in a question. */
 const NAMED = 8;
 
 function listOf(files: string[], count: number) {
   const named = files.slice(0, NAMED).map((file) => `• ${visible(file)}`);
-  return [...named, ...(count > named.length ? [`and ${count - named.length} more`] : [])].join("\n");
+  return [...named, ...(count > named.length ? [t("tasks:removal.more", { more: count - named.length })] : [])].join("\n");
 }
 
 /** What removing the worktree does, and whether something is lost. */
@@ -222,13 +219,17 @@ export function removal(state: WorktreeState): { text: string; loses: boolean } 
   const loses = fileCount > 0 || looseCommits > 0;
   const parts = [
     fileCount > 0 &&
-      `${amount(fileCount, "file")} with changes that are not committed will be lost:\n${listOf(files, fileCount)}`,
-    looseCommits > 0 && `${amount(looseCommits, "commit")} on no branch will be lost.`,
-    !loses && "Everything in the worktree is committed.",
+      t("tasks:removal.uncommitted", { count: fileCount, files: listOf(files, fileCount) }),
+    looseCommits > 0 && t("tasks:removal.loose", { count: looseCommits }),
+    !loses && t("tasks:removal.clean"),
     branch !== null &&
       commits > 0 &&
-      `The branch ${branch} stays, with ${amount(commits, "commit")} that ${target ?? "the project folder"} does not have.`,
-    ignoredCount > 0 && `Files that Git ignores are deleted, too:\n${listOf(ignored, ignoredCount)}`,
+      t("tasks:removal.branch", {
+        branch,
+        count: commits,
+        target: target ?? t("tasks:removal.projectFolder"),
+      }),
+    ignoredCount > 0 && t("tasks:removal.ignored", { files: listOf(ignored, ignoredCount) }),
   ];
   return { text: parts.filter(Boolean).join("\n\n"), loses };
 }
@@ -248,6 +249,7 @@ function WorktreeBar(props: {
   onRemoving: () => void;
   onRemoved: () => void;
 }) {
+  const t = useTexts();
   const { project, worktree, agent, active, projectBusy, hidden, terminal, removing, onRemoving, onRemoved } = props;
   const { path } = worktree;
   const [state, setState] = useState<WorktreeState | null>(null);
@@ -293,7 +295,7 @@ function WorktreeBar(props: {
   const merge = () =>
     run(async () => {
       const merged = await mergeWorktree(project, path);
-      setResult({ text: `Merged ${amount(merged, "commit")} into ${state?.target}.`, error: false });
+      setResult({ text: t("tasks:worktree.merged", { count: merged, target: state?.target }), error: false });
       await refresh();
     });
 
@@ -302,7 +304,7 @@ function WorktreeBar(props: {
       // What the question says is what may be deleted, see `token`.
       const seen = await worktreeState(project, path);
       const { text, loses } = removal(seen);
-      const running = terminal ? "\n\nThe terminal is closed, with everything that runs in it." : "";
+      const running = terminal ? `\n\n${t("tasks:removal.terminal")}` : "";
       if (!(await confirmRemove(worktree.title, text + running, loses))) return;
       // On Windows a folder in use cannot be deleted.
       await closeTerminal(agent.task);
@@ -324,53 +326,53 @@ function WorktreeBar(props: {
     // Asked once for each click; `remove` is new with every rendering.
   }, [removing]);
 
-  const target = state?.target ?? "the project";
+  const target = state?.target ?? t("tasks:worktree.theProject");
   const blocked =
     state === null || state.commits === 0
-      ? "There is nothing to merge yet."
+      ? t("tasks:worktree.blocked.nothing")
       : state.branch === null || state.target === null
-        ? "Both sides need a branch."
+        ? t("tasks:worktree.blocked.branch")
         : state.fileCount > 0
-          ? "Commit the changes first, for example with /commit."
+          ? t("tasks:worktree.blocked.uncommitted")
           : projectBusy
-            ? "An agent is working in the project folder."
+            ? t("tasks:worktree.blocked.busy")
             : null;
 
   return (
-    <section className="agent worktree" aria-label="Worktree" hidden={hidden}>
+    <section className="agent worktree" aria-label={t("tasks:worktree.label")} hidden={hidden}>
       <div className="row">
         <span className="row worktree-state" role="status">
-          Worktree
-          <Badge>{state?.branch ?? worktree.branch ?? "no branch"}</Badge>
+          {t("tasks:worktree.label")}
+          <Badge>{state?.branch ?? worktree.branch ?? t("tasks:list.noBranch")}</Badge>
           {state && (
             <span className="origin" title={path}>
               {state.commits === 0
-                ? `nothing new for ${target}`
-                : `${amount(state.commits, "commit")} not in ${target}`}
-              {state.fileCount > 0 && `, ${amount(state.fileCount, "file")} not committed`}
+                ? t("tasks:worktree.nothingNew", { target })
+                : t("tasks:worktree.ahead", { count: state.commits, target })}
+              {state.fileCount > 0 && `, ${t("tasks:worktree.uncommitted", { count: state.fileCount })}`}
             </span>
           )}
         </span>
         <Button
           small
           disabled={busy || running || blocked !== null}
-          title={blocked ?? "Takes the commits over into the project folder"}
+          title={blocked ?? t("tasks:worktree.mergeHint")}
           onClick={() => void merge()}
         >
-          Merge into {target}
+          {t("tasks:worktree.merge", { target })}
         </Button>
         <Button
           small
           variant="ghost"
           disabled={busy || running}
-          title={busy ? STOP_FIRST : "Deletes the worktree, after a question"}
+          title={busy ? t("tasks:stopFirst") : t("tasks:worktree.deleteHint")}
           onClick={() => void remove()}
         >
-          Delete task
+          {t("tasks:worktree.delete")}
         </Button>
       </div>
       {result && (
-        <Notice kind={result.error ? "danger" : "ok"} title={result.error ? "That did not work" : "Done"}>
+        <Notice kind={result.error ? "danger" : "ok"} title={result.error ? t("failed") : t("done")}>
           {result.text}
         </Notice>
       )}
@@ -384,6 +386,7 @@ export function NewTask(props: {
   onCreate: (task: Task) => void;
   onCancel: () => void;
 }) {
+  const t = useTexts();
   const { project, onCreate, onCancel } = props;
   const [separate, setSeparate] = useState(true);
   const [description, setDescription] = useState("");
@@ -423,7 +426,7 @@ export function NewTask(props: {
 
   return (
     <main className="new-task">
-      <Panel title="New task" subtitle={`It gets an agent and a chat of its own in ${folderName(project)}.`}>
+      <Panel title={t("tasks:new.title")} subtitle={t("tasks:new.subtitle", { project: folderName(project) })}>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -431,15 +434,15 @@ export function NewTask(props: {
           }}
         >
           <Field
-            label="What should the agent do?"
-            hint={separate ? "It starts with this at once." : "It starts with this at once. Leave it empty to only open a chat."}
+            label={t("tasks:new.description")}
+            hint={separate ? t("tasks:new.startsAtOnce") : t("tasks:new.startsOrEmpty")}
           >
             {(control) => (
               <Textarea
                 {...control}
                 autoFocus
                 rows={6}
-                placeholder="The export button does nothing in Safari. Find out why and fix it, with a test."
+                placeholder={t("tasks:new.descriptionExample")}
                 disabled={creating}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
@@ -447,37 +450,35 @@ export function NewTask(props: {
             )}
           </Field>
           <fieldset disabled={creating}>
-            <legend>Where it works</legend>
+            <legend>{t("tasks:new.place")}</legend>
             <Radio
               name="place"
               checked={separate}
               disabled={problem !== null}
               onChange={() => setSeparate(true)}
             >
-              In a Git worktree of its own
+              {t("tasks:new.inWorktree")}
             </Radio>
             <p className="description">
-              {problem ??
-                "A second copy of the project on a new branch, so tasks do not get in each other's way. It starts from the last commit: changes that are not committed and ignored files, such as installed packages, are not in it."}
+              {problem ?? t("tasks:new.inWorktreeHint")}
             </p>
             <Radio name="place" checked={!separate} onChange={() => setSeparate(false)}>
-              In the project folder
+              {t("tasks:new.inFolder")}
             </Radio>
             <p className="description">
-              Together with the other tasks there. Good for questions; two agents that change the same
-              files get in each other's way.
+              {t("tasks:new.inFolderHint")}
             </p>
           </fieldset>
           {separate && (
             <Field
-              label="Name (optional)"
-              hint="Names the branch, too. Without one the start of the description does."
+              label={t("tasks:new.name")}
+              hint={t("tasks:new.nameHint")}
             >
               {(control) => (
                 <Input
                   {...control}
                   maxLength={100}
-                  placeholder="Fix the Safari export"
+                  placeholder={t("tasks:new.nameExample")}
                   disabled={creating}
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
@@ -486,7 +487,7 @@ export function NewTask(props: {
             </Field>
           )}
           {error && (
-            <Notice kind="danger" title="Could not create the task">
+            <Notice kind="danger" title={t("tasks:new.failed")}>
               {error}
             </Notice>
           )}
@@ -495,12 +496,12 @@ export function NewTask(props: {
               type="submit"
               variant="primary"
               disabled={creating || (separate && description.trim() === "")}
-              title="Starts the MCP and language servers of this project's config, too"
+              title={t("agent:startHint")}
             >
-              Create and start
+              {t("tasks:new.create")}
             </Button>
             <Button variant="ghost" disabled={creating} onClick={onCancel}>
-              Cancel
+              {t("cancel")}
             </Button>
           </div>
         </form>

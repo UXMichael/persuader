@@ -1,0 +1,40 @@
+{
+  "kind": "Art",
+  "notes": "Notizen",
+  "documents": "Dokumente",
+  "needsAgent": "Starten Sie den Agenten, um seine Notizen und Dokumente zu sehen.",
+  "tooOld": "persuader {{version}} kann sie hier nicht anzeigen. Installieren Sie eine neuere Version.",
+  "busy": "Sie lassen sich nach dieser Antwort durchsuchen und ändern.",
+  "search": {
+    "showAll": "Alle anzeigen",
+    "nothing": "Nichts gefunden.",
+    "found": "{{total}} gefunden, bester Treffer zuerst.",
+    "byMeaning": "Nach Bedeutung sortiert.",
+    "byKeywords": "Nach Stichwörtern sortiert."
+  },
+  "note": {
+    "off": "Das Gedächtnis ist in der Konfiguration ausgeschaltet (memory).",
+    "intro": "Fakten für spätere Sitzungen. Auch das Modell kann Notizen hinzufügen.",
+    "new": "Neue Notiz",
+    "empty": "Noch keine Notizen.",
+    "search": "Notizen durchsuchen",
+    "scope": "Geltungsbereich der Notiz",
+    "description": "Beschreibung",
+    "descriptionHint": "Eine Zeile. Das Modell sieht sie in jedem Chat.",
+    "text": "Text",
+    "textHint": "Das Modell liest ihn, wenn es die Notiz braucht.",
+    "save": "Notiz speichern"
+  },
+  "document": {
+    "off": "Die semantische Suche ist in der Konfiguration ausgeschaltet (rag).",
+    "intro": "Handbücher, Spezifikationen und andere Texte. Passende Auszüge werden Ihren Nachrichten beigefügt.",
+    "scope": "Dokumente von",
+    "addFiles": "Dateien hinzufügen…",
+    "addFolder": "Ordner hinzufügen…",
+    "copied": "Hinzugefügte Dateien werden kopiert und ersetzen ein Dokument gleichen Namens.",
+    "formats": "Formate: {{formats}}.",
+    "empty": "Noch keine Dokumente.",
+    "search": "Dokumente durchsuchen",
+    "searching": "Denkt nach. Die erste Suche lädt möglicherweise ein Modell."
+  }
+}

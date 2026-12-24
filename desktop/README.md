@@ -108,6 +108,26 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
 - Asks before the agent calls an external tool. "Always allow" lasts until the agent stops; without a
   decision the tool does not run. `yes-always` and `brave` in the config switch most questions off, the page “Tools and approvals” sets it for each tool.
 
+- Speaks English and German. "This app" in the settings changes the language at once; without a choice
+  the app follows the system. Names of options, answers of the model and messages of persuader itself
+  (errors, output of commands) stay as they are.
+
+## Languages
+
+The texts are in `src/locales/<language>/` (i18next with react-i18next), a file for each area: `chat`,
+`tasks`, `sidebar`, `settings` (the form), `pages` (titles of the settings pages), `validation`, `models`,
+`knowledge`, `extensions`, `usage`, `setup`, `dialogs`, `agent` (the bar with the agent and its notes), `app`
+(header), `components` (texts of the component library) and `common` (words that every area uses, such as "Save").
+
+- A component gets its texts with `const t = useTexts()` and `t("chat:composer.send")`, other code with `t` from
+  `src/i18n.ts`. The compiler knows the keys. Numbers and dates go through `formatNumber` and `formatDate`.
+- Texts that come from persuader in English have their translation in `locales/de/sources/`, with the English text
+  as the key: descriptions of the config schema (`config.json`), names of modes, commands and answers
+  (`agent.json`) and the extension catalog (`catalog.json`). An unknown text is shown in English. After a change of
+  such a text `src/i18n.test.tsx` fails until its translation follows.
+- For another language: a folder in `src/locales/` like `de/`, its entries in `src/i18n.ts` (`LANGUAGES`,
+  `resources`, `SOURCES`) and in `Language` of `src-tauri/src/settings.rs`.
+
 ## Development
 
 Needs Node.js, pnpm and the [Tauri prerequisites](https://tauri.app/start/prerequisites/).

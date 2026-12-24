@@ -1,0 +1,80 @@
+{
+  "title": "Verbrauch",
+  "intro": "Alle Anfragen der App und des Terminals auf diesem Computer. Die Kosten sind aus den Preisen auf der Seite „Modelle“ geschätzt.",
+  "unreadable": "Der Verbrauch konnte nicht gelesen werden",
+  "empty": "Nichts in diesem Zeitraum.",
+  "noRequests": "Keine Anfragen in diesem Zeitraum.",
+  "noCosts": "Für diesen Zeitraum sind keine Kosten bekannt.",
+  "filter": {
+    "period": "Zeitraum",
+    "week": "7 Tage",
+    "month": "30 Tage",
+    "year": "12 Monate",
+    "project": "Projekt",
+    "allProjects": "Alle Projekte",
+    "measure": "Messgröße"
+  },
+  "costs": "Kosten",
+  "tokens": "Tokens",
+  "tokensIn": "Tokens Eingabe",
+  "tokensOut": "Tokens Ausgabe",
+  "requests": "Anfragen",
+  "models": "Modelle",
+  "model": "Modell",
+  "projects": "Projekte",
+  "folder": "Ordner",
+  "month": "Monat",
+  "day": "Tag",
+  "chart": {
+    "costs": {
+      "month": "Kosten nach Monat",
+      "day": "Kosten nach Tag"
+    },
+    "costsInDollars": {
+      "month": "Kosten in US-Dollar nach Monat",
+      "day": "Kosten in US-Dollar nach Tag"
+    },
+    "tokens": {
+      "month": "Tokens nach Monat",
+      "day": "Tokens nach Tag"
+    },
+    "numbers": {
+      "month": "Zahlen nach Monat",
+      "day": "Zahlen nach Tag"
+    },
+    "usage": {
+      "month": "Verbrauch nach Monat",
+      "day": "Verbrauch nach Tag"
+    }
+  },
+  "requestCount_one": "{{number}} Anfrage",
+  "requestCount_other": "{{number}} Anfragen",
+  "withoutPrice": "{{requests}} ohne bekannten Preis",
+  "cached": "{{tokens}} aus dem Cache",
+  "estimated": "{{number}} mit geschätzten Tokens",
+  "damaged_one": "{{count}} Zeile des Protokolls konnte nicht gelesen werden.",
+  "damaged_other": "{{count}} Zeilen des Protokolls konnten nicht gelesen werden.",
+  "under": "unter {{cost}}",
+  "atLeast": "mindestens {{cost}}",
+  "answer": {
+    "summary": "{{input}} Tokens Eingabe, {{output}} Ausgabe",
+    "summaryEstimated": "etwa {{input}} Tokens Eingabe, {{output}} Ausgabe",
+    "session": "Sitzung: {{summary}}",
+    "requests": "{{requests}}, einschließlich Commit-Nachrichten, Zusammenfassungen und Teammitgliedern",
+    "in": "Eingabe: {{tokens}} Tokens, davon {{cached}} aus dem Cache des Anbieters",
+    "out": "Ausgabe: {{tokens}} Tokens",
+    "estimated_one": "Für {{number}} Anfrage hat der Server keine Tokens gemeldet; sie sind geschätzt",
+    "estimated_other": "Für {{number}} Anfragen hat der Server keine Tokens gemeldet; sie sind geschätzt",
+    "costs": "Die Kosten sind aus den Preisen auf der Seite „Modelle“ geschätzt",
+    "unpriced_one": "{{number}} Anfrage nutzte ein Modell ohne bekannten Preis. Er lässt sich auf der Seite „Modelle“ eintragen",
+    "unpriced_other": "{{number}} Anfragen nutzten ein Modell ohne bekannten Preis. Er lässt sich auf der Seite „Modelle“ eintragen"
+  },
+  "context": {
+    "label": "Kontext",
+    "normal": "{{share}} % von {{size}}",
+    "filling": "{{share}} % von {{size}}, füllt sich",
+    "full": "{{share}} % von {{size}}, fast voll",
+    "over": "{{share}} % von {{size}}, über dem Limit",
+    "hint": "{{used}} von {{size}} Tokens des Kontextfensters.\nWenn es voll wird, kürzt persuader den früheren Chat und fasst ihn zusammen."
+  }
+}

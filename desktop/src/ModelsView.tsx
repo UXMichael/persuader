@@ -31,6 +31,7 @@ import {
   type Provider,
   type Refused,
 } from "./api";
+import { formatNumber, useTexts, type Key } from "./i18n";
 import { rowsOf, type LibraryState, type Row } from "./library";
 import { useSettings } from "./settings";
 
@@ -41,14 +42,10 @@ const ALL = "";
 /** No source has this id: it starts with a letter or digit. */
 const FAVORITES = "*";
 
-const tokens = new Intl.NumberFormat("en");
-const price = new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const tokens = (value: number) => formatNumber(value);
+const price = (value: number) => formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-const GROUPS: Record<ModelSource["kind"], string> = {
-  config: "Providers",
-  claudeCli: "Providers",
-  profile: "Profiles",
-};
+const GROUPS = { config: "providers", claudeCli: "providers", profile: "profiles" } as const;
 
 /** How a column orders; models without the value come last either way. */
 const VALUES: Record<string, (row: Row) => string | number | undefined> = {
@@ -73,6 +70,7 @@ type Editing =
   | { kind: "model"; source: ModelSource; row: Row | null };
 
 export function ModelsView({ state }: { state: LibraryState }) {
+  const t = useTexts();
   const { library, error, models, loadOnce, reload, reloadSource, changed } = state;
   const { settings, change } = useSettings();
   const [selected, setSelected] = useState(ALL);
@@ -115,10 +113,10 @@ export function ModelsView({ state }: { state: LibraryState }) {
   const columns: Column<Row>[] = [
     {
       key: "favorite",
-      header: <span className="visually-hidden">Favorite</span>,
+      header: <span className="visually-hidden">{t("models:table.favorite")}</span>,
       cell: (row) => (
         <IconToggle
-          label={`Favorite ${row.id}`}
+          label={t("models:table.favoriteNamed", { name: row.id })}
           pressed={row.favorite}
           icon={<StarIcon />}
           onChange={(on) => void change({ kind: "favoriteModel", model: row.id, on })}
@@ -127,23 +125,23 @@ export function ModelsView({ state }: { state: LibraryState }) {
     },
     {
       key: "name",
-      header: "Model",
+      header: t("models:table.model"),
       sortable: true,
       cell: (row) => (
         <span className="model-name">
           <code>{source ? row.name : row.id}</code>
-          {row.own && <Badge>own values</Badge>}
-          {row.hidden && <Badge>hidden</Badge>}
+          {row.own && <Badge>{t("models:table.ownValues")}</Badge>}
+          {row.hidden && <Badge>{t("models:table.hidden")}</Badge>}
         </span>
       ),
     },
     ...(
       [
-        ["context", "Context", (row) => row.values.context_window, tokens],
-        ["output", "Max. output", (row) => row.values.max_output_tokens, tokens],
-        ["input_price", "Input $/M", (row) => row.values.input_price, price],
-        ["output_price", "Output $/M", (row) => row.values.output_price, price],
-      ] satisfies [string, string, (row: Row) => number | undefined, Intl.NumberFormat][]
+        ["context", t("models:table.context"), (row) => row.values.context_window, tokens],
+        ["output", t("models:table.maxOutput"), (row) => row.values.max_output_tokens, tokens],
+        ["input_price", t("models:table.inputPrice"), (row) => row.values.input_price, price],
+        ["output_price", t("models:table.outputPrice"), (row) => row.values.output_price, price],
+      ] satisfies [string, string, (row: Row) => number | undefined, (value: number) => string][]
     ).map(([key, header, value, format]) => ({
       key,
       header,
@@ -151,29 +149,29 @@ export function ModelsView({ state }: { state: LibraryState }) {
       sortable: true,
       cell: (row: Row) => {
         const number = value(row);
-        return number === undefined ? <span className="origin">–</span> : format.format(number);
+        return number === undefined ? <span className="origin">–</span> : format(number);
       },
     })),
     {
       key: "actions",
-      header: <span className="visually-hidden">Actions</span>,
+      header: <span className="visually-hidden">{t("models:table.actions")}</span>,
       cell: (row) => (
         <span className="row model-actions">
           <Button
             small
             variant="ghost"
-            aria-label={`Edit ${row.id}`}
+            aria-label={t("editNamed", { name: row.id })}
             onClick={() => setEditing({ kind: "model", source: row.source, row })}
           >
-            Edit
+            {t("edit")}
           </Button>
           <Button
             small
             variant="ghost"
-            aria-label={`${row.hidden ? "Show" : "Hide"} ${row.id}`}
+            aria-label={t(row.hidden ? "showNamed" : "hideNamed", { name: row.id })}
             onClick={() => void change({ kind: "hideModel", model: row.id, on: !row.hidden })}
           >
-            {row.hidden ? "Show" : "Hide"}
+            {t(row.hidden ? "show" : "hide")}
           </Button>
         </span>
       ),
@@ -240,7 +238,7 @@ export function ModelsView({ state }: { state: LibraryState }) {
         )}
         {asked.map(({ id, name }) =>
           models[id]?.problem ? (
-            <Notice key={id} kind="warn" title={`${name}: the list of models is missing`}>
+            <Notice key={id} kind="warn" title={t("models:listMissing", { name })}>
               {models[id].problem}
             </Notice>
           ) : null,
@@ -248,20 +246,20 @@ export function ModelsView({ state }: { state: LibraryState }) {
         <div className="row models-toolbar">
           <Input
             type="search"
-            aria-label="Search models"
-            placeholder="Search models"
+            aria-label={t("models:search")}
+            placeholder={t("models:search")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
           {(hiddenCount > 0 || showHidden) && (
             <Checkbox checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)}>
-              Show hidden ({hiddenCount})
+              {t("models:showHidden", { hidden: hiddenCount })}
             </Checkbox>
           )}
-          <Button onClick={() => void (source ? reloadSource(source.id) : reload())}>Reload</Button>
+          <Button onClick={() => void (source ? reloadSource(source.id) : reload())}>{t("reload")}</Button>
           {source && (
             <Button onClick={() => setEditing({ kind: "model", source, row: null })}>
-              Add model
+              {t("models:addModel")}
             </Button>
           )}
         </div>
@@ -269,12 +267,12 @@ export function ModelsView({ state }: { state: LibraryState }) {
           className="models-table"
           footer={
             rows.length > MAX_ROWS
-              ? `${rows.length - MAX_ROWS} more, search to narrow the list`
-              : "Context and output in tokens, prices in USD per million tokens."
+              ? t("models:table.more", { more: rows.length - MAX_ROWS })
+              : t("models:table.units")
           }
         >
           <DataTable
-            label="Models"
+            label={t("models:table.label")}
             columns={columns}
             rows={rows.slice(0, MAX_ROWS)}
             rowKey={(row) => row.id}
@@ -282,12 +280,12 @@ export function ModelsView({ state }: { state: LibraryState }) {
             onSort={setSorting}
             empty={
               loading
-                ? "Loading the models…"
+                ? t("models:table.loading")
                 : selected === FAVORITES && query === ""
-                  ? "Mark models with the star. They come first when you choose a model in the chat."
+                  ? t("models:table.noFavorites")
                   : sources.length === 0
-                    ? "Add a profile to see the models of a provider."
-                    : "No model matches."
+                    ? t("models:table.noSources")
+                    : t("models:table.noMatch")
             }
           />
         </Panel>
@@ -297,35 +295,35 @@ export function ModelsView({ state }: { state: LibraryState }) {
 
   return (
     <div className="settings">
-      <nav aria-label="Model library">
+      <nav aria-label={t("models:library")}>
         <SideNav
           items={[
-            { value: ALL, label: "All models" },
-            { value: FAVORITES, label: "Favorites" },
-            ...sources.map(({ id, name, kind }) => ({ value: id, label: name, group: GROUPS[kind] })),
+            { value: ALL, label: t("models:all") },
+            { value: FAVORITES, label: t("models:favorites") },
+            ...sources.map(({ id, name, kind }) => ({ value: id, label: name, group: t(`models:${GROUPS[kind]}`) })),
           ]}
           value={editing?.kind === "profile" && !editing.source ? null : selected}
           onChange={select}
         />
         <div className="models-add">
           <Button small onClick={() => setEditing({ kind: "profile", source: null })}>
-            Add profile
+            {t("models:addProfile")}
           </Button>
         </div>
       </nav>
       <main className="models">
         {!editing && (
           <h2 className="title-2">
-            {source ? source.name : selected === FAVORITES ? "Favorites" : "All models"}
+            {source ? source.name : selected === FAVORITES ? t("models:favorites") : t("models:all")}
           </h2>
         )}
         {(error ?? library?.error) && (
-          <Notice kind="danger" title="The model library could not be read">
+          <Notice kind="danger" title={t("models:unreadable")}>
             {error ?? library?.error}
           </Notice>
         )}
         {failure && (
-          <Notice kind="danger" title="That did not work">
+          <Notice kind="danger" title={t("failed")}>
             {failure}
           </Notice>
         )}
@@ -336,33 +334,35 @@ export function ModelsView({ state }: { state: LibraryState }) {
 }
 
 function SourceHead(props: { source: ModelSource; onEdit: () => void; onDelete: () => void }) {
+  const t = useTexts();
   const { source } = props;
   const facts = [
-    source.kind === "claudeCli" ? "Your Claude subscription, without an API key" : source.provider,
+    source.kind === "claudeCli" ? t("models:source.claudeCli") : source.provider,
     source.baseUrl,
-    source.apiKeyEnv && `API key from ${source.apiKeyEnv}`,
+    source.apiKeyEnv && t("models:source.keyFrom", { variable: source.apiKeyEnv }),
   ].filter(Boolean);
   return (
     <>
       <div className="row source-head">
         <p className="origin">
-          {facts.join(" · ")}
-          {source.kind === "config" && ". It comes from your user config, see Settings."}
+          {source.kind === "config"
+            ? t("models:source.fromConfig", { facts: facts.join(" · ") })
+            : facts.join(" · ")}
         </p>
         {source.kind === "profile" && (
           <>
             <Button small onClick={props.onEdit}>
-              Edit profile
+              {t("models:source.edit")}
             </Button>
             <Button small variant="danger" onClick={props.onDelete}>
-              Delete profile
+              {t("models:source.delete")}
             </Button>
           </>
         )}
       </div>
       {source.keyMissing && (
-        <Notice kind="warn" title={`The environment variable ${source.apiKeyEnv} is not set`}>
-          Set it to the API key and start the app again.
+        <Notice kind="warn" title={t("models:source.keyMissing", { variable: source.apiKeyEnv })}>
+          {t("models:source.keyMissingHint")}
         </Notice>
       )}
     </>
@@ -404,6 +404,7 @@ function FormPanel(props: {
   actions?: ReactNode;
   children: ReactNode;
 }) {
+  const t = useTexts();
   const { form } = props;
   return (
     <Panel title={props.title} subtitle={props.subtitle}>
@@ -417,16 +418,16 @@ function FormPanel(props: {
       >
         {props.children}
         {form.general && (
-          <Notice kind="danger" title="Could not save">
+          <Notice kind="danger" title={t("models:form.failed")}>
             {form.general}
           </Notice>
         )}
         <div className="row">
           <Button type="submit" variant="primary" disabled={form.saving}>
-            Save
+            {t("save")}
           </Button>
           <Button variant="ghost" disabled={form.saving} onClick={props.onCancel}>
-            Cancel
+            {t("cancel")}
           </Button>
           {props.actions}
         </div>
@@ -440,6 +441,7 @@ function ProfileForm(props: {
   onSave: (id: string, profile: Profile) => Promise<void>;
   onCancel: () => void;
 }) {
+  const t = useTexts();
   const { source } = props;
   const [providers, setProviders] = useState<Provider[]>([]);
   const [id, setId] = useState(source?.id ?? "");
@@ -472,15 +474,15 @@ function ProfileForm(props: {
 
   return (
     <FormPanel
-      title={source ? `Edit ${source.name}` : "Add profile"}
-      subtitle="A provider with its own account or server. The terminal can use it, too."
+      title={source ? t("editNamed", { name: source.name }) : t("models:addProfile")}
+      subtitle={t("models:profile.subtitle")}
       form={form}
       onSubmit={submit}
       onCancel={props.onCancel}
     >
       <Field
-        label="Provider"
-        hint="For a server with an OpenAI compatible API choose OpenAI and enter its address."
+        label={t("models:profile.provider")}
+        hint={t("models:profile.providerHint")}
         error={form.errorOf("provider")}
       >
         {(control) => (
@@ -488,7 +490,7 @@ function ProfileForm(props: {
             id={control.id}
             describedBy={control["aria-describedby"]}
             invalid={control["aria-invalid"]}
-            placeholder="Search providers"
+            placeholder={t("models:profile.searchProviders")}
             options={providers.map(({ name, label }) => ({ value: name, label, detail: name }))}
             value={provider}
             onChange={setProvider}
@@ -496,11 +498,11 @@ function ProfileForm(props: {
         )}
       </Field>
       <Field
-        label="Id"
+        label={t("models:profile.id")}
         hint={
           source
-            ? "The id cannot be changed, because the names of the models begin with it."
-            : `The names of the models begin with it: ${id.trim() || "work"}/model`
+            ? t("models:profile.idFixed")
+            : t("models:profile.idHint", { example: `${id.trim() || "work"}/model` })
         }
         error={form.errorOf("id")}
       >
@@ -516,19 +518,19 @@ function ProfileForm(props: {
           />
         )}
       </Field>
-      <Field label="Name (optional)" error={form.errorOf("name")}>
+      <Field label={t("models:profile.name")} error={form.errorOf("name")}>
         {(control) => (
           <Input
             {...control}
             value={name}
-            placeholder="OpenAI at work"
+            placeholder={t("models:profile.nameExample")}
             onChange={(event) => setName(event.target.value)}
           />
         )}
       </Field>
       <Field
-        label="Address (optional)"
-        hint="Only for your own server or a proxy, otherwise the provider's address is used."
+        label={t("models:profile.address")}
+        hint={t("models:profile.addressHint")}
         error={form.errorOf("base_url")}
       >
         {(control) => (
@@ -543,8 +545,8 @@ function ProfileForm(props: {
         )}
       </Field>
       <Field
-        label="Environment variable with the API key (optional)"
-        hint="Its name, not the key. Without it the provider's usual variable is used, but never for your own address."
+        label={t("models:profile.key")}
+        hint={t("models:profile.keyHint")}
         error={form.errorOf("api_key_env")}
       >
         {(control) => (
@@ -562,11 +564,11 @@ function ProfileForm(props: {
   );
 }
 
-const NUMBERS: { key: keyof ModelValues; label: string; whole: boolean }[] = [
-  { key: "context_window", label: "Context window (tokens)", whole: true },
-  { key: "max_output_tokens", label: "Max. output (tokens)", whole: true },
-  { key: "input_price", label: "Input price (USD per million tokens)", whole: false },
-  { key: "output_price", label: "Output price (USD per million tokens)", whole: false },
+const NUMBERS: { key: keyof ModelValues; label: Key<"models">; whole: boolean }[] = [
+  { key: "context_window", label: "model.contextWindow", whole: true },
+  { key: "max_output_tokens", label: "model.maxOutput", whole: true },
+  { key: "input_price", label: "model.inputPrice", whole: false },
+  { key: "output_price", label: "model.outputPrice", whole: false },
 ];
 
 function ModelForm(props: {
@@ -577,6 +579,7 @@ function ModelForm(props: {
   onReset?: () => Promise<void>;
   onCancel: () => void;
 }) {
+  const t = useTexts();
   const { source, row, onReset } = props;
   const [name, setName] = useState(row?.name ?? "");
   const [texts, setTexts] = useState<Partial<Record<keyof ModelValues, string>>>(() =>
@@ -592,7 +595,7 @@ function ModelForm(props: {
       if (text === "") continue;
       const number = Number(text);
       if (!Number.isFinite(number) || (whole && !Number.isSafeInteger(number))) {
-        form.refuse({ field: key, message: whole ? "Enter a whole number." : "Enter a number." });
+        form.refuse({ field: key, message: whole ? t("models:form.wholeNumber") : t("models:form.number") });
         return;
       }
       values[key] = number;
@@ -602,11 +605,11 @@ function ModelForm(props: {
 
   return (
     <FormPanel
-      title={row ? `Edit ${row.id}` : "Add model"}
+      title={row ? t("editNamed", { name: row.id }) : t("models:addModel")}
       subtitle={
         row
-          ? "Your values win over the known ones. Empty fields keep those."
-          : `For models that the list of ${source.name} lacks.`
+          ? t("models:model.editHint")
+          : t("models:model.addHint", { source: source.name })
       }
       form={form}
       onSubmit={submit}
@@ -614,13 +617,13 @@ function ModelForm(props: {
       actions={
         onReset && (
           <Button variant="danger" disabled={form.saving} onClick={() => void form.save(onReset)}>
-            Remove own values
+            {t("models:model.reset")}
           </Button>
         )
       }
     >
       {!row && (
-        <Field label="Model" hint="As the provider calls it." error={form.errorOf("id")}>
+        <Field label={t("models:model.name")} hint={t("models:model.nameHint")} error={form.errorOf("id")}>
           {(control) => (
             <Input
               {...control}
@@ -633,13 +636,13 @@ function ModelForm(props: {
         </Field>
       )}
       {NUMBERS.map(({ key, label }) => (
-        <Field key={key} label={label} error={form.errorOf(key)}>
+        <Field key={key} label={t(`models:${label}`)} error={form.errorOf(key)}>
           {(control) => (
             <Input
               {...control}
               inputMode="decimal"
               value={texts[key] ?? ""}
-              placeholder={row?.values[key] === undefined ? "unknown" : String(row.values[key])}
+              placeholder={row?.values[key] === undefined ? t("models:model.unknown") : String(row.values[key])}
               onChange={(event) => setTexts({ ...texts, [key]: event.target.value })}
             />
           )}

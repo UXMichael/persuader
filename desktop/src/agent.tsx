@@ -31,12 +31,32 @@ import {
 } from "./api";
 import { applyEvents, visible, type Item } from "./chat";
 import { Badge, Button, CodeBlock, Disclosure } from "@uxmichael/glut";
+import { fromSource, t, useTexts } from "./i18n";
 
 export type AgentStatus =
   | { state: "stopped" }
   | { state: "starting" }
   | ({ state: "ready" } & AgentInfo)
   | { state: "failed"; error: AgentError };
+
+const TITLES = [
+  ["Tool call: ", "toolCall"],
+  ["Edit ", "edit"],
+  ["Run command: ", "command"],
+  ["Start the MCP server of this project (.mcp.json): ", "projectServer"],
+] as const;
+
+/** The title of a tool call or a question of persuader in the language of the app. */
+export function agentTitle(title: string): string {
+  for (const [start, key] of TITLES) {
+    if (title.startsWith(start)) return t(`agent:title.${key}`, { what: title.slice(start.length) });
+  }
+  // The question about an extension has two sentences.
+  return title
+    .split(/(?<=\.) /)
+    .map((sentence) => fromSource("agent", sentence))
+    .join(" ");
+}
 
 /** Streamed text is shown in steps of this many milliseconds. */
 const FLUSH_INTERVAL = 50;
@@ -248,7 +268,7 @@ export function useAgent(task: string, revision: number) {
           ? current
           : [
               ...current,
-              { kind: "note", text: "New session. The agent does not know the messages above." },
+              { kind: "note", text: t("agent:note.newSession") },
             ],
       );
       return true;
@@ -296,7 +316,8 @@ export function useAgent(task: string, revision: number) {
       try {
         await answerPermission(task, id, option?.optionId ?? null);
         // The first line is the question, the others are its details.
-        note(`${option?.name ?? "Reject"}: ${visible(title.split("\n", 1)[0]!)}`);
+        const answer = option ? fromSource("agent", option.name) : t("agent:note.rejected");
+        note(`${answer}: ${visible(agentTitle(title.split("\n", 1)[0]!))}`);
       } catch (reason) {
         note(String(reason), true);
       }
@@ -340,8 +361,12 @@ export function useAgent(task: string, revision: number) {
     async (undone: Change) => {
       setChange(null);
       await update(undoChange(task, undone.id), (next) => {
-        const commit = undone.commit ? ` (commit ${undone.commit.id.slice(0, 7)})` : "";
-        note(`Undone${commit}: ${undone.files.map(visible).join(", ")}`);
+        const files = undone.files.map(visible).join(", ");
+        note(
+          undone.commit
+            ? t("agent:note.undoneCommit", { commit: undone.commit.id.slice(0, 7), files })
+            : t("agent:note.undone", { files }),
+        );
         setChange(next);
       });
       // Shows the change again if it could not be undone, and the new sizes.
@@ -416,59 +441,60 @@ export function AgentBar(props: {
   /** Buttons next to those of the agent. */
   tools?: ReactNode;
 }) {
+  const t = useTexts();
   const { agent, project, onReview, tools } = props;
   const { status, outdated, permissions, start, stop } = agent;
   const running = status.state === "starting" || status.state === "ready";
   const restart = status.state === "ready" && outdated;
   return (
-    <section className="agent" aria-label="Agent">
+    <section className="agent" aria-label={t("agent:label")}>
       <div className="row">
         <span className="row" role="status">
-          Agent
-          {status.state === "stopped" && <Badge>stopped</Badge>}
-          {status.state === "starting" && <Badge tone="info">starting</Badge>}
+          {t("agent:label")}
+          {status.state === "stopped" && <Badge>{t("agent:state.stopped")}</Badge>}
+          {status.state === "starting" && <Badge tone="info">{t("agent:state.starting")}</Badge>}
           {status.state === "ready" && (
             <>
-              <Badge tone="ok">running</Badge>
+              <Badge tone="ok">{t("agent:state.running")}</Badge>
               <span className="origin">persuader {status.version}</span>
             </>
           )}
           {status.state === "failed" && (
             <>
-              <Badge tone="danger">failed</Badge>
+              <Badge tone="danger">{t("agent:state.failed")}</Badge>
               <span>{status.error.message}</span>
             </>
           )}
         </span>
         {onReview && permissions.length > 0 && (
           <Button small variant="primary" onClick={onReview}>
-            Review tool call
+            {t("agent:review")}
           </Button>
         )}
-        {restart && <span className="overridden">Restart it to use the changed settings.</span>}
+        {restart && <span className="overridden">{t("agent:outdated")}</span>}
         {restart && (
           <Button small onClick={() => start(project)}>
-            Restart agent
+            {t("agent:restart")}
           </Button>
         )}
         {tools}
         {running ? (
           <Button small onClick={stop}>
-            Stop agent
+            {t("agent:stop")}
           </Button>
         ) : (
           <Button
             small
             variant="primary"
-            title="Starts the MCP and language servers of this project's config, too"
+            title={t("agent:startHint")}
             onClick={() => start(project)}
           >
-            Start agent
+            {t("agent:start")}
           </Button>
         )}
       </div>
       {status.state === "failed" && status.error.log.length > 0 && (
-        <Disclosure summary="Agent output">
+        <Disclosure summary={t("agent:output")}>
           <CodeBlock wrap>{status.error.log.join("\n")}</CodeBlock>
         </Disclosure>
       )}

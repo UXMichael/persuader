@@ -1,0 +1,77 @@
+{
+  "list": {
+    "title": "Tasks",
+    "toggle": "Task list",
+    "expand": "Expand task list",
+    "collapse": "Collapse task list",
+    "new": "New task",
+    "newIn": "New task in {{project}}",
+    "noBranch": "no branch",
+    "deleteHint": "Delete this task and its worktree, after a question",
+    "close": "Close {{title}}",
+    "closeHint": "Close this task. Its chat stays under “Chats”.",
+    "untitled": "New chat"
+  },
+  "state": {
+    "failed": "Failed",
+    "waiting": "Needs a decision",
+    "starting": "Starting",
+    "working": "Working",
+    "done": "Done",
+    "ready": "Ready",
+    "stopped": "Stopped"
+  },
+  "stopFirst": "The agent is working. Stop it first.",
+  "worktree": {
+    "label": "Worktree",
+    "nothingNew": "nothing new for {{target}}",
+    "ahead_one": "{{count}} commit not in {{target}}",
+    "ahead_other": "{{count}} commits not in {{target}}",
+    "uncommitted_one": "{{count}} file not committed",
+    "uncommitted_other": "{{count}} files not committed",
+    "theProject": "the project",
+    "merge": "Merge into {{target}}",
+    "mergeHint": "Takes the commits over into the project folder",
+    "merged_one": "Merged {{count}} commit into {{target}}.",
+    "merged_other": "Merged {{count}} commits into {{target}}.",
+    "delete": "Delete task",
+    "deleteHint": "Deletes the worktree, after a question",
+    "blocked": {
+      "nothing": "There is nothing to merge yet.",
+      "branch": "Both sides need a branch.",
+      "uncommitted": "Commit the changes first, for example with /commit.",
+      "busy": "An agent is working in the project folder."
+    }
+  },
+  "removal": {
+    "uncommitted_one": "{{count}} file with changes that are not committed will be lost:\n{{files}}",
+    "uncommitted_other": "{{count}} files with changes that are not committed will be lost:\n{{files}}",
+    "loose_one": "{{count}} commit on no branch will be lost.",
+    "loose_other": "{{count}} commits on no branch will be lost.",
+    "clean": "Everything in the worktree is committed.",
+    "branch_one": "The branch {{branch}} stays, with {{count}} commit that {{target}} does not have.",
+    "branch_other": "The branch {{branch}} stays, with {{count}} commits that {{target}} does not have.",
+    "projectFolder": "the project folder",
+    "ignored": "Files that Git ignores are deleted, too:\n{{files}}",
+    "more": "and {{more}} more",
+    "terminal": "The terminal is closed, with everything that runs in it."
+  },
+  "new": {
+    "title": "New task",
+    "subtitle": "It gets an agent and a chat of its own in {{project}}.",
+    "description": "What should the agent do?",
+    "startsAtOnce": "It starts with this at once.",
+    "startsOrEmpty": "It starts with this at once. Leave it empty to only open a chat.",
+    "descriptionExample": "The export button does nothing in Safari. Find out why and fix it, with a test.",
+    "place": "Where it works",
+    "inWorktree": "In a Git worktree of its own",
+    "inWorktreeHint": "A second copy of the project on a new branch, so tasks do not get in each other's way. It starts from the last commit: changes that are not committed and ignored files, such as installed packages, are not in it.",
+    "inFolder": "In the project folder",
+    "inFolderHint": "Together with the other tasks there. Good for questions; two agents that change the same files get in each other's way.",
+    "name": "Name (optional)",
+    "nameHint": "Names the branch, too. Without one the start of the description does.",
+    "nameExample": "Fix the Safari export",
+    "failed": "Could not create the task",
+    "create": "Create and start"
+  }
+}

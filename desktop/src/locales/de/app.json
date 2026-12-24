@@ -1,0 +1,28 @@
+{
+  "nav": {
+    "label": "Hauptnavigation",
+    "chat": "Chat",
+    "knowledge": "Wissen",
+    "models": "Modelle",
+    "extensions": "Erweiterungen",
+    "extensionsNew": "Erweiterungen ({{count}} neu)",
+    "usage": "Verbrauch",
+    "settings": "Einstellungen",
+    "settingsUnsaved": "Einstellungen (ungespeichert)"
+  },
+  "project": {
+    "none": "Kein Projekt geöffnet",
+    "configured": "Projekt",
+    "notSetUp": "Nicht eingerichtet",
+    "noRepository": "Kein Git-Repository",
+    "setUp": "Projekt einrichten",
+    "open": "Projekt öffnen",
+    "close": "Projekt schließen"
+  },
+  "reviewElsewhere": "Rückfrage in anderer Aufgabe",
+  "error": {
+    "readConfig": "Die Konfiguration konnte nicht gelesen werden",
+    "saveConfig": "Die Konfiguration konnte nicht gespeichert werden",
+    "setUp": "Das Projekt konnte nicht eingerichtet werden"
+  }
+}

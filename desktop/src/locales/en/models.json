@@ -1,0 +1,73 @@
+{
+  "library": "Model library",
+  "all": "All models",
+  "favorites": "Favorites",
+  "providers": "Providers",
+  "profiles": "Profiles",
+  "addProfile": "Add profile",
+  "unreadable": "The model library could not be read",
+  "table": {
+    "label": "Models",
+    "favorite": "Favorite",
+    "favoriteNamed": "Favorite {{name}}",
+    "model": "Model",
+    "context": "Context",
+    "maxOutput": "Max. output",
+    "inputPrice": "Input $/M",
+    "outputPrice": "Output $/M",
+    "actions": "Actions",
+    "ownValues": "own values",
+    "hidden": "hidden",
+    "units": "Context and output in tokens, prices in USD per million tokens.",
+    "more": "{{more}} more, search to narrow the list",
+    "loading": "Loading the models…",
+    "noFavorites": "Mark models with the star. They come first when you choose a model in the chat.",
+    "noSources": "Add a profile to see the models of a provider.",
+    "noMatch": "No model matches."
+  },
+  "search": "Search models",
+  "showHidden": "Show hidden ({{hidden}})",
+  "addModel": "Add model",
+  "listMissing": "{{name}}: the list of models is missing",
+  "source": {
+    "claudeCli": "Your Claude subscription, without an API key",
+    "keyFrom": "API key from {{variable}}",
+    "fromConfig": "{{facts}}. It comes from your user config, see Settings.",
+    "edit": "Edit profile",
+    "delete": "Delete profile",
+    "keyMissing": "The environment variable {{variable}} is not set",
+    "keyMissingHint": "Set it to the API key and start the app again."
+  },
+  "form": {
+    "failed": "Could not save",
+    "wholeNumber": "Enter a whole number.",
+    "number": "Enter a number."
+  },
+  "profile": {
+    "subtitle": "A provider with its own account or server. The terminal can use it, too.",
+    "provider": "Provider",
+    "providerHint": "For a server with an OpenAI compatible API choose OpenAI and enter its address.",
+    "searchProviders": "Search providers",
+    "id": "Id",
+    "idFixed": "The id cannot be changed, because the names of the models begin with it.",
+    "idHint": "The names of the models begin with it: {{example}}",
+    "name": "Name (optional)",
+    "nameExample": "OpenAI at work",
+    "address": "Address (optional)",
+    "addressHint": "Only for your own server or a proxy, otherwise the provider's address is used.",
+    "key": "Environment variable with the API key (optional)",
+    "keyHint": "Its name, not the key. Without it the provider's usual variable is used, but never for your own address."
+  },
+  "model": {
+    "contextWindow": "Context window (tokens)",
+    "maxOutput": "Max. output (tokens)",
+    "inputPrice": "Input price (USD per million tokens)",
+    "outputPrice": "Output price (USD per million tokens)",
+    "editHint": "Your values win over the known ones. Empty fields keep those.",
+    "addHint": "For models that the list of {{source}} lacks.",
+    "reset": "Remove own values",
+    "name": "Model",
+    "nameHint": "As the provider calls it.",
+    "unknown": "unknown"
+  }
+}
