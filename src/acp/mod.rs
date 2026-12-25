@@ -46,7 +46,10 @@
 //! - What ACP lacks are extension methods named `_persuader/...`: [`files`],
 //!   [`undo`], [`knowledge`], and `_persuader/team/get`: the agents of the team with
 //!   their prompts, tools and documents ([`crate::team::overview`]), also when team mode
-//!   is off, and `null` when the config has none.
+//!   is off, and `null` when the config has none. `team` names another team of the config,
+//!   and `teams` in the result are the names of all.
+//! - `persuader --acp --board <board>` works on a Kanban board: the prompt `/board next`
+//!   lets the team do the next work item ([`crate::boards`]).
 
 mod commands;
 pub(crate) mod files;
@@ -66,6 +69,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::boards::{Request, work_next};
 use crate::cli::args::Args;
 use crate::cli::commands::skill_message;
 use crate::cli::errors::describe_send_error;
@@ -75,7 +79,7 @@ use crate::llm::usage::{UsageLog, UsageMeter};
 use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::mcp::project::{Choice, FILE, ProjectMcp, ProjectServer};
 use crate::repo::GitRepo;
-use crate::team::TeamConfig;
+use crate::team::{DEFAULT_TEAM, TeamConfig};
 use crate::tools::approvals::patterns_for;
 use crate::tools::builtin::edit;
 use crate::tools::builtin::todo::{Todo, TodoList};
@@ -144,9 +148,14 @@ pub trait SessionFactory {
     fn mcp_timeout(&self) -> Duration {
         Duration::from_secs(crate::MCP_TIMEOUT_SECS)
     }
-    /// The team of the config, and whether team mode is on.
-    fn team(&self) -> Result<Option<(TeamConfig, bool)>> {
+    /// The team `name` of the config, or the one of the chat, and whether it works
+    /// in the sessions of this agent.
+    fn team(&self, _name: Option<&str>) -> Result<Option<(TeamConfig, bool)>> {
         Ok(None)
+    }
+    /// The names of all teams in the config.
+    fn team_names(&self) -> Vec<String> {
+        Vec::new()
     }
     /// Whether external tool calls run without asking (`--yes-always`, `--brave`).
     fn auto_approve(&self) -> bool;
@@ -214,6 +223,7 @@ impl SessionFactory for AgentSetup {
         for warning in crate::setup_extensions(args, &mut coder, &allowed, &notify).await {
             eprintln!("Warning: {warning}");
         }
+        crate::setup_board(args, &mut coder, cwd, self.team.as_ref())?;
         for file in &args.files {
             coder.add_file(file, false);
         }
@@ -238,15 +248,25 @@ impl SessionFactory for AgentSetup {
         Ok(())
     }
 
-    fn team(&self) -> Result<Option<(TeamConfig, bool)>> {
+    fn team(&self, name: Option<&str>) -> Result<Option<(TeamConfig, bool)>> {
         match (&self.team, &self.args.team_config) {
-            (Some(team), _) => Ok(Some((team.clone(), true))),
+            (Some(team), _) if name.is_none_or(|name| name == team.name) => {
+                Ok(Some((team.clone(), true)))
+            }
+            (_, _) if name.is_some_and(|name| name != DEFAULT_TEAM) => {
+                TeamConfig::find(&self.args, name.unwrap_or_default())
+                    .map(|team| Some((team, false)))
+            }
             // Only `enabled`, or no section at all, is no mistake.
-            (None, section) if section.get("lead").is_none() && section.get("agents").is_none() => {
+            (_, section) if section.get("lead").is_none() && section.get("agents").is_none() => {
                 Ok(None)
             }
-            (None, section) => TeamConfig::parse(section).map(|team| Some((team, false))),
+            (_, section) => TeamConfig::parse(section).map(|team| Some((team, false))),
         }
+    }
+
+    fn team_names(&self) -> Vec<String> {
+        TeamConfig::names(&self.args)
     }
 
     fn project_mcp(&self, cwd: &Path, editor_mcp_servers: &Map<String, Value>) -> ProjectMcp {
@@ -533,7 +553,7 @@ where
                     undo::handle(&mut session.coder, &method[undo::PREFIX.len()..], params)
                 }),
             "_persuader/team/get" => session_for(&mut sessions, params)
-                .and_then(|session| team_overview(&session.coder, factory)),
+                .and_then(|session| team_overview(&session.coder, params, factory)),
             method if knowledge::handles(method) => match session_for(&mut sessions, params) {
                 Ok(session) => knowledge::handle(&session.coder, method, params).await,
                 Err(error) => Err(error),
@@ -596,16 +616,20 @@ fn initialize_result(stores_sessions: bool) -> Value {
     })
 }
 
-fn team_overview(coder: &Coder, factory: &dyn SessionFactory) -> Result<Value, RpcError> {
+fn team_overview(
+    coder: &Coder,
+    params: &Value,
+    factory: &dyn SessionFactory,
+) -> Result<Value, RpcError> {
     let team = factory
-        .team()
+        .team(params.get("team").and_then(Value::as_str))
         .map_err(|error| RpcError::internal(format!("{error:#}")))?;
     let team = team.map(|(team, enabled)| {
         let mut shown = crate::team::overview(&team, coder);
         shown["enabled"] = json!(enabled);
         shown
     });
-    Ok(json!({"team": team}))
+    Ok(json!({"team": team, "teams": factory.team_names()}))
 }
 
 fn modes_state(current: &str) -> Value {
@@ -998,6 +1022,18 @@ async fn run_turn(
             updates.text(&format!("Added {} file(s) to the chat.", input.files.len()));
         }
         return Ok(());
+    }
+    if Request::parse(&input.text) == Some(Request::Next) {
+        let say = |text: &str| updates.text(&format!("\n\n**{}**\n\n", commands::escape(text)));
+        let explain = |error, coder: &Coder| describe_send_error(error, coder, api_key_configured);
+        let worked = work_next(coder, &say, &explain).await;
+        for notice in coder.take_notices() {
+            updates.text(&format!("\n\n> {notice}\n"));
+        }
+        if matches!(worked, Ok(false)) {
+            updates.text("No work item is ready.");
+        }
+        return worked.map(|_| ()).map_err(|error| format!("{error:#}"));
     }
     let model = coder.model.name.clone();
     if commands::run(&input.text, coder, updates) {

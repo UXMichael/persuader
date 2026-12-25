@@ -370,6 +370,7 @@ mod tests {
             can_edit: false,
             skills: None,
             todos: None,
+            board: None,
         };
         assert!(Definition.available(&context));
         let found = Definition
@@ -436,6 +437,7 @@ mod tests {
             can_edit: false,
             skills: None,
             todos: None,
+            board: None,
         };
         assert!(!Definition.available(&disabled));
         manager.shutdown().await;

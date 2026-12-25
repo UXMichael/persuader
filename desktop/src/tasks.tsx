@@ -2,7 +2,7 @@
 // works in the project folder or in a Git worktree, which the Rust side manages.
 import { Badge, Button, Field, Icon, Input, Notice, Panel, Radio, Textarea, type TaskState } from "@uxmichael/glut";
 import { useCallback, useEffect, useState } from "react";
-import { AgentBar, useAgent, type Agent } from "./agent";
+import { AgentBar, type Agent } from "./agent";
 import {
   closeTerminal,
   confirmRemove,
@@ -15,13 +15,14 @@ import {
   type Worktree,
   type WorktreeState,
 } from "./api";
+import { useTeamAgent, type BoardOfTask } from "./boards";
 import { visible } from "./chat";
 import { ChatView } from "./ChatView";
 import { t, useTexts } from "./i18n";
 import { KnowledgeView } from "./KnowledgeView";
 import type { LibraryState } from "./library";
 import type { ShowChat } from "./SidePanel";
-import { TeamView } from "./TeamView";
+import { TeamView, type ShowTeamSettings } from "./TeamView";
 import { TerminalPanel } from "./TerminalPanel";
 
 export interface Task {
@@ -34,6 +35,8 @@ export interface Task {
   start: boolean;
   /** What the agent is to do: its first message. Null for a chat without a task. */
   prompt: string | null;
+  /** The Kanban board whose team works here, instead of a task of the user. */
+  board: string | null;
 }
 
 let created = 0;
@@ -44,7 +47,13 @@ export const createTask = (
   start = false,
   // Older tasks only have a title, which is what the user wanted.
   prompt = worktree && (worktree.description ?? worktree.title),
-): Task => ({ id: `task-${++created}`, project, worktree, start, prompt });
+): Task => ({ id: `task-${++created}`, project, worktree, start, prompt, board: null });
+
+/** The chat with the team of a board. */
+export const createBoardTask = (project: string, board: string, worktree: Worktree | null): Task => ({
+  ...createTask(project, worktree, false, null),
+  board,
+});
 
 export const folderOf = ({ project, worktree }: Task) => worktree?.folder ?? project;
 
@@ -111,17 +120,19 @@ export function TaskView(props: {
   onReport: (id: string, report: Report) => void;
   onReview: () => void;
   /** Opens the settings of the team, or of one agent in it. */
-  onTeamSettings: (agent?: { name: string; lead: boolean }) => void;
+  onTeamSettings: ShowTeamSettings;
   /** The user wants to delete it, from the list of tasks. */
   removing: boolean;
   /** The question for that is on its way. */
   onRemoving: () => void;
   onRemoved: () => void;
+  /** For the task of a Kanban board. */
+  work: BoardOfTask | null;
 }) {
   const t = useTexts();
   const { task, active, area, library, revision, onReport } = props;
   const folder = folderOf(task);
-  const agent = useAgent(task.id, revision);
+  const agent = useTeamAgent(task, revision, folder, props.work);
   const { status, busy, session, start, send } = agent;
   const { prompt } = task;
 
@@ -149,7 +160,8 @@ export function TaskView(props: {
 
   return (
     <div className="task" hidden={!active}>
-      {!(area === null && state === "stopped") && (
+      {/* The boards say themselves what their teams do. */}
+      {area !== "boards" && !(area === null && state === "stopped") && (
         <AgentBar
           agent={agent}
           project={folder}
@@ -182,6 +194,7 @@ export function TaskView(props: {
           removing={props.removing}
           onRemoving={props.onRemoving}
           onRemoved={props.onRemoved}
+          board={task.board !== null}
         />
       )}
       <ChatView
@@ -252,6 +265,8 @@ function WorktreeBar(props: {
   removing: boolean;
   onRemoving: () => void;
   onRemoved: () => void;
+  /** It belongs to a Kanban board, which stays without it. */
+  board: boolean;
 }) {
   const t = useTexts();
   const { project, worktree, agent, active, projectBusy, hidden, terminal, removing, onRemoving, onRemoved } = props;
@@ -372,7 +387,7 @@ function WorktreeBar(props: {
           title={busy ? t("tasks:stopFirst") : t("tasks:worktree.deleteHint")}
           onClick={() => void remove()}
         >
-          {t("tasks:worktree.delete")}
+          {props.board ? t("tasks:worktree.deleteOnly") : t("tasks:worktree.delete")}
         </Button>
       </div>
       {result && (

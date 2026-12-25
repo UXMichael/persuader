@@ -20,17 +20,22 @@ import {
   confirmDiscard,
   confirmStop,
   guardClose,
+  listBoards,
   listWorktrees,
   loadConfig,
   loadSettings,
   saveConfig,
   stopAgents,
   type ApprovalRules,
+  type Board,
   type Layer,
   type LayerId,
   type LoadedSettings,
   type Snapshot,
+  type Worktree,
 } from "./api";
+import { DEFAULT_TEAM, useBoards, type BoardOfTask } from "./boards";
+import { boardKey, BoardsView } from "./BoardsView";
 import {
   describe,
   diff,
@@ -53,6 +58,7 @@ import { AppSettings, DEFAULTS, SettingsError, SettingsProvider, useSettingsStat
 import { NoProject, projectState, Setup } from "./Setup";
 import {
   CloseIcon,
+  createBoardTask,
   createTask,
   folderOf,
   folderName,
@@ -63,13 +69,17 @@ import {
   type Report,
   type Task,
 } from "./tasks";
+import type { ShowTeamSettings } from "./TeamView";
 import { UsageView } from "./UsageView";
 import { isWithin, problemsOf, profileNames, sameProblem, type Problem } from "./validation";
 
-type View = "chat" | "knowledge" | "team" | "models" | "extensions" | "usage" | "settings";
+type View = "chat" | "boards" | "knowledge" | "team" | "models" | "extensions" | "usage" | "settings";
 /** They work without a project. */
 const GLOBAL: View[] = ["models", "extensions", "usage"];
 type Drafts = Partial<Record<LayerId, JsonObject>>;
+
+/** Where the config of a task is: a board belongs to the project, wherever its team works. */
+const configFolderOf = (task: Task) => (task.board === null ? folderOf(task) : task.project);
 
 /** Reads the settings of the app first: they name the project to open. */
 export function App() {
@@ -93,8 +103,12 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   );
   const active = tasks.find((task) => task.id === activeId) ?? null;
   const project = active?.project ?? null;
-  /** Where the task in front works: the project or its worktree. */
-  const folder = active && folderOf(active);
+  const projects = [...new Set(tasks.map((task) => task.project))];
+  const boards = useBoards(projects);
+  /** The board on the page "Boards", see `boardKey`. */
+  const [board, setBoard] = useState<string | null>(null);
+  /** Whose config is shown: that of the project or of the worktree of the task in front. */
+  const folder = active && configFolderOf(active);
   const [reports, setReports] = useState<Record<string, Report>>({});
   const reportOf = (task: Task) => reports[task.id] ?? newReport();
   /** Tasks that were completed out of sight. */
@@ -170,11 +184,16 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   /** Adds the tasks whose worktrees are there from an earlier session. */
   const addWorktrees = useCallback(async (path: string) => {
     try {
-      const { worktrees } = await listWorktrees(path);
+      // Those of boards have a task already, or get one below.
+      const [{ worktrees }, { boards }] = await Promise.all([
+        listWorktrees(path),
+        listBoards(path).catch(() => ({ boards: [] as Board[] })),
+      ]);
+      const ofBoards = new Set(boards.map(({ worktree }) => worktree));
       setTasks((current) => {
         if (!current.some((task) => task.project === path)) return current;
         const known = new Set(current.map((task) => task.worktree?.path));
-        const found = worktrees.filter((worktree) => !known.has(worktree.path));
+        const found = worktrees.filter(({ path }) => !known.has(path) && !ofBoards.has(path));
         return [...current, ...found.map((worktree) => createTask(path, worktree))];
       });
     } catch {
@@ -234,7 +253,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
 
   /** False if the user stays with the task in front. */
   const showTask = async (task: Task) => {
-    if (!(await leaveFor(folderOf(task)))) return false;
+    if (!(await leaveFor(configFolderOf(task)))) return false;
     setDescribing(null);
     setActiveId(task.id);
     setFinished((current) => new Set([...current].filter((id) => id !== task.id)));
@@ -270,7 +289,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     const rest = tasks.filter((task) => !gone.includes(task));
     if (active && gone.includes(active)) {
       const next = rest.find((task) => task.project === active.project) ?? rest.at(-1) ?? null;
-      if (!(await leaveFor(next && folderOf(next), deleted))) return false;
+      if (!(await leaveFor(next && configFolderOf(next), deleted))) return false;
       setActiveId(next?.id ?? null);
       if (next && next.project !== active.project) {
         await change({ kind: "openProject", path: next.project });
@@ -279,6 +298,62 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     setTasks((current) => current.filter((task) => !gone.some(({ id }) => id === task.id)));
     return true;
   };
+
+  // Every board has a task: the chat with its team, which works off the board.
+  const { known: knownBoards } = boards;
+  useEffect(() => {
+    for (const [path, { boards, problems }] of Object.entries(knownBoards)) {
+      const own = tasks.filter((task) => task.project === path);
+      if (own.length === 0) continue;
+      const missing = boards.filter(({ id }) => !own.some((task) => task.board === id));
+      if (missing.length > 0) void addBoards(path, missing);
+      // One that cannot be read right now is still there.
+      const gone = own.filter(({ board }) => board !== null && !boards.some(({ id }) => id === board));
+      if (gone.length > 0 && problems.length === 0) {
+        // Its worktree stays, now as a task.
+        void removeTasks(gone, true).then(() => addWorktrees(path));
+      }
+    }
+  }, [knownBoards, tasks]);
+
+  const addBoards = async (path: string, missing: Board[]) => {
+    const isNew = missing.every(({ worktree }) => worktree === null);
+    // Without its worktree the team makes a new one.
+    const worktrees = isNew ? [] : await listWorktrees(path).then((found) => found.worktrees, () => []);
+    setTasks((current) => {
+      const last = current.findLastIndex((other) => other.project === path);
+      if (last < 0) return current;
+      const added = missing
+        .filter(({ id }) => !current.some((task) => task.project === path && task.board === id))
+        .map(({ id, worktree }) =>
+          createBoardTask(path, id, worktrees.find((other) => other.path === worktree) ?? null),
+        );
+      return added.length > 0 ? current.toSpliced(last + 1, 0, ...added) : current;
+    });
+  };
+
+  const setWorktree = (id: string, worktree: Worktree | null) =>
+    setTasks((current) =>
+      current.some((task) => task.id === id && task.worktree?.path !== worktree?.path)
+        ? current.map((task) => (task.id === id ? { ...task, worktree } : task))
+        : current,
+    );
+
+  const boardOf = (task: Task) =>
+    knownBoards[task.project]?.boards.find(({ id }) => id === task.board);
+  const workOf = (task: Task): BoardOfTask | null => {
+    const board = boardOf(task);
+    return board
+      ? {
+          project: task.project,
+          board,
+          change: boards.change,
+          onWorktree: (worktree) => setWorktree(task.id, worktree),
+        }
+      : null;
+  };
+  const taskOf = (path: string, board: string) =>
+    tasks.find((task) => task.project === path && task.board === board);
 
   const closeProject = async (path: string) => {
     const gone = tasks.filter((task) => task.project === path);
@@ -403,16 +478,25 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   };
 
   /** Shows the team, or an agent of it, in the file that defines it. */
-  const showTeamSettings = (agent?: { name: string; lead: boolean }) => {
-    const path = !agent ? ["team"] : agent.lead ? ["team", "lead"] : ["team", "agents", agent.name];
+  const showTeamSettings: ShowTeamSettings = (team, agent) => {
+    const isDefault = team === DEFAULT_TEAM;
+    const root = isDefault ? ["team"] : ["teams", team];
+    const path = !agent ? root : agent.lead ? [...root, "lead"] : [...root, "agents", agent.name];
     const defines = (layer: Layer) =>
       path.reduce<Json | undefined>((value, key) => (isObject(value) ? value[key] : undefined), draftOf(layer, drafts));
     const owner = layers.findLast((layer) => defines(layer) !== undefined) ?? layers.at(-1);
     if (owner) setLayerId(owner.id);
-    setPage(agent && !agent.lead ? "members" : "team");
+    setPage(!isDefault ? "teams" : agent && !agent.lead ? "members" : "team");
     setQuery("");
     setView("settings");
-    setWantedField(agent ? path.join(".") : "team.enabled");
+    setWantedField(agent || !isDefault ? path.join(".") : "team.enabled");
+  };
+
+  /** For the user's first team, where they can also see the others. */
+  const defineTeams = () => {
+    setPage("teams");
+    setQuery("");
+    setView("settings");
   };
 
   useEffect(() => {
@@ -421,11 +505,10 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     setWantedField(null);
   }, [wantedField]);
 
-  const projects = [...new Set(tasks.map((task) => task.project))];
-  const listed = projects.length > 0 && !configuring && !(area && GLOBAL.includes(area));
+  const listed = projects.length > 0 && !configuring && area !== "boards" && !(area && GLOBAL.includes(area));
   // The list shows it otherwise.
   const waiting = tasks.find(
-    (task) => task !== active && reportOf(task).waiting && (!listed || settings.taskListCollapsed),
+    (task) => (task !== active || area === "boards") && reportOf(task).waiting && (!listed || settings.taskListCollapsed),
   );
   const showChat = (session: string) => {
     const task = tasks.find((other) => other !== active && reportOf(other).session === session);
@@ -453,7 +536,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         }}
         groups={projects.map((path) => {
           const own = tasks.filter((task) => task.project === path);
-          const chats = own.filter((task) => task.worktree === null);
+          const chats = own.filter((task) => task.worktree === null && task.board === null);
           return {
             id: path,
             title: folderName(path),
@@ -469,6 +552,15 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
               </Button>
             ),
             items: own.map((task) => {
+              if (task.board !== null) {
+                const branch = task.worktree?.branch;
+                return {
+                  value: task.id,
+                  label: boardOf(task)?.name ?? task.board,
+                  detail: [t("tasks:list.board"), ...(branch ? [branch] : [])].join(" · "),
+                  state: stateOf(reportOf(task), finished.has(task.id)),
+                };
+              }
               const title = task.worktree?.title ?? reportOf(task).title;
               return {
                 value: task.id,
@@ -524,6 +616,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
                 ...(project
                   ? [
                       { value: "chat" as const, label: t("app:nav.chat") },
+                      { value: "boards" as const, label: t("app:nav.boards") },
                       { value: "knowledge" as const, label: t("app:nav.knowledge") },
                       { value: "team" as const, label: t("app:nav.team") },
                     ]
@@ -607,7 +700,12 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
           }}
           removing={removing === task.id}
           onRemoving={onRemoving}
-          onRemoved={() => void removeTasks([task], true)}
+          onRemoved={() => {
+            // The board stays, and its team makes a new worktree when it goes on.
+            if (task.board === null) void removeTasks([task], true);
+            else setWorktree(task.id, null);
+          }}
+          work={workOf(task)}
         />
       ))}
       {describing !== null && (
@@ -686,6 +784,27 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
           saving={saving}
           onSave={save}
           onDiscard={discard}
+        />
+      )}
+      {area === "boards" && project !== null && (
+        <BoardsView
+          projects={projects}
+          project={project}
+          boards={boards}
+          value={board}
+          onChange={setBoard}
+          reportOf={(path, id) => {
+            const task = taskOf(path, id);
+            return task ? reportOf(task) : newReport();
+          }}
+          onChat={(path, id) => {
+            const task = taskOf(path, id);
+            if (!task) return;
+            // Back on the page, it shows the same board.
+            setBoard(boardKey(path, id));
+            void showTask(task).then((shown) => shown && setView("chat"));
+          }}
+          onTeams={defineTeams}
         />
       )}
       {area === "models" && <ModelsView state={library} />}

@@ -74,7 +74,7 @@ exists". A version with a suffix such as `0.8.1-beta.1` is published as a prerel
 
 ## Building
 
-You need a recent stable Rust toolchain (edition 2024, so Rust 1.85 or newer). Git is optional but
+You need a recent stable Rust toolchain (edition 2024, so Rust 1.89 or newer). Git is optional but
 recommended.
 
 ```sh
@@ -584,7 +584,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
 (`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{skills}` (`SKILLS_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
-(`TEAM_LEAD`, `TEAM_MEMBER`, `SUBAGENT`), `{from}`/`{message}` (`TEAM_REQUEST`), `{files}`
+(`TEAM_LEAD`, `TEAM_MEMBER`, `SUBAGENT`), `{from}`/`{message}` (`TEAM_REQUEST`), `{board}`/`{item}` (`BOARD_ITEM`), `{id}` (`BOARD_UNFINISHED`), `{files}`
 (`EDITS_APPLIED_BEFORE_TOOLS`, `UNDONE`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
@@ -606,6 +606,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
+| `BOARD_ITEM`, `BOARD_UNFINISHED`                       | how a team gets a work item of a [Kanban board](#kanban-boards), and the question when it ends without a report |
 | `SUBAGENT`                                             | role of an [agent profile](#agent-profiles) that works as a subagent |
 | `EDITS_APPLIED_BEFORE_TOOLS`, `EDITS_FAILED_BEFORE_TOOLS` | note to the model when a reply with tool calls also held edits |
 
@@ -1111,6 +1112,7 @@ search as a tool only.
 | `/remember [--user] <text>`   | Save a memory note (project, or user with `--user`)                 |
 | `/forget <name>`              | Delete a memory note                                                |
 | `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents; `--agent <name>` for those of a team agent |
+| `/board [next\|watch]`        | Show the [Kanban board](#kanban-boards) of `--board`; `next` lets the team do the next work item, `watch` all that become ready |
 | `/help`                       | List the commands                                                   |
 | `/exit`, `/quit`              | Leave (Ctrl-C and Ctrl-D also work)                                 |
 
@@ -1181,7 +1183,7 @@ How it behaves:
   `_persuader/files/list`, `add`, `drop` and `project` (see `src/acp/files.rs`) and take back edits
   with `_persuader/undo/next` and `run` (see `src/acp/undo.rs`). Memory notes and documents are managed
   with `_persuader/memory/*` and `_persuader/docs/*` (see `src/acp/knowledge.rs`);
-  `_persuader/team/get` describes the team with prompts, servers and documents. The
+  `_persuader/team/get` describes the team with prompts, servers and documents, with `team` one of `teams`. The
   [desktop app](desktop/README.md) uses them.
 - Sessions are stored in `~/.persuader/sessions/` (`PERSUADER_STATE_DIR`), so editors that support it
   can list, continue and delete them. A continued session has its messages, mode and files again, but
@@ -1283,6 +1285,58 @@ fewer tools to choose from, and its search finds what belongs to its role:
 - The page "Team" of the desktop app draws the team: who leads it, and the prompt, model, MCP tools and
   documents of each agent.
 
+## Kanban boards
+
+On a Kanban board you collect work for a team, and the team works it off by itself. A project can have
+several boards and the config several teams; each board is assigned to one team. The boards are on the page
+"Boards" of the [desktop app](desktop/README.md), where you create them and their work items.
+
+| Lane             | What it means                                                                   |
+|------------------|---------------------------------------------------------------------------------|
+| Backlog          | You collect epics, user stories, bugs and tasks here. The team leaves them alone. |
+| Ready            | The team takes the top item as soon as it has nothing else to do.               |
+| Work in Progress | The team works on it, or it waits for its parts or for you.                     |
+| Review           | The team is done. Check the result.                                             |
+| Done             | You accepted it. Only you move items here.                                      |
+
+- When an item is too large, the lead splits it into further items. They are the team's plan: they go to the
+  front of Ready, and the item they came from goes to Review once all of them are finished. An item can
+  have up to 20 parts, and those can be split once more.
+- The agents write comments on the item about what they do. Your comments are part of the task: to have
+  something changed, comment on it and move the item back to Ready.
+- If the team needs an answer from you, the item stays in progress and is marked. The team goes on with the others.
+- After an error, such as a server that does not answer, the team stops and the board says why. After a
+  restart it goes on with the item it had begun.
+- One item is one turn with a fresh context. The team works like in [team mode](#team-mode), which
+  does not have to be on: it edits, commits and asks before tool calls by the same rules.
+  The board is no way around an approval; to let a team work without you, set [rules](#approvals).
+
+More teams have a name each and look like `team`, with a `lead` and `agents`:
+
+```jsonc
+"teams": {
+    "backend": {
+        "lead": { "prompt": "Plan the work and let the coder do it, one step after the other." },
+        "agents": { "coder": { "prompt": "You write the server in Rust, with tests." } },
+    },
+    "web": {
+        "lead": { "prompt": "Let the designer describe the page before the coder builds it." },
+        "agents": {
+            "designer": { "prompt": "You design pages. Do not edit files.", "mode": "ask" },
+            "coder": { "prompt": "You write React components with stories." },
+        },
+    },
+}
+```
+
+The agents' own documents are in `team/<team>.<agent>/docs/` instead of `team/<agent>/docs/`; add them
+with `/docs add --agent <team>.<agent> <path>` or on the page "Team".
+
+In the terminal, `persuader --board <board>` works on a board with its team: `/board` shows it, `/board next`
+does the next item and `/board watch` waits for new ones until Ctrl-C. `<board>` is the name of its file in
+`~/.persuader/boards/<project>/`. Only one team works on a board at a time. A worktree uses the boards and
+teams of the main checkout.
+
 ## Repository map
 
 When git is available, the tool builds a compact map of the definitions in the tracked files (functions, structs,
@@ -1362,6 +1416,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--sap-adt-insecure-tls <BOOL>`            | `PERSUADER_SAP_ADT_INSECURE_TLS`            | `false`                        |
 | `--sap-adt-edit <BOOL>`                    | `PERSUADER_SAP_ADT_EDIT`                    | `true`                         |
 | `--team <BOOL>`                            | `PERSUADER_TEAM`                            | `false` (`team.enabled`)       |
+| `--board <BOARD>`                          | `PERSUADER_BOARD`                           | –                              |
 | `--lsp <BOOL>`                             | `PERSUADER_LSP`                             | `true`                         |
 | `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
 | `--memory <BOOL>`                          | `PERSUADER_MEMORY`                          | `true`                         |
@@ -1392,8 +1447,9 @@ accepted but does not currently alter behavior. Run `persuader --help` for the f
 - The prompt files, only when you run `persuader --init-prompts`.
 - Memory notes in `.persuader/memory/` (project) and `memory/` next to the user config, see Memory.
 - Documents you add with `/docs add` in `.persuader/docs/` (project) and `docs/` next to the user
-  config (global), those of team agents in `team/<agent>/docs/` at the same places, and the vectors of the semantic search in `~/.persuader/rag/`.
+  config (global), those of team agents in `team/<agent>/docs/` (`team/<team>.<agent>/docs/` for `teams`) at the same places, and the vectors of the semantic search in `~/.persuader/rag/`.
 - The tokens and costs of all requests in `~/.persuader/usage/`, see [Tokens and costs](#tokens-and-costs).
+- The [Kanban boards](#kanban-boards) of each project in `~/.persuader/boards/`.
 - The model library `models.json` next to the user config, only when you save a profile or model in the
   desktop app, which also keeps its own settings there (`gui.json`).
 - The LiteLLM model metadata cache in `caches/` next to the user config.
@@ -1415,6 +1471,7 @@ crates/persuader-config/  config files, shared with other frontends
   src/lib.rs       locations, loading and merging (also legacy TOML)
   src/jsonc.rs     JSON with comments and trailing commas
   src/edit.rs      changes single values and keeps comments
+crates/persuader-boards/  Kanban boards: lanes, rules and files, shared with other frontends
 crates/persuader-models/  what is known about models, shared with other frontends
   src/library.rs   `models.json`: provider profiles, own models and prices
   src/info.rs      LiteLLM's model database: download, cache, lookup
@@ -1440,6 +1497,7 @@ src/
     model_info.rs  model metadata (context windows) from litellm and providers
     claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)
   team/            team mode and subagents: config, lead and members, the `team_ask` tool
+  boards.rs        a team works on a Kanban board (`--board`)
   tools/           Toolbox: one entry point to offer and run tools, approval policy
     builtin/       built-in tools (read_offloaded_context, memory_read/search, semantic_search,
                    lsp_*, read_file, find_files, search_text, run_command, fetch_url,

@@ -1,0 +1,1 @@
+You ended your answer, but the work item #{id} is still in progress. If it is finished, call `board_report` with the status `done` and a summary. If something is missing, do it now and report then. If you cannot go on without the user, call `board_report` with the status `blocked` and say what you need.

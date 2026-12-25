@@ -63,9 +63,10 @@ const FLUSH_INTERVAL = 50;
 
 /**
  * The agent of `task`; it ends with the component. `revision` changes with the
- * config, of which a running agent still uses the old one.
+ * config, of which a running agent still uses the old one. With `board` it leads the
+ * team of that Kanban board.
  */
-export function useAgent(task: string, revision: number) {
+export function useAgent(task: string, revision: number, board: string | null = null) {
   const [status, setStatus] = useState<AgentStatus>({ state: "stopped" });
   const [startedWith, setStartedWith] = useState(revision);
   const latest = useRef(revision);
@@ -235,7 +236,7 @@ export function useAgent(task: string, revision: number) {
       };
       let next: AgentStatus;
       try {
-        const info = await startAgent(task, project, open, onEvent);
+        const info = await startAgent(task, project, open, onEvent, board);
         // It may have crashed before this result arrived.
         next = crash ? { state: "failed", error: crash } : { state: "ready", ...info };
       } catch (reason) {
@@ -273,7 +274,7 @@ export function useAgent(task: string, revision: number) {
       );
       return true;
     },
-    [flush, showMode, showOptions, task, update],
+    [board, flush, showMode, showOptions, task, update],
   );
 
   const stop = useCallback(async () => {
@@ -419,6 +420,7 @@ export function useAgent(task: string, revision: number) {
     context,
     todos,
     chats,
+    clear,
     newChat,
     deleteChat,
     start,

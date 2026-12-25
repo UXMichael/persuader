@@ -4,6 +4,7 @@
   "busy": "Das Team wird nach dieser Antwort angezeigt.",
   "intro": "Sie sprechen mit der Leitung, die Aufgaben an die Mitglieder verteilt. Wählen Sie einen Agenten, um alles zu sehen, was er kennt und nutzen kann.",
   "chart": "Team",
+  "choose": "Team auswählen",
   "settings": "Team-Einstellungen",
   "lead": "Leitet das Team",
   "prompt": "Prompt",
@@ -22,6 +23,10 @@
   "off": {
     "title": "Der Team-Modus ist ausgeschaltet",
     "text": "Dies ist das Team aus der Konfiguration. Bis Sie den Team-Modus einschalten und den Agenten neu starten, arbeitet nur der Agent des Chats."
+  },
+  "named": {
+    "title": "Dieses Team arbeitet an Kanban-Boards",
+    "text": "Weisen Sie ihm auf der Seite „Boards“ ein Board zu. In diesem Chat arbeitet es nicht."
   },
   "waiting": {
     "title": "Das Team startet mit Ihrer ersten Nachricht",

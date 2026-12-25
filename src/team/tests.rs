@@ -156,6 +156,7 @@ async fn the_lead_delegates_a_task_and_gets_the_members_reply() {
     let mut member = coder(temp.path(), &coder_backend);
     member.chat_mode = "code".into();
     lead.tools.team = Some(Team::assemble(
+        DEFAULT_TEAM,
         "teamlead",
         vec![("coder".into(), "Writes code".into(), member)],
     ));
@@ -204,6 +205,7 @@ async fn members_ask_each_other_but_never_an_agent_that_is_waiting() {
     ]));
     let mut lead = coder(temp.path(), &lead_backend);
     lead.tools.team = Some(Team::assemble(
+        DEFAULT_TEAM,
         "teamlead",
         vec![
             (
@@ -242,6 +244,7 @@ async fn invalid_requests_are_answered_with_errors() {
     let temp = tempfile::tempdir().unwrap();
     let backend = Arc::new(MockBackend::new(["unused"]));
     let link = Team::assemble(
+        DEFAULT_TEAM,
         "teamlead",
         vec![("coder".into(), "Codes".into(), coder(temp.path(), &backend))],
     );
@@ -400,6 +403,7 @@ async fn a_member_that_edits_and_asks_in_one_reply_shows_the_edited_file() {
     member.add_file("main.rs", false);
     let mut lead = coder(temp.path(), &lead_backend);
     lead.tools.team = Some(Team::assemble(
+        DEFAULT_TEAM,
         "teamlead",
         vec![
             ("coder".into(), "Codes".into(), member),
@@ -634,6 +638,7 @@ async fn agents_have_servers_and_documents_of_their_own() {
         can_edit: false,
         skills: None,
         todos: None,
+        board: None,
     };
     let hidden = ToolCallRequest {
         id: "call_1".into(),
@@ -673,4 +678,48 @@ async fn agents_have_servers_and_documents_of_their_own() {
     assert_eq!(agents[3]["documents"][0]["scope"], "user");
     drop(team);
     lead.tools.shutdown().await;
+}
+
+fn args_with(team: Value, teams: Value) -> Args {
+    let mut args = Args::parse_from(["persuader"]);
+    args.team_config = team;
+    args.teams = teams;
+    args
+}
+
+#[test]
+fn a_config_can_have_several_teams() {
+    let named = json!({
+        "lead": {"prompt": "Lead."},
+        "agents": {"coder": {"prompt": "Write Rust."}},
+    });
+    let broken = json!({"lead": {"prompt": "Lead."}});
+    let teams = json!({"backend": named, "broken": broken, "../x": named});
+    let args = args_with(team_config(), teams.clone());
+    assert_eq!(
+        TeamConfig::names(&args),
+        ["default", "../x", "backend", "broken"]
+    );
+    let default = TeamConfig::find(&args, DEFAULT_TEAM).unwrap();
+    assert_eq!(default.agent_id("coder"), "coder");
+    let backend = TeamConfig::find(&args, "backend").unwrap();
+    assert_eq!(backend.agents[0].1.prompt, "Write Rust.");
+    // Another agent than the coder of the team in `team`, with other documents.
+    assert_eq!(backend.agent_id("coder"), "backend.coder");
+    check_agent_id("backend.coder", "agent").unwrap();
+    for (name, reason) in [
+        ("broken", "`teams.broken.agents`"),
+        ("../x", "`teams.../x`"),
+        ("missing", "no team `missing`"),
+    ] {
+        let error = TeamConfig::find(&args, name).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+    assert_eq!(
+        TeamConfig::names(&args_with(Value::Null, Value::Null)),
+        [""; 0]
+    );
+    for id in ["../x", "a.b.c", "a/b.c", ".", "a."] {
+        assert!(check_agent_id(id, "agent").is_err(), "{id}");
+    }
 }

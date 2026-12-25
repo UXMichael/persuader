@@ -36,7 +36,7 @@ const MAX_TITLE: usize = 80;
 #[serde(rename_all = "camelCase")]
 pub struct Worktree {
     /// The root of the worktree; it identifies the task.
-    path: PathBuf,
+    pub path: PathBuf,
     /// The folder in it that matches the project.
     folder: PathBuf,
     title: String,
@@ -510,6 +510,17 @@ async fn run<T: Send + 'static>(
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| format!("{error:#}"))
+}
+
+/// The worktree of a Kanban board: the one at `path`, or a new one with this title.
+pub fn for_board(project: &Path, path: Option<&str>, title: &str) -> Result<Worktree> {
+    let base = base()?;
+    if let Some(path) = path
+        && let Ok(worktree) = find(&base, project, Path::new(path))
+    {
+        return Ok(worktree);
+    }
+    create(&base, project, title, "")
 }
 
 #[tauri::command]

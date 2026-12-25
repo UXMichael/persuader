@@ -133,6 +133,11 @@ pub struct Args {
     /// `"team": { "enabled": true, ... }`.
     #[arg(long, env = "PERSUADER_TEAM", default_value_t = false, action = ArgAction::Set)]
     pub team: bool,
+    /// Work on this Kanban board of the project with the team it is assigned to
+    /// (`team` or an entry of `teams` in the config). `/board` shows the board and
+    /// starts the work.
+    #[arg(long, env = "PERSUADER_BOARD")]
+    pub board: Option<String>,
     /// URL of the SAP system for ADT, e.g. https://sap.example.com:44300.
     #[arg(long, env = "PERSUADER_SAP_ADT_URL")]
     pub sap_adt_url: Option<String>,
@@ -227,6 +232,9 @@ pub struct Args {
     /// The `team` config section (lead and agents).
     #[arg(skip)]
     pub team_config: serde_json::Value,
+    /// The `teams` config section: more teams by name, for boards.
+    #[arg(skip)]
+    pub teams: serde_json::Value,
     /// The `approvals` config section: which tool calls ask, run or are refused.
     #[arg(skip)]
     pub approvals: Arc<Approvals>,
@@ -258,9 +266,18 @@ impl Args {
 
         let cwd = std::env::current_dir()?;
         let git_root = crate::repo::GitRepo::discover(&cwd).map(|repo| repo.root);
+        // The board belongs to the project, so its team does, too: the worktree the team
+        // works in may hold an older config, which does not know the team yet.
+        let main = |folder: &Path| {
+            initial
+                .board
+                .as_ref()
+                .and_then(|_| persuader_config::main_checkout(folder))
+                .unwrap_or_else(|| folder.to_path_buf())
+        };
         let layers = crate::cli::config::load_layers(
-            &cwd,
-            git_root.as_deref(),
+            &main(&cwd),
+            git_root.as_deref().map(main).as_deref(),
             initial.config.as_deref().map(Path::new),
         )?;
         let config = crate::cli::config::merge_layers(&layers);
@@ -272,6 +289,7 @@ impl Args {
         args.mcp_servers = config.get("mcp_servers").cloned().unwrap_or_default();
         args.lsp_servers = config.get("lsp_servers").cloned().unwrap_or_default();
         args.team_config = config.get("team").cloned().unwrap_or_default();
+        args.teams = config.get("teams").cloned().unwrap_or_default();
         args.llm = crate::cli::config::llm_config(&config)?;
         // Read per file: a project's file may only make the rules stricter.
         let mut approvals = Approvals::default();

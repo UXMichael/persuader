@@ -14,9 +14,16 @@ use persuader_config::{CONFIG_SCHEMA, DEFAULT_CONFIG, jsonc};
 use serde_json::{Map, Value, json};
 
 /// Options that only make sense on the command line.
-const CLI_ONLY: [&str; 5] = ["config", "init-config", "init-prompts", "help", "version"];
+const CLI_ONLY: [&str; 6] = [
+    "board",
+    "config",
+    "init-config",
+    "init-prompts",
+    "help",
+    "version",
+];
 /// Top-level schema keys that are not options of their own.
-const STRUCTURAL_KEYS: [&str; 9] = [
+const STRUCTURAL_KEYS: [&str; 10] = [
     "$schema",
     "approvals",
     "file",
@@ -26,6 +33,7 @@ const STRUCTURAL_KEYS: [&str; 9] = [
     "lsp_servers",
     "profiles",
     "sap_adt",
+    "teams",
 ];
 
 fn schema() -> Value {
@@ -323,9 +331,11 @@ fn the_schema_lists_the_tools_that_can_ask_with_what_they_do_by_default() {
     let mut expected: Vec<&str> = crate::tools::builtin::all()
         .iter()
         .map(|tool| tool.name())
-        // These only read persuader's own state.
+        // These only read persuader's own state, or change the board that the user has
+        // given to the team.
         .filter(|name| {
             !["skill", "semantic_search", "read_offloaded_context"].contains(name)
+                && !name.starts_with("board_")
                 && !name.starts_with("lsp_")
                 && !name.starts_with("memory_")
         })

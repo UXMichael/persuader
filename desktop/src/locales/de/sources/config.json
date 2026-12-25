@@ -106,7 +106,7 @@
   "May only contain letters, digits, _ and -.": "Darf nur Buchstaben, Ziffern, _ und - enthalten.",
   "MCP servers only this agent uses, by name, as in the top-level mcp_servers. A name stands for one server in the whole team: use another one than the shared servers, and the same one for two agents only if the servers are the same.": "MCP-Server nach Namen, die nur dieser Agent nutzt, wie im obersten mcp_servers. Ein Name steht im ganzen Team für einen Server: Verwenden Sie einen anderen als die gemeinsamen Server, und denselben für zwei Agenten nur, wenn die Server gleich sind.",
   "Also use the MCP servers that all agents share: those of the top-level mcp_servers, .mcp.json, sap_adt and extensions.": "Auch die MCP-Server nutzen, die alle Agenten gemeinsam haben: die aus dem obersten mcp_servers, .mcp.json, sap_adt und Erweiterungen.",
-  "Also find the documents that all agents share. Its own documents (added on the page Team, or with /docs add --agent <name>) and the files of the repository are always searched.": "Auch die Dokumente finden, die alle Agenten gemeinsam haben. Die eigenen Dokumente (hinzugefügt auf der Seite „Team“ oder mit /docs add --agent <name>) und die Dateien des Repositorys werden immer durchsucht.",
+  "Also find the documents that all agents share. Its own documents (added on the page Team, or with /docs add --agent <name>, <team>.<name> for a team in teams) and the files of the repository are always searched.": "Auch die Dokumente finden, die alle Agenten gemeinsam haben. Die eigenen Dokumente (hinzugefügt auf der Seite „Team“ oder mit /docs add --agent <name>, bei einem Team in teams <team>.<name>) und die Dateien des Repositorys werden immer durchsucht.",
   "The team lead: the agent you talk to, in the terminal and in ACP mode. It plans the work, asks the members and gives the final answer.": "Die Teamleitung: der Agent, mit dem Sie sprechen, im Terminal und im ACP-Modus. Sie plant die Arbeit, fragt die Mitglieder und gibt die endgültige Antwort.",
   "Name the members know the lead by. Default: teamlead.": "Name, unter dem die Mitglieder die Leitung kennen. Standard: teamlead.",
   "Instructions for coordinating the team, added to the lead's system prompt.": "Anweisungen zur Koordination des Teams, ergänzen den System-Prompt der Leitung.",
@@ -177,5 +177,9 @@
   "LSP language id (default: derived from the extension).": "Sprach-ID im LSP (Standard: aus der Dateiendung abgeleitet).",
   "Environment variables for the server.": "Umgebungsvariablen für den Server.",
   "initializationOptions sent with the initialize request.": "initializationOptions, die mit der Anfrage initialize gesendet werden.",
-  "Settings returned for workspace/configuration requests.": "Einstellungen als Antwort auf Anfragen workspace/configuration."
+  "Settings returned for workspace/configuration requests.": "Einstellungen als Antwort auf Anfragen workspace/configuration.",
+  "More teams by name. A Kanban board (page Boards of the desktop app, --board) is assigned to one of them or to the team in team, and that team works on its items. They need no team mode.": "Weitere Teams nach Namen. Ein Kanban-Board (Seite „Boards“ der Desktop-App, --board) wird einem davon oder dem Team in team zugewiesen, und dieses Team bearbeitet die Workitems. Der Team-Modus ist dafür nicht nötig.",
+  "Letters, digits, _ and -. The name default stands for the team in team.": "Buchstaben, Ziffern, _ und -. Der Name default steht für das Team in team.",
+  "May only contain letters, digits, _ and -, and must not be default.": "Darf nur Buchstaben, Ziffern, _ und - enthalten und nicht default sein.",
+  "A team with a lead and members, like the one in team.": "Ein Team mit Leitung und Mitgliedern wie das in team."
 }

@@ -24,6 +24,7 @@
   "team": {
     "lead": "Der Team-Modus braucht eine Teamleitung.",
     "member": "Der Team-Modus braucht mindestens ein Mitglied.",
+    "memberNeeded": "Ein Team braucht mindestens ein Mitglied.",
     "nameTaken": "Diesen Namen hat bereits die Teamleitung.",
     "serverShared": "Diesen Namen hat bereits ein gemeinsamer MCP-Server. Wählen Sie einen anderen.",
     "serverTaken": "Ein anderer Agent hat unter diesem Namen einen anderen MCP-Server. Wählen Sie einen anderen Namen."

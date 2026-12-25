@@ -4,6 +4,7 @@
   "busy": "The team is shown after this answer.",
   "intro": "You talk to the lead, who hands tasks to the members. Choose an agent to see all it knows and can use.",
   "chart": "Team",
+  "choose": "Choose a team",
   "settings": "Team settings",
   "lead": "Leads the team",
   "prompt": "Prompt",
@@ -22,6 +23,10 @@
   "off": {
     "title": "Team mode is off",
     "text": "This is the team from the config. Only the agent of the chat works until you turn team mode on and start the agent again."
+  },
+  "named": {
+    "title": "This team works on Kanban boards",
+    "text": "Assign it to a board on the page Boards. It does not work in this chat."
   },
   "waiting": {
     "title": "The team starts with your first message",

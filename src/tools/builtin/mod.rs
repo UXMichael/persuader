@@ -5,6 +5,7 @@
 //! To add one, implement [`BuiltinTool`] and list it in [`all`]. A call that
 //! is not local and read-only must ask the user: see [`BuiltinTool::approval`].
 
+pub mod board;
 pub mod command;
 pub mod edit;
 pub mod fetch;
@@ -75,6 +76,10 @@ pub fn all() -> &'static [&'static dyn BuiltinTool] {
         &command::RunCommand,
         &fetch::FetchUrl,
         &todo::UpdateTodos,
+        &board::ReadBoard,
+        &board::CommentItem,
+        &board::CreateItem,
+        &board::ReportItem,
         &skill::LoadSkill,
         &lsp::Diagnostics,
         &lsp::Definition,

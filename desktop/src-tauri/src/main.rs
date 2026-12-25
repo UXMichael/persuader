@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent;
+mod boards;
 mod config;
 mod extensions;
 mod library;
@@ -61,6 +62,11 @@ fn main() {
             agent::stop_agent,
             agent::stop_agents,
             agent::undo_change,
+            boards::board_worktree,
+            boards::change_board,
+            boards::create_board,
+            boards::delete_board,
+            boards::list_boards,
             config::load_config,
             config::save_config,
             extensions::allow_extension,

@@ -1,12 +1,12 @@
 [workspace]
-members = ["crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models", "desktop/src-tauri"]
+members = ["crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models", "desktop/src-tauri"]
 # Plain `cargo test`/`cargo clippy` cover the library crates, too, but not the
 # desktop app: it needs the built frontend and, on Linux, WebKitGTK.
-default-members = [".", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models"]
+default-members = [".", "crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models"]
 
 [package]
 name = "Persuader"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -42,6 +42,7 @@ liter-llm = "3"
 # Text of PDF documents for the semantic search; optional, see [features].
 pdf-extract = { version = "0.12", optional = true }
 open = "5"
+persuader-boards = { path = "crates/persuader-boards" }
 persuader-config = { path = "crates/persuader-config" }
 persuader-extensions = { path = "crates/persuader-extensions" }
 persuader-models = { path = "crates/persuader-models" }

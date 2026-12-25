@@ -92,6 +92,20 @@ suite("rules across keys", () => {
     expect(messages({ team: { enabled: true, lead: { name: "boss", prompt: "x" }, agents } })).toEqual([]);
   });
 
+  test("other teams are checked without team mode", () => {
+    const teams = (team: JsonObject) => messages({ teams: { web: team } });
+    expect(teams({ lead: { prompt: "x" }, agents: { coder: { prompt: "y" } } })).toEqual([]);
+    expect(teams({ lead: { prompt: "x" }, agents: {} })).toEqual([
+      "teams.web.agents: A team needs at least one member.",
+    ]);
+    expect(teams({ lead: { name: "coder", prompt: "x" }, agents: { coder: { prompt: "y" } } })).toEqual([
+      "teams.web.agents.coder: The team lead already has this name.",
+    ]);
+    expect(messages({ teams: { default: { lead: { prompt: "x" }, agents: { a: { prompt: "y" } } } } })).toEqual([
+      "teams.default: May only contain letters, digits, _ and -, and must not be default.",
+    ]);
+  });
+
   test("a name of an MCP server stands for one server in the whole team", () => {
     const team = (shared: JsonObject, a: JsonObject, b: JsonObject) =>
       messages({

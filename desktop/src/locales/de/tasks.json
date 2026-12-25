@@ -7,6 +7,7 @@
     "new": "Neue Aufgabe",
     "newIn": "Neue Aufgabe in {{project}}",
     "noBranch": "kein Branch",
+    "board": "Kanban-Board",
     "deleteHint": "Löscht diese Aufgabe und ihren Worktree nach einer Rückfrage",
     "close": "{{title}} schließen",
     "closeHint": "Schließt diese Aufgabe. Ihr Chat bleibt unter „Chats“.",
@@ -35,6 +36,7 @@
     "merged_one": "{{count}} Commit in {{target}} gemergt.",
     "merged_other": "{{count}} Commits in {{target}} gemergt.",
     "delete": "Aufgabe löschen",
+    "deleteOnly": "Worktree löschen",
     "deleteHint": "Löscht den Worktree nach einer Rückfrage",
     "blocked": {
       "nothing": "Es gibt noch nichts zu mergen.",

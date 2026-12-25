@@ -1,4 +1,5 @@
 mod acp;
+mod boards;
 mod cli;
 mod coders;
 mod context;
@@ -210,6 +211,21 @@ fn setup_profiles(coder: &mut Coder, args: &Args) -> Result<()> {
     profiles::setup(coder, &args.profiles, &base)
 }
 
+/// Gives the lead of `team` the board of `--board` in the project `folder`. Call it
+/// before the team is set up, which shares it.
+fn setup_board(
+    args: &Args,
+    coder: &mut Coder,
+    folder: &Path,
+    team: Option<&team::TeamConfig>,
+) -> Result<()> {
+    if let (Some(board), Some(team)) = (&args.board, team) {
+        let boards = persuader_boards::Boards::of(folder)?;
+        coder.board = Some(boards::BoardLink::open(boards, board, team)?);
+    }
+    Ok(())
+}
+
 /// Where the usage of all requests is written down (see [`llm::usage`]).
 fn usage_dir() -> Option<PathBuf> {
     Some(context::embeddings::state_dir()?.join("usage"))
@@ -331,10 +347,10 @@ async fn run() -> Result<()> {
         return Ok(());
     }
     let root = std::env::current_dir().context("could not determine current directory")?;
-    let team = if args.team {
-        Some(team::TeamConfig::parse(&args.team_config)?)
-    } else {
-        None
+    let team = match &args.board {
+        Some(board) => Some(boards::team_of(&args, &root, board)?),
+        None if args.team => Some(team::TeamConfig::parse(&args.team_config)?),
+        None => None,
     };
     let repo = if args.no_git {
         None
@@ -573,6 +589,7 @@ async fn run() -> Result<()> {
         backend: &crate::team::provider_backend,
         notify: &notify,
     };
+    setup_board(&args, &mut coder, &root, team.as_ref())?;
     match &team {
         Some(team) => team::setup(&mut coder, team, &defaults).await,
         None => team::setup_subagents(&mut coder, &defaults),
@@ -638,6 +655,12 @@ async fn run() -> Result<()> {
         if line.is_empty() {
             continue;
         }
+        if let Some(request) = boards::Request::parse(line) {
+            if let Err(error) = work_on_board(request, &mut coder, &io, api_key_configured).await {
+                io.tool_error(&format!("{error:#}"));
+            }
+            continue;
+        }
         let skill = commands::skill_message(line, &coder);
         if skill.is_none()
             && let Some(command) = commands::parse_command(line)
@@ -685,12 +708,51 @@ async fn run() -> Result<()> {
     Ok(())
 }
 
+/// `/board next` and `/board watch` in the terminal.
+async fn work_on_board(
+    request: boards::Request,
+    coder: &mut Coder,
+    io: &InputOutput,
+    api_key_configured: bool,
+) -> Result<()> {
+    let mut waiting = false;
+    loop {
+        coder.usage.start_answer();
+        let worked = boards::work_next(coder, &|text| io.tool_output(text), &|error, coder| {
+            describe_send_error(error, coder, api_key_configured)
+        })
+        .await;
+        show_notices(coder, io);
+        let worked = worked?;
+        if worked {
+            println!();
+            show_usage(coder, io);
+        }
+        if request == boards::Request::Next {
+            if !worked {
+                io.tool_output("No work item is ready.");
+            }
+            return Ok(());
+        }
+        if !worked {
+            if !waiting {
+                io.tool_output("Waiting for work items in the lane Ready. Ctrl-C ends persuader.");
+            }
+            tokio::time::sleep(boards::WATCH_INTERVAL).await;
+        }
+        waiting = !worked;
+    }
+}
+
 async fn run_message(
     message: &str,
     coder: &mut Coder,
     io: &mut InputOutput,
     api_key_configured: bool,
 ) -> Result<()> {
+    if let Some(request) = boards::Request::parse(message) {
+        return work_on_board(request, coder, io, api_key_configured).await;
+    }
     io.log_chat("user", message)?;
     coder.summarize_history().await?;
     let response_mode = coder.chat_mode.clone();

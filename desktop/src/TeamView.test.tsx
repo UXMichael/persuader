@@ -22,6 +22,7 @@ const wiki: api.McpServer = {
 };
 const agent = (name: string, more: Partial<api.TeamAgent> = {}): api.TeamAgent => ({
   name,
+  id: name,
   lead: false,
   description: null,
   prompt: `You are ${name}.`,
@@ -34,6 +35,7 @@ const agent = (name: string, more: Partial<api.TeamAgent> = {}): api.TeamAgent =
   ...more,
 });
 const team: api.Team = {
+  name: "default",
   enabled: true,
   running: true,
   sharedDocuments: 2,
@@ -92,7 +94,7 @@ afterEach(cleanup);
 const go = async (name: string | RegExp) => user.click(await screen.findByRole("button", { name }));
 
 async function open(shown: api.Team | null) {
-  vi.mocked(api.getTeam).mockResolvedValue(shown);
+  vi.mocked(api.getTeam).mockResolvedValue({ team: shown, teams: shown ? [shown.name] : [] });
   render(<App />);
   await go("Start agent");
   await screen.findByText("running");
@@ -161,4 +163,29 @@ test("says why no team works", async () => {
   cleanup();
   await open({ ...team, running: false });
   expect(await screen.findByText("The team starts with your first message")).toBeTruthy();
+});
+
+test("other teams of the config are shown and changed where they are defined", async () => {
+  const web: api.Team = {
+    ...team,
+    name: "web",
+    enabled: false,
+    running: false,
+    agents: [agent("boss", { id: "web.boss", lead: true }), agent("coder", { id: "web.coder" })],
+  };
+  vi.mocked(api.getTeam).mockImplementation(async (_, name) => ({
+    team: name === "web" ? web : team,
+    teams: ["default", "web"],
+  }));
+  render(<App />);
+  await go("Start agent");
+  await screen.findByText("running");
+  await go("Team");
+  await go("web");
+  expect(await screen.findByText("This team works on Kanban boards")).toBeTruthy();
+  await go("coder");
+  // The agents of all teams have their documents next to each other.
+  await waitFor(() => expect(api.listDocuments).toHaveBeenLastCalledWith(ANY, "web.coder"));
+  await go("Edit coder");
+  expect(screen.getByRole("heading", { name: "More teams" })).toBeTruthy();
 });

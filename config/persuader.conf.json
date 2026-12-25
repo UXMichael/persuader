@@ -147,6 +147,13 @@
     //         },
     //     },
     // },
+    // More teams, each for one or more Kanban boards (page Boards of the desktop app).
+    // "teams": {
+    //     "backend": {
+    //         "lead": { "prompt": "Plan the work and let the coder do it, one step after the other." },
+    //         "agents": { "coder": { "prompt": "You write the server in Rust, with tests." } },
+    //     },
+    // },
 
     // --- MCP servers ---------------------------------------------------------
 

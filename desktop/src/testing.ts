@@ -9,13 +9,14 @@ const toggle = (list: string[], entry: string, on: boolean) => [
   ...(on ? [entry] : []),
 ];
 
-/** Needs `loadSettings` and `changeSettings` of `./api` to be mocks. */
+/** Needs `loadSettings`, `changeSettings` and `listBoards` of `./api` to be mocks. */
 export function startWith(start: Partial<api.Settings> = {}) {
   let settings: api.Settings = {
     ...DEFAULTS,
     openProjects: start.project ? [start.project] : [],
     ...start,
   };
+  vi.mocked(api.listBoards).mockResolvedValue({ boards: [], problems: [] });
   vi.mocked(api.loadSettings).mockImplementation(async () => ({
     path: "/gui.json",
     settings,

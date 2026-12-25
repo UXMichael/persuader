@@ -1,6 +1,8 @@
 import { createContext, useContext } from "react";
 import type { DiffLabels } from "./components/Diff.tsx";
+import type { DrawerLabels } from "./components/Drawer.tsx";
 import type { ErrorSummaryLabels } from "./components/ErrorSummary.tsx";
+import type { KanbanBoardLabels } from "./components/KanbanBoard.tsx";
 import type { SideNavLabels } from "./components/Navigation.tsx";
 import type { SidePanelLabels } from "./components/SidePanel.tsx";
 import type { ThinkingLabels } from "./components/Thinking.tsx";
@@ -10,7 +12,9 @@ import type { TypeaheadLabels } from "./components/Typeahead.tsx";
 /** The texts that components bring themselves, by component. */
 export interface Labels {
   diff: DiffLabels;
+  drawer: DrawerLabels;
   errorSummary: ErrorSummaryLabels;
+  kanbanBoard: KanbanBoardLabels;
   sideNav: SideNavLabels;
   sidePanel: SidePanelLabels;
   thinking: ThinkingLabels;

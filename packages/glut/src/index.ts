@@ -5,6 +5,7 @@ export { Badge, type BadgeProps } from "./components/Badge.tsx";
 export { axisSteps, BarChart, type Bar, type BarChartProps } from "./components/BarChart.tsx";
 export { BottomPanel, type BottomPanelProps } from "./components/BottomPanel.tsx";
 export { Button, type ButtonProps } from "./components/Button.tsx";
+export { Comment, CommentList, type CommentProps } from "./components/CommentList.tsx";
 export { CodeBlock, type CodeBlockProps } from "./components/CodeBlock.tsx";
 export {
   compare,
@@ -16,6 +17,7 @@ export {
   type DiffProps,
   type FileVersions,
 } from "./components/Diff.tsx";
+export { Drawer, type DrawerLabels, type DrawerProps } from "./components/Drawer.tsx";
 export { Disclosure, type DisclosureProps } from "./components/Disclosure.tsx";
 export { Entry, EntryList, type EntryProps } from "./components/EntryList.tsx";
 export {
@@ -51,6 +53,13 @@ export {
 export { ForgeSymbol, type ForgeSymbolProps } from "./components/ForgeSymbol.tsx";
 export { Icon, StarIcon, TrashIcon } from "./components/Icon.tsx";
 export { IconToggle, type IconToggleProps } from "./components/IconToggle.tsx";
+export {
+  KanbanBoard,
+  type KanbanBoardLabels,
+  type KanbanBoardProps,
+  type KanbanCard,
+  type KanbanLane,
+} from "./components/KanbanBoard.tsx";
 export { Message, type MessageProps } from "./components/Message.tsx";
 export { Meter, type MeterProps } from "./components/Meter.tsx";
 export {

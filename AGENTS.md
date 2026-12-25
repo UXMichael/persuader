@@ -7,7 +7,7 @@ This file provides guidance to various AI agents when working with code in this 
 programmer. It chats with an LLM, applies code edits, and (inside a git repo) auto-commits each
 change. It also runs MCP tools, including an integrated SAP ADT server and the hosted Tableau MCP.
 
-- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
+- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.89+).
 - Workspace: root crate (binary only, **no lib target**) plus the `tableau` crate in
   `src/mcp/tableau/` (its own Cargo package, not a module of the root crate).
 - LLM calls go through `liter-llm` 3; MCP through `rmcp`, pinned to `=3.16.0` in **both** crates.
@@ -39,6 +39,7 @@ cargo live-test                  # alias in .cargo/config.toml; live tests, see 
 ## Layout
 
 ```
+crates/persuader-boards/  Kanban boards of the projects: lanes, rules, files
 crates/persuader-config/  config files: paths, loading/merging, JSONC, comment-preserving edits
 desktop/           desktop app (Tauri 2, React, TypeScript, Vite), settings and chat
 src/main.rs        startup: args/config, MCP connect, REPL loop, one-shot mode, --acp dispatch

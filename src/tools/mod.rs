@@ -63,6 +63,8 @@ pub struct ToolContext<'a> {
     pub skills: Option<&'a SkillStore>,
     /// The steps of the task shown to the user; `None` for team members.
     pub todos: Option<&'a builtin::todo::TodoList>,
+    /// The Kanban board the team works on.
+    pub board: Option<&'a crate::boards::BoardLink>,
 }
 
 /// A provider of external tools, such as the connected MCP servers.

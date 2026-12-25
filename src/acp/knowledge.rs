@@ -15,7 +15,7 @@
 //! - `docs/delete` (`scope`, `name`)
 //!
 //! With `agent`, `docs/list`, `docs/add` and `docs/delete` mean the documents that only
-//! this agent of the team has.
+//! this agent of the team has: its `id` in `team/get`.
 //!
 //! Lists are `null` when the config switched the feature off. There is no
 //! approval: these are actions of the user, not of the model.
@@ -27,7 +27,7 @@ use super::rpc::{METHOD_NOT_FOUND, RpcError};
 use crate::coders::Coder;
 use crate::context::memory::{self, MemoryStore, Note, Scope};
 use crate::context::rag::{Filter, RagIndex, Source, supported_formats};
-use crate::team::{check_name, document};
+use crate::team::{check_agent_id, document};
 use crate::utils::{model_path, resolve_path};
 
 const PREFIX: &str = "_persuader/";
@@ -52,7 +52,7 @@ pub async fn handle(coder: &Coder, method: &str, params: &Value) -> Result<Value
                 let rag = match params.get("agent").and_then(Value::as_str) {
                     Some(agent) => {
                         // The name becomes a part of the path.
-                        check_name(agent, "agent")
+                        check_agent_id(agent, "agent")
                             .map_err(|error| RpcError::invalid_params(format!("{error:#}")))?;
                         Arc::new(rag.for_agent(agent, false))
                     }

@@ -9,11 +9,11 @@ programmer. The user adds files to a chat, the LLM answers with edits, persuader
 (inside a git repo) auto-commits each change. Beyond aider it calls MCP tools (configured
 `mcp_servers`, optionally with OAuth, plus the integrated SAP ADT server, opt-in),
 runs as an ACP agent for editors, uses language servers, keeps memory notes across sessions, searches
-code and documents semantically (RAG) and has a team mode with several agents.
+code and documents semantically (RAG) and has a team mode with several agents, which also work off Kanban boards.
 
-- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.85+).
+- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.89+).
 - The root crate is binary only (**no lib target**). Workspace members: the libraries
-  `crates/persuader-config` (config files), `crates/persuader-extensions` (extensions) and
+  `crates/persuader-boards` (Kanban boards), `crates/persuader-config` (config files), `crates/persuader-extensions` (extensions) and
   `crates/persuader-models` (model library), and
   `desktop/src-tauri`, the Tauri desktop app that shares them. The app is not a default member: plain `cargo build`/`test` skip it.
 - JavaScript: a pnpm workspace (`pnpm-workspace.yaml`, one lockfile in the root) of `desktop` and
@@ -67,6 +67,9 @@ cargo live-test                  # live tests against local LLMs + IntelliJ MCP 
 
 ```
 build.rs              linker arguments: 8 MB main stack on Windows, prebuilt ONNX Runtime on Apple Silicon
+crates/persuader-boards/
+                      Kanban boards: lib.rs (lanes, items and all rules: what the team takes, plans, hands
+                      over), store.rs (files in `boards/` of the state dir, locks between processes)
 crates/persuader-config/
                       config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
@@ -97,12 +100,14 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       SidePanel.tsx (tabs: files in the chat, undo, chats), tasks.tsx (tasks that run at the same
                       time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents),
                       TeamView.tsx (page "Team": who has which prompt, MCP tools and documents),
+                      boards.ts (reads the boards, starts a team when it has work), BoardsView.tsx (page "Boards"),
+                      markdown.tsx (untrusted Markdown),
                       ExtensionsView.tsx (page "Extensions": installed ones, catalog);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
                       from liter-llm, for settings and library), library.rs (`models.json` and the models of
                       all sources), settings.rs (`gui.json`), worktrees.rs (creates, merges
                       and removes the tasks' worktrees with `git`), terminal.rs (a shell per task),
-                      review.rs (words the comments), usage.rs (usage overview), agent.rs (runs a
+                      review.rs (words the comments), boards.rs (Kanban boards), usage.rs (usage overview), agent.rs (runs a
                       `persuader --acp` per task, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
                       through `persuader --acp`, never around it
 packages/glut/        component library of the design system "Glut" (React, `@uxmichael/glut`), also for
@@ -179,6 +184,8 @@ src/mcp/sap_adt/      integrated SAP ADT MCP server (rmcp server in-process over
                       sql_syntax.md (ABAP SQL notes returned by the get_sql_syntax tool)
 src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags + PageRank (map.rs),
                       ABAP via a statement scanner (map/abap.rs)
+src/boards.rs         a team works on a Kanban board (`--board`, `/board next`): one work item per turn; its
+                      tools are in src/tools/builtin/board.rs
 src/profiles.rs       agent profiles (config `profiles`, `agent-profile`): model, mode, prompt and rules on
                       top of `approvals`; the chat's profile is `Coder::profiles`, changed by `choose`
 src/extensions.rs     what an allowed extension adds to a session (servers, skills, commands, profiles,
@@ -282,6 +289,8 @@ DEVELOP.md            longer build/run/debug guide for humans
 - An extension has no effect before the user has allowed exactly its files (fingerprint in
   `crates/persuader-extensions`); neither `--yes-always`, brave mode nor anything inside the project may
   answer that question. Allowing one approves no tool calls, and its profiles are never trusted.
+- A team on a Kanban board works without the user watching, but by the same rules: its tools change only that
+  board, everything else asks as in a chat. Only the user moves an item to Done.
 - Hooks of extensions (`src/tools/hooks.rs`) can only stop or change a call: they run before the rules and the
   question. A hook that fails blocks, and its files are compared before every run. Every way to call a tool or
   to write an edit of the model must pass them, also in subagents.
