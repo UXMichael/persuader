@@ -232,6 +232,10 @@ function Question(props: {
 const completions = (commands: Command[], text: string) =>
   /^\/\S*$/.test(text) ? commands.filter(({ name }) => name.startsWith(text.slice(1))) : [];
 
+/** The tooltip of a control without a visible label. */
+const hint = (label: string, description?: string | null) =>
+  description ? `${label}: ${fromSource("agent", description)}` : label;
+
 const TODO_STATUS = { pending: "pending", in_progress: "active", completed: "done" } as const;
 
 export function ChatView(props: {
@@ -465,42 +469,44 @@ export function ChatView(props: {
           onChange={(event) => edit(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <div className="row">
+        <div className="row controls">
           {ready && profiles?.options && (
-            <label className="row mode">
-              {t("chat:composer.profile")}
-              <Select
-                value={String(profiles.currentValue)}
-                title={fromSource(
-                  "agent",
-                  profiles.options.find(({ value }) => value === profiles.currentValue)?.description ?? "",
-                )}
-                disabled={busy}
-                onChange={(event) => void changeProfile(event.target.value)}
-              >
-                {profiles.options.map(({ value, name, description }) => (
-                  <option key={value} value={value} title={fromSource("agent", description ?? "")}>
-                    {value === "none" ? fromSource("agent", name) : name}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            <Select
+              quiet
+              aria-label={t("chat:composer.profile")}
+              title={hint(
+                t("chat:composer.profile"),
+                profiles.options.find(({ value }) => value === profiles.currentValue)?.description,
+              )}
+              value={String(profiles.currentValue)}
+              disabled={busy}
+              onChange={(event) => void changeProfile(event.target.value)}
+            >
+              {profiles.options.map(({ value, name, description }) => (
+                <option key={value} value={value} title={fromSource("agent", description ?? "")}>
+                  {value === "none" ? fromSource("agent", name) : name}
+                </option>
+              ))}
+            </Select>
           )}
           {ready && (
-            <label className="row mode">
-              {t("chat:composer.mode")}
-              <Select
-                value={status.modes.currentModeId}
-                disabled={busy}
-                onChange={(event) => void changeMode(event.target.value)}
-              >
-                {status.modes.availableModes.map((mode) => (
-                  <option key={mode.id} value={mode.id} title={fromSource("agent", mode.description ?? "")}>
-                    {fromSource("agent", mode.name)}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            <Select
+              quiet
+              aria-label={t("chat:composer.mode")}
+              title={hint(
+                t("chat:composer.mode"),
+                status.modes.availableModes.find(({ id }) => id === status.modes.currentModeId)?.description,
+              )}
+              value={status.modes.currentModeId}
+              disabled={busy}
+              onChange={(event) => void changeMode(event.target.value)}
+            >
+              {status.modes.availableModes.map((mode) => (
+                <option key={mode.id} value={mode.id} title={fromSource("agent", mode.description ?? "")}>
+                  {fromSource("agent", mode.name)}
+                </option>
+              ))}
+            </Select>
           )}
           {ready && status.model !== null && (
             <ModelPicker
@@ -511,11 +517,11 @@ export function ChatView(props: {
             />
           )}
           {busy ? (
-            <Button className="send" onClick={cancel}>
+            <Button small className="send" onClick={cancel}>
               {t("chat:composer.stop")}
             </Button>
           ) : (
-            <Button type="submit" variant="primary" className="send" disabled={!ready || nothing}>
+            <Button small type="submit" variant="primary" className="send" disabled={!ready || nothing}>
               {t("chat:composer.send")}
             </Button>
           )}

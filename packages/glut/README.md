@@ -42,6 +42,8 @@ export const App = () => (
   example with the texts of an i18n library; the `labels` property does it for one component.
 - Controls have two heights: `--control-md` (40 px) in forms and dialogs, `--control-sm` (32 px, the
   property `small`) in toolbars, tables and lists. Use one of them per row. The width follows the text.
+- `Select` and `Typeahead` can be `quiet` in toolbars: 32 px high, without a border and as wide as the value.
+  They have no visible label there, so pass `aria-label` and `title` (`Select`) or `label` (`Typeahead`).
 - Own styles use the tokens (`var(--space-4)`, `var(--ink-muted)`), never fixed values.
 - `Thinking` takes the picture as `symbol`. `ForgeSymbol` is the logo of persuader; other applications
   leave it out or pass their own.

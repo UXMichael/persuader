@@ -58,6 +58,10 @@ export interface TypeaheadProps {
   onChange: (value: string) => void;
   /** Opens the list above the field, for a field at the bottom of the window. */
   above?: boolean;
+  /** As high as a small button, without a border and only as wide as the value, for toolbars. */
+  quiet?: boolean;
+  /** Names a field without a visible label; the tooltip shows it with the value. */
+  label?: string;
   labels?: Partial<TypeaheadLabels>;
 }
 
@@ -99,10 +103,12 @@ export function Typeahead(props: TypeaheadProps) {
   };
 
   return (
-    <div className="g-typeahead">
+    <div className={classes("g-typeahead", props.quiet && "g-typeahead--quiet")}>
       <input
         id={id}
-        className="g-input"
+        className={classes("g-input", props.quiet && "g-input--quiet")}
+        aria-label={props.label}
+        title={props.label && `${props.label}: ${shown}`}
         role={options ? "combobox" : undefined}
         aria-autocomplete={options ? "list" : undefined}
         aria-expanded={options ? expanded : undefined}

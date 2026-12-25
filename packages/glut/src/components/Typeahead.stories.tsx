@@ -45,6 +45,19 @@ export const FreeText: Story = {
   parameters: { fieldLabel: "Model" },
   args: { id: "free", options: null, value: "my-model" },
 };
+/** For toolbars: named by `label` instead of a visible label. */
+export const Quiet: Story = {
+  args: { quiet: true, label: "Provider" },
+  render: function Toolbar(args) {
+    const [value, setValue] = useState(args.value);
+    return (
+      <div style={{ display: "flex", minHeight: 320 }}>
+        <Typeahead {...args} value={value} onChange={setValue} />
+      </div>
+    );
+  },
+};
+export const QuietUnavailable: Story = { ...Quiet, args: { ...Quiet.args, disabled: true } };
 export const German: Story = {
   parameters: { fieldLabel: "Anbieter" },
   args: {

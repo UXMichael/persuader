@@ -39,6 +39,7 @@ export {
   type FieldErrorProps,
   type FieldProps,
   type InputProps,
+  type SelectProps,
   type TextareaProps,
 } from "./components/Field.tsx";
 export {
