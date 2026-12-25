@@ -276,8 +276,8 @@ impl RagIndex {
 
     /// The index of the project at `root` (the Git root): project documents in
     /// [`PROJECT_DOCS_DIR`], global documents next to the user config, vectors cached in the
-    /// state directory.
-    pub fn for_project(root: &Path) -> Self {
+    /// state directory. `options` has the documents: `root`, unless a team works in a worktree.
+    pub fn for_project(root: &Path, options: &Path) -> Self {
         let user_docs = crate::cli::config::default_config_path()
             .ok()
             .and_then(|config| config.parent().map(|dir| dir.join(USER_DOCS_DIR)));
@@ -287,7 +287,7 @@ impl RagIndex {
         });
         Self::new(
             root.to_path_buf(),
-            Some(persuader_config::project_path(root, PROJECT_DOCS_DIR)),
+            Some(persuader_config::project_path(options, PROJECT_DOCS_DIR)),
             user_docs,
             cache_file,
         )

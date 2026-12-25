@@ -66,6 +66,7 @@ fn main() {
             boards::change_board,
             boards::create_board,
             boards::delete_board,
+            boards::move_board,
             boards::list_boards,
             config::load_config,
             config::save_config,

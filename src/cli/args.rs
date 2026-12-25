@@ -6,7 +6,7 @@ use persuader_config::ConfigLayer;
 use persuader_extensions::{Choice, Extensions};
 use std::ffi::OsString;
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Parser)]
@@ -270,18 +270,10 @@ impl Args {
 
         let cwd = std::env::current_dir()?;
         let git_root = crate::repo::GitRepo::discover(&cwd).map(|repo| repo.root);
-        // The board belongs to the project, so its team does, too: the worktree the team
-        // works in may hold an older config, which does not know the team yet.
-        let main = |folder: &Path| {
-            initial
-                .board
-                .as_ref()
-                .and_then(|_| persuader_config::main_checkout(folder))
-                .unwrap_or_else(|| folder.to_path_buf())
-        };
+        let options = initial.options_dir(&cwd);
         let layers = crate::cli::config::load_layers(
-            &main(&cwd),
-            git_root.as_deref().map(main).as_deref(),
+            &options,
+            git_root.map(|root| initial.options_dir(&root)).as_deref(),
             initial.config.as_deref().map(Path::new),
         )?;
         let config = crate::cli::config::merge_layers(&layers);
@@ -313,7 +305,7 @@ impl Args {
             }
         }
         args.approvals = Arc::new(approvals);
-        args.find_extensions(&cwd);
+        args.find_extensions(&options);
         args.apply_profiles(&layers, &matches)?;
         for key in unknown {
             // Secrets in config files are always reported, other keys only
@@ -327,6 +319,17 @@ impl Args {
             }
         }
         Ok(args)
+    }
+
+    /// The folder whose options apply to a session in `folder`: config, prompts, skills,
+    /// extensions, MCP servers, notes and documents. A board belongs to the project, so
+    /// its team does, too: the worktree the team works in has only what was committed
+    /// when it was created, and maybe an older state of it.
+    pub fn options_dir(&self, folder: &Path) -> PathBuf {
+        self.board
+            .as_ref()
+            .and_then(|_| persuader_config::main_checkout(folder))
+            .unwrap_or_else(|| folder.to_path_buf())
     }
 
     /// Reads the extensions and asks about new ones in the terminal, because they
@@ -465,6 +468,11 @@ fn normalize_args(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::{
+        rag::{RagIndex, Source},
+        skills::SkillStore,
+    };
+    use serde_json::Value;
 
     #[test]
     fn acp_mode_accepts_single_and_double_dash() {
@@ -562,5 +570,77 @@ mod tests {
         assert_eq!(config.api_key.as_deref(), Some("from-cli"));
         assert_eq!(config.base_url.as_deref(), Some("http://cli/v1"));
         assert_eq!(config.timeout_secs, Some(600));
+    }
+
+    /// A worktree has the options of the last commit, the project newer ones.
+    #[test]
+    fn the_team_of_a_board_has_the_options_of_its_project() {
+        use std::process::Command;
+        let temp = tempfile::tempdir().unwrap();
+        let temp = temp.path().canonicalize().unwrap();
+        let (project, worktree) = (temp.join("shop"), temp.join("task"));
+        let write = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let options = |state: &str| {
+            write(project.join(persuader_config::CONFIG_FILE), "{}");
+            let server = format!(r#"{{"mcpServers": {{"db": {{"command": "{state}"}}}}}}"#);
+            write(project.join(".mcp.json"), &server);
+            for folder in [".persuader/memory", ".persuader/docs", ".persuader/prompts"] {
+                write(project.join(folder).join("x.md"), state);
+            }
+            let skill = format!("---\nname: {state}\ndescription: x\n---\nDo it.");
+            write(
+                project.join(".claude/skills").join(state).join("SKILL.md"),
+                &skill,
+            );
+        };
+        let git = |args: &[&str]| {
+            let identity = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"];
+            let output = Command::new("git")
+                .args(identity)
+                .args(args)
+                .current_dir(&project)
+                .output();
+            let output = output.unwrap();
+            assert!(output.status.success(), "{output:?}");
+        };
+        options("old");
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "x"]);
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "task",
+            worktree.to_str().unwrap(),
+        ]);
+        options("new");
+
+        let of = |argv: &[&str]| {
+            let args = Args::try_parse_from([&["persuader"], argv].concat()).unwrap();
+            let folder = args.options_dir(&worktree);
+            let skills = SkillStore::new(None, crate::claude_dirs(&folder).unwrap()).skills();
+            let servers = crate::project_mcp(&args, &worktree, &Value::Null, &|_| {}).undecided();
+            (folder, skills.len(), servers[0].clone())
+        };
+        let (folder, skills, server) = of(&["--board", "web"]);
+        assert_eq!((folder.as_path(), skills), (project.as_path(), 2));
+        assert!(server.describe().contains("new"), "{}", server.describe());
+        // It still works on the files of the worktree.
+        assert_eq!(server.folder(), worktree);
+        let index = RagIndex::for_project(&worktree, &folder);
+        assert_eq!(
+            index.docs_dir(Source::ProjectDoc),
+            Some(&*project.join(".persuader/docs"))
+        );
+
+        // Other sessions in a worktree have what is there.
+        let (folder, skills, server) = of(&[]);
+        assert_eq!((folder.as_path(), skills), (worktree.as_path(), 1));
+        assert!(server.describe().contains("old"));
     }
 }

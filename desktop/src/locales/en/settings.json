@@ -39,12 +39,6 @@
       "label": "Language",
       "hint": "For the texts of this app. The language of the answers is “chat-language” on the page “Conversation”.",
       "system": "Like the system ({{language}})"
-    },
-    "projects": {
-      "title": "Projects",
-      "subtitle": "Removing one from the list leaves its files alone.",
-      "empty": "Projects you open appear here.",
-      "open": "open"
     }
   },
   "field": {

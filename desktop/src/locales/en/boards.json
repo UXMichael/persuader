@@ -61,7 +61,6 @@
   },
   "new": {
     "title": "New board",
-    "project": "Project",
     "name": "Name",
     "nameExample": "Web shop",
     "place": "Where the team works",
@@ -104,5 +103,18 @@
     "waiting": "Waits for its parts",
     "working": "The team is on it",
     "paused": "Paused"
+  },
+  "project": {
+    "label": "Project",
+    "change": "Change project",
+    "known": "Other projects",
+    "other": "Another folder…",
+    "hint": "The team uses the settings of this project.",
+    "opens": "This opens the project."
+  },
+  "move": {
+    "hint": "The board moves with all work items and comments. What the team has already changed stays in the old project. In the new one it only begins when you start it.",
+    "busy": "The team is working. Pause it to change the project.",
+    "submit": "Move board"
   }
 }

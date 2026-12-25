@@ -2,11 +2,7 @@
 // What the agent does is configured elsewhere, see sections.ts.
 import {
   applyTheme,
-  Button,
   Field,
-  FileActions,
-  FileList,
-  FileName,
   Notice,
   Panel,
   Segment,
@@ -69,7 +65,7 @@ export function useSettingsState(loaded: LoadedSettings): SettingsState {
 
 const THEMES: Theme[] = ["system", "light", "dark"];
 
-export function AppSettings(props: { project: string | null; onOpen: (project: string) => void }) {
+export function AppSettings() {
   const t = useTexts();
   const { settings, change } = useSettings();
   return (
@@ -106,39 +102,6 @@ export function AppSettings(props: { project: string | null; onOpen: (project: s
             </Select>
           )}
         </Field>
-      </Panel>
-      <Panel small title={t("settings:app.projects.title")} subtitle={t("settings:app.projects.subtitle")}>
-        {settings.projects.length === 0 ? (
-          <p className="origin">{t("settings:app.projects.empty")}</p>
-        ) : (
-          <FileList>
-            {settings.projects.map((path) => (
-              <li key={path}>
-                <FileActions name={<FileName name={path} title={path} />}>
-                  {path === props.project ? (
-                    <span className="origin">{t("settings:app.projects.open")}</span>
-                  ) : (
-                    <>
-                      <Button small aria-label={t("openNamed", { name: path })} onClick={() => props.onOpen(path)}>
-                        {t("open")}
-                      </Button>
-                      {!settings.openProjects.includes(path) && (
-                        <Button
-                          small
-                          variant="ghost"
-                          aria-label={t("removeNamed", { name: path })}
-                          onClick={() => void change({ kind: "forgetProject", path })}
-                        >
-                          {t("remove")}
-                        </Button>
-                      )}
-                    </>
-                  )}
-                </FileActions>
-              </li>
-            ))}
-          </FileList>
-        )}
       </Panel>
     </main>
   );

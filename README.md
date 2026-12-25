@@ -1336,6 +1336,11 @@ several boards and the config several teams; each board is assigned to one team.
   does not have to be on: it edits, commits and asks before tool calls by the same rules.
   The board is no way around an approval; to let a team work without you, set [rules](#approvals).
 
+A board belongs to one project, and its team takes everything from there: config, prompts, skills, MCP
+servers of `.mcp.json`, extensions, notes and documents. This also holds when it works in a Git worktree, which
+has only what was committed when it was created. The page "Projects" of the app shows the boards of all
+projects; in the settings of a board you give it to another one.
+
 More teams have a name each and look like `team`, with a `lead` and `agents`:
 
 ```jsonc

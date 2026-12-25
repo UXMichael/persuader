@@ -106,17 +106,60 @@ impl Boards {
 
     /// Creates a board with a file named after it.
     pub fn create(&self, name: &str, team: Option<String>, separate: bool) -> Result<Board> {
+        self.add(Board::new(String::new(), name, team, separate)?)
+    }
+
+    /// Gives a board with all its items to another project, whose `team` works on it from
+    /// now on, `separate` or not. It waits for the user to start it. Not while a team is
+    /// working on the board.
+    pub fn transfer(
+        &self,
+        id: &str,
+        to: &Self,
+        team: Option<String>,
+        separate: bool,
+    ) -> Result<Board> {
+        ensure!(
+            self.dir != to.dir,
+            "the board already belongs to this project"
+        );
+        self.existing(id)?;
+        let _worker = self.work(id)?;
+        let lock = self.lock_file(id)?;
+        lock.lock().context("could not lock the board")?;
+        let old = self.load(id)?;
+        // The new one first: if something goes wrong there are two boards, not none.
+        let board = to.add(Board {
+            team,
+            separate,
+            active: false,
+            problem: None,
+            // With the changes it stays in the old project.
+            worktree: None,
+            revision: old.revision + 1,
+            ..old
+        })?;
+        fs::remove_file(self.file(id))
+            .context("could not remove the board from its old project")?;
+        Ok(board)
+    }
+
+    /// Writes a new board into a file named after it.
+    fn add(&self, mut board: Board) -> Result<Board> {
         fs::create_dir_all(&self.dir)
             .with_context(|| format!("could not create {}", self.dir.display()))?;
-        let slug = slug(name, "board");
+        let slug = slug(&board.name, "board");
         for number in 1..1000 {
-            let id = match number {
+            board.id = match number {
                 1 => slug.clone(),
                 _ => format!("{slug}-{number}"),
             };
-            let board = Board::new(id, name, team.clone(), separate)?;
             let lock = self.lock_file(&board.id)?;
-            lock.lock().context("could not lock the board")?;
+            // Someone has this board. Waiting for them could last forever: two transfers in
+            // opposite directions would wait for each other.
+            if lock.try_lock().is_err() {
+                continue;
+            }
             if !self.file(&board.id).exists() {
                 self.save(&board)?;
                 return Ok(board);
@@ -286,6 +329,38 @@ mod tests {
         for id in ["../web", "", "a/b", "A"] {
             assert!(boards.read(id).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn a_board_moves_to_another_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state");
+        let of = |name: &str| Boards::in_state_dir(&state, &temp.path().join(name));
+        let (shop, api) = (of("shop"), of("api"));
+        shop.create("first", Some("web".into()), true).unwrap();
+        api.create("first", None, false).unwrap();
+        shop.update("first", |board| {
+            board.worktree = Some("/w".into());
+            board.apply(add("x"))
+        })
+        .unwrap();
+
+        let working = shop.work("first").unwrap();
+        assert!(shop.transfer("first", &api, None, true).is_err());
+        drop(working);
+        assert!(shop.transfer("first", &shop, None, true).is_err());
+        let board = shop
+            .transfer("first", &api, Some("server".into()), false)
+            .unwrap();
+        assert_eq!((board.id.as_str(), board.items.len()), ("first-2", 1));
+        assert_eq!(
+            (board.team.as_deref(), board.active),
+            (Some("server"), false)
+        );
+        assert_eq!((board.separate, &board.worktree), (false, &None));
+        assert_eq!(api.read("first-2").unwrap(), board);
+        assert!(shop.list().unwrap().0.is_empty());
+        assert!(api.read("first").unwrap().items.is_empty());
     }
 
     #[test]

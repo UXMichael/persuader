@@ -160,8 +160,8 @@ export function TaskView(props: {
 
   return (
     <div className="task" hidden={!active}>
-      {/* The boards say themselves what their teams do. */}
-      {area !== "boards" && !(area === null && state === "stopped") && (
+      {/* The pages with boards say themselves what the teams do. */}
+      {area !== "boards" && area !== "projects" && !(area === null && state === "stopped") && (
         <AgentBar
           agent={agent}
           project={folder}

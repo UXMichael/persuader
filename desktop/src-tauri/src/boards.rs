@@ -93,6 +93,24 @@ pub async fn change_board(
     .await
 }
 
+/// Gives a board to the project `target`, where it may get another name for its file.
+#[tauri::command]
+pub async fn move_board(
+    project: PathBuf,
+    board: String,
+    target: PathBuf,
+    team: Option<String>,
+    separate: bool,
+) -> Result<Shown, String> {
+    run(project, move |boards, _| {
+        crate::config::ensure_project(&target)?;
+        boards
+            .transfer(&board, &Boards::of(&target)?, team, separate)
+            .map(Shown::from)
+    })
+    .await
+}
+
 /// Its worktree stays, with everything the team has done in it.
 #[tauri::command]
 pub async fn delete_board(project: PathBuf, board: String) -> Result<(), String> {

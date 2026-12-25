@@ -187,7 +187,7 @@ body {
 
 /* Below the text of its option, not below the circle. */
 .new-task .description,
-.boards-form .description {
+.boards-form fieldset .description {
   margin: 0 0 var(--space-3) 24px;
 }
 
@@ -991,6 +991,16 @@ footer {
   flex: none;
 }
 
+/* Projects: wide enough for a few boards side by side. */
+
+.projects .g-panel__sub {
+  max-width: 72ch;
+}
+
+.workspace-main > .projects > .g-panel {
+  max-width: 1200px;
+}
+
 /* Boards: the lanes fill the window and scroll on their own, the drawer lies over them. */
 
 .workspace-main > .boards {
@@ -1028,6 +1038,15 @@ footer {
 .boards-head .g-select {
   max-width: 280px;
   text-overflow: ellipsis;
+}
+
+.boards-project {
+  color: var(--ink-muted);
+}
+
+.boards-path {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 .boards-choice {

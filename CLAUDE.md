@@ -101,6 +101,7 @@ desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see des
                       time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents),
                       TeamView.tsx (page "Team": who has which prompt, MCP tools and documents),
                       boards.ts (reads the boards, starts a team when it has work), BoardsView.tsx (page "Boards"),
+                      ProjectsView.tsx (page "Projects": known projects and their boards),
                       markdown.tsx (untrusted Markdown),
                       ExtensionsView.tsx (page "Extensions": installed ones, catalog);
                       src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
@@ -257,6 +258,9 @@ DEVELOP.md            longer build/run/debug guide for humans
 - **Config precedence:** CLI > env vars > project `.persuader.conf.json` (cwd beats git root, or
   `--config`) > user default config. The `llm` object is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.
+- **What a session reads from the project** (config, prompts, skills, notes, ...) comes from `Args::options_dir` or
+  `Coder::options_dir`, not from the working directory: the team of a board has the options of the project, not of
+  its worktree.
 - **App settings:** only what the terminal has no use for goes into `gui.json`
   (`desktop/src-tauri/src/settings.rs`); everything about the agent stays in the shared config files
   and `models.json`. `models.json` never holds an API key, only the name of its environment variable.

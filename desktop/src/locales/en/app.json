@@ -1,6 +1,7 @@
 {
   "nav": {
     "label": "Main",
+    "projects": "Projects",
     "chat": "Chat",
     "boards": "Boards",
     "knowledge": "Knowledge",
@@ -18,8 +19,7 @@
     "notSetUp": "Not set up",
     "noRepository": "No Git repository",
     "setUp": "Set up project",
-    "open": "Open project",
-    "close": "Close project"
+    "open": "Open project"
   },
   "reviewElsewhere": "Review tool call in another task",
   "error": {

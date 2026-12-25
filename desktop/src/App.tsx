@@ -35,7 +35,7 @@ import {
   type Worktree,
 } from "./api";
 import { DEFAULT_TEAM, useBoards, type BoardOfTask } from "./boards";
-import { boardKey, BoardsView } from "./BoardsView";
+import { boardKey, BoardsView, type Open } from "./BoardsView";
 import {
   describe,
   diff,
@@ -54,6 +54,7 @@ import { useLibrary, type LibraryState } from "./library";
 import { ModelsView } from "./ModelsView";
 import { addressesOf } from "./providers";
 import { nodeOf, pageOf, pages, splitKey, type Part } from "./sections";
+import { ProjectsView } from "./ProjectsView";
 import { AppSettings, DEFAULTS, SettingsError, SettingsProvider, useSettingsState } from "./settings";
 import { NoProject, projectState, Setup } from "./Setup";
 import {
@@ -73,9 +74,9 @@ import type { ShowTeamSettings } from "./TeamView";
 import { UsageView } from "./UsageView";
 import { isWithin, problemsOf, profileNames, sameProblem, type Problem } from "./validation";
 
-type View = "chat" | "boards" | "knowledge" | "team" | "models" | "extensions" | "usage" | "settings";
+type View = "projects" | "chat" | "boards" | "knowledge" | "team" | "models" | "extensions" | "usage" | "settings";
 /** They work without a project. */
-const GLOBAL: View[] = ["models", "extensions", "usage"];
+const GLOBAL: View[] = ["projects", "models", "extensions", "usage"];
 type Drafts = Partial<Record<LayerId, JsonObject>>;
 
 /** Where the config of a task is: a board belongs to the project, wherever its team works. */
@@ -107,6 +108,8 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   const boards = useBoards(projects);
   /** The board on the page "Boards", see `boardKey`. */
   const [board, setBoard] = useState<string | null>(null);
+  /** What the page "Boards" shows in its drawer when it opens. */
+  const [boardStart, setBoardStart] = useState<Open | null>(null);
   /** Whose config is shown: that of the project or of the worktree of the task in front. */
   const folder = active && configFolderOf(active);
   const [reports, setReports] = useState<Record<string, Report>>({});
@@ -284,6 +287,26 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
     await addWorktrees(path);
   };
 
+  /** Opens a project next to the one in front, which stays there. */
+  const openBehind = async (path: string) => {
+    if (projects.includes(path)) return;
+    if (project === null) return openProject(path);
+    setTasks((current) => [...current, createTask(path)]);
+    await change({ kind: "openProject", path });
+    // The settings take the last one for the one in front.
+    await change({ kind: "openProject", path: project });
+    await addWorktrees(path);
+  };
+
+  /** Shows a board, or the form for a new one. */
+  const showBoards = async (path: string, id: string | null) => {
+    // A closed project opens when the new board is there. The page needs one in front.
+    if (id !== null || project === null) await openBehind(path);
+    setBoard(id === null ? null : boardKey(path, id));
+    setBoardStart(id === null ? { kind: "newBoard", project: path } : null);
+    setView("boards");
+  };
+
   /** Shows another task instead of those that go, as far as one of them is in front. */
   const removeTasks = async (gone: Task[], deleted = false) => {
     const rest = tasks.filter((task) => !gone.includes(task));
@@ -354,14 +377,26 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
   };
   const taskOf = (path: string, board: string) =>
     tasks.find((task) => task.project === path && task.board === board);
+  const reportOfBoard = (path: string, board: string) => {
+    const task = taskOf(path, board);
+    return task ? reportOf(task) : newReport();
+  };
 
+  /** False if the user keeps it open. */
   const closeProject = async (path: string) => {
     const gone = tasks.filter((task) => task.project === path);
-    if (working(gone) > 0 && !(await confirmStop(working(gone)))) return;
-    if (!(await removeTasks(gone))) return;
+    if (working(gone) > 0 && !(await confirmStop(working(gone)))) return false;
+    if (!(await removeTasks(gone))) return false;
     if (tasks.length === gone.length) setLayerId("user");
     setDescribing(null);
     await change({ kind: "closeProject", path });
+    return true;
+  };
+
+  /** Only takes it off the list: its files and boards stay. */
+  const forgetProject = async (path: string) => {
+    if (projects.includes(path) && !(await closeProject(path))) return;
+    await change({ kind: "forgetProject", path });
   };
 
   const closeTask = async (task: Task) => {
@@ -613,6 +648,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         items={
           !settingUp
             ? [
+                { value: "projects" as const, label: t("app:nav.projects") },
                 ...(project
                   ? [
                       { value: "chat" as const, label: t("app:nav.chat") },
@@ -636,6 +672,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
         value={area}
         onChange={(next) => {
           setDescribing(null);
+          setBoardStart(null);
           setView(next);
         }}
       >
@@ -669,11 +706,6 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
           }}>
             {t("app:project.open")}
           </Button>
-          {project && (
-            <Button small variant="ghost" onClick={() => void closeProject(project)}>
-              {t("app:project.close")}
-            </Button>
-          )}
         </div>
       </NavBar>
       <div className="workspace">
@@ -786,6 +818,23 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
           onDiscard={discard}
         />
       )}
+      {area === "projects" && (
+        <ProjectsView
+          projects={projects}
+          project={project}
+          boards={boards}
+          reportOf={reportOfBoard}
+          onAdd={(path) => void openBehind(path)}
+          onShow={(path) => {
+            setView("chat");
+            void openProject(path);
+          }}
+          onClose={(path) => void closeProject(path)}
+          onRemove={(path) => void forgetProject(path)}
+          onBoard={(path, id) => void showBoards(path, id)}
+          onNewBoard={(path) => void showBoards(path, null)}
+        />
+      )}
       {area === "boards" && project !== null && (
         <BoardsView
           projects={projects}
@@ -793,10 +842,9 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
           boards={boards}
           value={board}
           onChange={setBoard}
-          reportOf={(path, id) => {
-            const task = taskOf(path, id);
-            return task ? reportOf(task) : newReport();
-          }}
+          start={boardStart}
+          onOpenProject={openBehind}
+          reportOf={reportOfBoard}
           onChat={(path, id) => {
             const task = taskOf(path, id);
             if (!task) return;
@@ -818,7 +866,7 @@ function Window({ loaded }: { loaded: LoadedSettings }) {
       )}
       {area === "usage" && <UsageView revision={working(tasks)} />}
       {configuring && layerId === "app" && (
-        <AppSettings project={project} onOpen={(path) => void openProject(path)} />
+        <AppSettings />
       )}
       </div>
       </div>

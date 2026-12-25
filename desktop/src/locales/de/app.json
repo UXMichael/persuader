@@ -1,6 +1,7 @@
 {
   "nav": {
     "label": "Hauptnavigation",
+    "projects": "Projekte",
     "chat": "Chat",
     "boards": "Boards",
     "knowledge": "Wissen",
@@ -18,8 +19,7 @@
     "notSetUp": "Nicht eingerichtet",
     "noRepository": "Kein Git-Repository",
     "setUp": "Projekt einrichten",
-    "open": "Projekt öffnen",
-    "close": "Projekt schließen"
+    "open": "Projekt öffnen"
   },
   "reviewElsewhere": "Rückfrage in anderer Aufgabe",
   "error": {
