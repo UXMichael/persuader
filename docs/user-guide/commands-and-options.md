@@ -48,6 +48,8 @@ These three need a terminal and are not offered to editors.
 | `/profile [name\|none]` | Show or choose the [agent profile](tools-and-approvals.md) |
 | `/brave [on\|off]` | Toggle brave mode (tool calls run without confirmation) |
 
+`/brave` needs a terminal and is not offered to editors.
+
 ### Project knowledge
 
 | Command | Description |
@@ -75,6 +77,8 @@ These three need a terminal and are not offered to editors.
 | `/board [next\|watch]` | Show the Kanban board of `--board`; `next` lets the team do the next work item, `watch` all that become ready |
 | `/help` | List the commands |
 | `/exit`, `/quit` | Leave (Ctrl-C and Ctrl-D also work) |
+
+`/exit`, `/quit` and `/board watch` work only in the terminal.
 
 ## Options reference
 
