@@ -2,7 +2,7 @@
 
 A reference of what you can type in the chat, what you can pass to `persuader` on the command line,
 and the files it writes. Everything here also works in [editors](editor-integration.md) and the
-[desktop app](../README.md), except the commands marked as terminal-only.
+[desktop app](../../README.md), except the commands marked as terminal-only.
 
 ## In-chat commands
 
@@ -48,6 +48,8 @@ These three need a terminal and are not offered to editors.
 | `/profile [name\|none]` | Show or choose the [agent profile](tools-and-approvals.md) |
 | `/brave [on\|off]` | Toggle brave mode (tool calls run without confirmation) |
 
+`/brave` needs a terminal and is not offered to editors.
+
 ### Project knowledge
 
 | Command | Description |
@@ -75,6 +77,8 @@ These three need a terminal and are not offered to editors.
 | `/board [next\|watch]` | Show the Kanban board of `--board`; `next` lets the team do the next work item, `watch` all that become ready |
 | `/help` | List the commands |
 | `/exit`, `/quit` | Leave (Ctrl-C and Ctrl-D also work) |
+
+`/exit`, `/quit` and `/board watch` work only in the terminal.
 
 ## Options reference
 

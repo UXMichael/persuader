@@ -33,4 +33,4 @@ each with your approval), remember notes across sessions, and hand work to other
 
 Version 0.8.0. A working core, not full parity with upstream [aider](https://github.com/aider-AI/Aider):
 there are no images, voice, web scraping or browser UI. Everything described in this guide is
-implemented; the [README](../README.md) has the full option reference.
+implemented; the [README](../../README.md) has the full option reference.
