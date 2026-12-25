@@ -6,7 +6,7 @@ default-members = [".", "crates/persuader-boards", "crates/persuader-config", "c
 
 [package]
 name = "Persuader"
-version = "0.10.1"
+version = "0.10.2"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"

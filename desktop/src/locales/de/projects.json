@@ -1,0 +1,17 @@
+{
+  "title": "Projekte",
+  "subtitle": "Jedes Board gehört zu einem Projekt. Sein Team arbeitet mit den Einstellungen des Projekts, solange es geöffnet ist.",
+  "add": "Projekt hinzufügen",
+  "empty": "Noch kein Projekt. Fügen Sie einen Ordner hinzu, in dem Agenten arbeiten sollen.",
+  "front": "Im Vordergrund",
+  "opened": "Geöffnet",
+  "closed": "Geschlossen",
+  "show": "Anzeigen",
+  "showNamed": "{{name}} anzeigen",
+  "closeNamed": "{{name}} schließen",
+  "removeHint": "Nimmt das Projekt nur aus dieser Liste. Der Ordner und die Boards bleiben.",
+  "newBoard": "Neues Board",
+  "newBoardNamed": "Neues Board für {{name}}",
+  "noBoards": "Noch kein Board",
+  "unreadable": "Die Boards lassen sich nicht lesen"
+}

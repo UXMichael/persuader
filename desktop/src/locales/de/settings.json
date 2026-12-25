@@ -39,12 +39,6 @@
       "label": "Sprache",
       "hint": "Für die Texte dieser App. Die Sprache der Antworten legt „chat-language“ auf der Seite „Unterhaltung“ fest.",
       "system": "Wie das System ({{language}})"
-    },
-    "projects": {
-      "title": "Projekte",
-      "subtitle": "Beim Entfernen aus der Liste bleiben die Dateien unverändert.",
-      "empty": "Hier erscheinen Projekte, die Sie öffnen.",
-      "open": "geöffnet"
     }
   },
   "field": {

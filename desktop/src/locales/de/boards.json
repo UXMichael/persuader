@@ -61,7 +61,6 @@
   },
   "new": {
     "title": "Neues Board",
-    "project": "Projekt",
     "name": "Name",
     "nameExample": "Webshop",
     "place": "Wo das Team arbeitet",
@@ -104,5 +103,18 @@
     "waiting": "Wartet auf seine Teile",
     "working": "Das Team ist dran",
     "paused": "Pausiert"
+  },
+  "project": {
+    "label": "Projekt",
+    "change": "Projekt ändern",
+    "known": "Weitere Projekte",
+    "other": "Anderer Ordner …",
+    "hint": "Das Team nimmt die Einstellungen dieses Projekts.",
+    "opens": "Das Projekt wird dafür geöffnet."
+  },
+  "move": {
+    "hint": "Das Board zieht mit allen Workitems und Kommentaren um. Was das Team schon geändert hat, bleibt im alten Projekt. Im neuen beginnt es erst, wenn Sie es starten.",
+    "busy": "Das Team arbeitet gerade. Pausieren Sie es, um das Projekt zu ändern.",
+    "submit": "Board verschieben"
   }
 }

@@ -51,8 +51,10 @@ pub struct ProjectServer {
     pub name: String,
     /// The entry as written in the file, variables not replaced.
     pub definition: Value,
-    /// The directory of the file; the server runs there.
+    /// The directory of the file.
     dir: PathBuf,
+    /// Where the server runs: `dir`, or its counterpart in a worktree.
+    folder: PathBuf,
     choice: Option<Choice>,
 }
 
@@ -102,11 +104,25 @@ impl ProjectMcp {
                     name,
                     definition,
                     dir: dir.clone(),
+                    folder: dir.clone(),
                     choice,
                 });
             }
         }
         (Self { servers, choices }, warnings)
+    }
+
+    /// Lets the servers of the checkout `from` run in the matching folders of its
+    /// worktree `to`, or in `to` itself where it has none.
+    pub fn run_in(mut self, from: &Path, to: &Path) -> Self {
+        for server in &mut self.servers {
+            let folder = server.dir.strip_prefix(from).map(|inside| to.join(inside));
+            server.folder = folder
+                .ok()
+                .filter(|folder| folder.is_dir())
+                .unwrap_or_else(|| to.to_path_buf());
+        }
+        self
     }
 
     /// The servers the user has not been asked about.
@@ -206,6 +222,12 @@ pub fn forget_choices(dirs: &[PathBuf], state_dir: &Path) -> Result<usize> {
 }
 
 impl ProjectServer {
+    /// Where it runs.
+    #[cfg(test)]
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// The definition on one line for the user. Characters that could hide
     /// or fake a part of it on the screen are escaped.
     pub fn describe(&self) -> String {
@@ -239,8 +261,8 @@ impl ProjectServer {
         match &mut config {
             McpServerConfig::Stdio { env, cwd, .. } => {
                 env.entry("CLAUDE_PROJECT_DIR".to_string())
-                    .or_insert_with(|| self.dir.to_string_lossy().into_owned());
-                *cwd = Some(self.dir.clone());
+                    .or_insert_with(|| self.folder.to_string_lossy().into_owned());
+                *cwd = Some(self.folder.clone());
             }
             McpServerConfig::Http {
                 url, oauth: target, ..
@@ -462,6 +484,7 @@ mod tests {
             name: "demo".to_string(),
             definition,
             dir: PathBuf::from("/repo"),
+            folder: PathBuf::from("/repo"),
             choice: None,
         }
     }

@@ -302,10 +302,13 @@ test("commits are merged once everything is committed", async () => {
 
 test("a project is closed with its tasks, the next one comes to the front", async () => {
   await open("/shop", "/site");
-  await go("Close project");
+  await go("Projects");
+  await go("Close shop");
+  await go("Chat");
   await waitFor(() => expect(tasks().queryByRole("region", { name: "shop" })).toBeNull());
   expect(api.changeSettings).toHaveBeenLastCalledWith({ kind: "closeProject", path: "/shop" });
-  await go("Close project");
+  await go("Projects");
+  await go("Close site");
   expect(await screen.findByText("No project open")).toBeTruthy();
 });
 

@@ -648,6 +648,10 @@ export const createBoard = (project: string, name: string, team: string | null, 
 export const changeBoard = (project: string, board: string, change: BoardChange) =>
   invoke<Board>("change_board", { project, board, change });
 
+/** Gives the board to the project `target`; its team waits to be started there. */
+export const moveBoard = (project: string, board: string, target: string, team: string | null, separate: boolean) =>
+  invoke<Board>("move_board", { project, board, target, team, separate });
+
 /** Its worktree stays. */
 export const deleteBoard = (project: string, board: string) =>
   invoke<void>("delete_board", { project, board });

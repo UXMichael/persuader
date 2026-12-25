@@ -1,0 +1,17 @@
+{
+  "title": "Projects",
+  "subtitle": "Every board belongs to a project. Its team works with the settings of the project as long as it is open.",
+  "add": "Add project",
+  "empty": "No project yet. Add a folder for agents to work in.",
+  "front": "In front",
+  "opened": "Open",
+  "closed": "Closed",
+  "show": "Show",
+  "showNamed": "Show {{name}}",
+  "closeNamed": "Close {{name}}",
+  "removeHint": "Only takes the project off this list. The folder and the boards stay.",
+  "newBoard": "New board",
+  "newBoardNamed": "New board for {{name}}",
+  "noBoards": "No board yet",
+  "unreadable": "The boards cannot be read"
+}

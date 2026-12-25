@@ -77,6 +77,7 @@ export { Panel, type PanelProps } from "./components/Panel.tsx";
 export { Rule, RuleList, type RuleProps } from "./components/RuleList.tsx";
 export { Segment, type Choice, type SegmentProps } from "./components/Segment.tsx";
 export { SidePanel, type SidePanelLabels, type SidePanelProps } from "./components/SidePanel.tsx";
+export { SummaryCard, SummaryGrid, type SummaryCardProps } from "./components/SummaryCard.tsx";
 export { Stat, StatGroup, type StatProps } from "./components/Stat.tsx";
 export { Stepper, type StepperProps } from "./components/Stepper.tsx";
 export {

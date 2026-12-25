@@ -20,6 +20,7 @@ import {
 } from "@uxmichael/glut";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  chooseFolder,
   confirmDelete,
   confirmDiscard,
   confirmStop,
@@ -29,6 +30,7 @@ import {
   LANES,
   listWorktrees,
   loadConfig,
+  moveBoard,
   type Author,
   type Board,
   type BoardChange,
@@ -42,6 +44,7 @@ import { DEFAULT_TEAM, teamsOf, type Boards } from "./boards";
 import { visible } from "./chat";
 import { formatDate, fromSource, t, useTexts } from "./i18n";
 import { Markdown } from "./markdown";
+import { useSettings } from "./settings";
 import { folderName, type Report } from "./tasks";
 
 const KIND_TONE: Record<ItemKind, BadgeProps["tone"]> = {
@@ -56,7 +59,7 @@ export const boardKey = (project: string, board: string) => `${project}\n${board
 
 const Kind = ({ kind }: { kind: ItemKind }) => <Badge tone={KIND_TONE[kind]}>{t(`boards:kind.${kind}`)}</Badge>;
 
-const teamName = (team: string) => (team === DEFAULT_TEAM ? t("boards:team.default") : team);
+export const teamName = (team: string) => (team === DEFAULT_TEAM ? t("boards:team.default") : team);
 
 const isFinished = ({ lane }: WorkItem) => lane === "review" || lane === "done";
 
@@ -85,7 +88,7 @@ function cardOf(board: Board, item: WorkItem, busy: boolean): KanbanCard {
 }
 
 /** The agent of the board, in one word. */
-function statusOf(board: Board, report: Report): { label: string; tone?: BadgeProps["tone"] } {
+export function statusOf(board: Board, report: Report): { label: string; tone?: BadgeProps["tone"] } {
   if (board.team === null) return { label: t("boards:status.noTeam"), tone: "warn" };
   if (report.waiting) return { label: t("boards:status.decision"), tone: "warn" };
   if (report.busy) return { label: t("boards:status.working"), tone: "info" };
@@ -95,7 +98,7 @@ function statusOf(board: Board, report: Report): { label: string; tone?: BadgePr
   return { label: t("boards:status.waiting"), tone: "ok" };
 }
 
-type Open = { kind: "item"; id: number } | { kind: "newItem" } | { kind: "newBoard" } | { kind: "board" };
+export type Open = { kind: "item"; id: number } | { kind: "newItem" } | { kind: "newBoard"; project?: string } | { kind: "board" };
 
 export function BoardsView(props: {
   /** The open ones; `project` is in front. */
@@ -105,19 +108,23 @@ export function BoardsView(props: {
   /** The board that is shown, see `boardKey`. */
   value: string | null;
   onChange: (key: string) => void;
+  /** What the page shows in the drawer at first. */
+  start?: Open | null;
+  /** Opens a project without leaving the page. */
+  onOpenProject: (project: string) => Promise<void>;
   /** What the agent of a board does. */
   reportOf: (project: string, board: string) => Report;
   onChat: (project: string, board: string) => void;
   onTeams: () => void;
 }) {
   const t = useTexts();
-  const { projects, project, boards, value, onChange, reportOf, onChat, onTeams } = props;
+  const { projects, project, boards, value, onChange, reportOf, onChat, onTeams, onOpenProject } = props;
   const all = projects.flatMap((path) =>
     (boards.known[path]?.boards ?? []).map((board) => ({ key: boardKey(path, board.id), project: path, board })),
   );
   const shown =
     all.find(({ key }) => key === value) ?? all.find((other) => other.project === project) ?? all[0];
-  const [open, setOpen] = useState<Open | null>(null);
+  const [open, setOpen] = useState<Open | null>(props.start ?? null);
   const [error, setError] = useState<string | null>(null);
   const place = shown?.project ?? project;
   const teams = useTeams(place);
@@ -163,12 +170,13 @@ export function BoardsView(props: {
     <Drawer title={t("boards:new.title")} onClose={() => void show(null)}>
       <NewBoard
         projects={projects}
-        project={place}
+        project={open.project ?? place}
         unsaved={unsaved}
         onTeams={onTeams}
         onCreate={async (path, name, team, separate) => {
           const created = await run(async () => {
             const board = await createBoard(path, name, team, separate);
+            if (!projects.includes(path)) await onOpenProject(path);
             boards.show(path, board);
             onChange(boardKey(path, board.id));
           });
@@ -218,6 +226,17 @@ export function BoardsView(props: {
   return (
     <main className="boards">
       <div className="row boards-head">
+        <span className="row boards-project">
+          {t("boards:project.label")}
+          <Button
+            small
+            title={shown.project}
+            aria-label={`${t("boards:project.change")}: ${folderName(shown.project)}`}
+            onClick={() => void show({ kind: "board" })}
+          >
+            {folderName(shown.project)}
+          </Button>
+        </span>
         <Select
           className="boards-choice"
           aria-label={t("boards:choose")}
@@ -340,8 +359,23 @@ export function BoardsView(props: {
         <Drawer title={t("boards:edit")} onClose={() => void show(null)}>
           <EditBoard
             key={shown.key}
+            projects={projects}
+            project={shown.project}
             board={board}
+            busy={report.busy}
             unsaved={unsaved}
+            onMove={async (path, team, separate) => {
+              const moved = await run(async () => {
+                const next = await moveBoard(shown.project, board.id, path, team, separate);
+                if (!projects.includes(path)) await onOpenProject(path);
+                boards.show(path, next);
+                onChange(boardKey(path, next.id));
+              });
+              if (!moved) return;
+              unsaved.current = false;
+              setOpen(null);
+              await boards.reload(shown.project);
+            }}
             onRename={(name) => change({ kind: "rename", name })}
             onDelete={() => void remove()}
           />
@@ -430,27 +464,46 @@ function TeamSelect(props: {
   );
 }
 
-type Unsaved = { current: boolean };
-
-function NewBoard(props: {
+/** Chooses among the open projects, those the app knows, and any other folder. */
+function ProjectSelect(props: {
+  id?: string;
+  "aria-describedby"?: string;
+  disabled?: boolean;
+  /** The open ones. */
   projects: string[];
-  project: string;
-  unsaved: Unsaved;
-  onTeams: () => void;
-  onCreate: (project: string, name: string, team: string | null, separate: boolean) => Promise<void>;
+  value: string;
+  onChange: (project: string) => void;
 }) {
   const t = useTexts();
-  const { projects, unsaved, onTeams, onCreate } = props;
-  const [project, setProject] = useState(props.project);
-  const [name, setName] = useState("");
-  /** Undefined until the user chooses. */
-  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const { projects, value, onChange, ...control } = props;
+  const { settings } = useSettings();
+  const known = [...new Set([...settings.projects, value])].filter((path) => !projects.includes(path));
+  const options = (paths: string[]) =>
+    paths.map((path) => (
+      <option key={path} value={path} title={path}>
+        {folderName(path)}
+      </option>
+    ));
+  return (
+    <Select
+      {...control}
+      value={value}
+      onChange={async ({ target }) => {
+        const next = target.value === "" ? await chooseFolder() : target.value;
+        if (next) onChange(next);
+      }}
+    >
+      {options(projects)}
+      {known.length > 0 && <optgroup label={t("boards:project.known")}>{options(known)}</optgroup>}
+      <option value="">{t("boards:project.other")}</option>
+    </Select>
+  );
+}
+
+/** Whether the team gets a worktree, as the user chose or as the project allows. */
+function usePlace(project: string) {
   const [separate, setSeparate] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const teams = useTeams(project);
-  const team = chosen === undefined ? (teams?.[0] ?? null) : chosen;
-
   useEffect(() => {
     let current = true;
     const show = (problem: string | null) => {
@@ -466,36 +519,68 @@ function NewBoard(props: {
       current = false;
     };
   }, [project]);
+  return { separate, setSeparate, problem };
+}
+
+function PlaceField({ separate, setSeparate, problem }: ReturnType<typeof usePlace>) {
+  const t = useTexts();
+  return (
+    <fieldset>
+      <legend>{t("boards:new.place")}</legend>
+      <Radio name="board-place" checked={separate} disabled={problem !== null} onChange={() => setSeparate(true)}>
+        {t("boards:new.inWorktree")}
+      </Radio>
+      <p className="description">{problem ?? t("boards:new.inWorktreeHint")}</p>
+      <Radio name="board-place" checked={!separate} onChange={() => setSeparate(false)}>
+        {t("boards:new.inFolder")}
+      </Radio>
+      <p className="description">{t("boards:new.inFolderHint")}</p>
+    </fieldset>
+  );
+}
+
+type Unsaved = { current: boolean };
+
+function NewBoard(props: {
+  projects: string[];
+  project: string;
+  unsaved: Unsaved;
+  onTeams: () => void;
+  onCreate: (project: string, name: string, team: string | null, separate: boolean) => Promise<void>;
+}) {
+  const t = useTexts();
+  const { projects, unsaved, onTeams, onCreate } = props;
+  const [project, setProject] = useState(props.project);
+  const [name, setName] = useState("");
+  /** Undefined until the user chooses. */
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const place = usePlace(project);
+  const [creating, setCreating] = useState(false);
+  const teams = useTeams(project);
+  const team = chosen === undefined ? (teams?.[0] ?? null) : chosen;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setCreating(true);
-    await onCreate(project, name, team, separate);
+    await onCreate(project, name, team, place.separate);
     setCreating(false);
   };
 
   return (
     <form className="boards-form" onSubmit={(event) => void submit(event)}>
-      {projects.length > 1 && (
-        <Field label={t("boards:new.project")}>
-          {(control) => (
-            <Select
-              {...control}
-              value={project}
-              onChange={({ target }) => {
-                setProject(target.value);
-                setChosen(undefined);
-              }}
-            >
-              {projects.map((path) => (
-                <option key={path} value={path}>
-                  {folderName(path)}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-      )}
+      <Field label={t("boards:project.label")} hint={<ProjectHint projects={projects} project={project} />}>
+        {(control) => (
+          <ProjectSelect
+            {...control}
+            projects={projects}
+            value={project}
+            onChange={(next) => {
+              setProject(next);
+              setChosen(undefined);
+            }}
+          />
+        )}
+      </Field>
       <Field label={t("boards:new.name")}>
         {(control) => (
           <Input
@@ -521,17 +606,7 @@ function NewBoard(props: {
           </Button>
         </div>
       )}
-      <fieldset>
-        <legend>{t("boards:new.place")}</legend>
-        <Radio name="board-place" checked={separate} disabled={problem !== null} onChange={() => setSeparate(true)}>
-          {t("boards:new.inWorktree")}
-        </Radio>
-        <p className="description">{problem ?? t("boards:new.inWorktreeHint")}</p>
-        <Radio name="board-place" checked={!separate} onChange={() => setSeparate(false)}>
-          {t("boards:new.inFolder")}
-        </Radio>
-        <p className="description">{t("boards:new.inFolderHint")}</p>
-      </fieldset>
+      <PlaceField {...place} />
       <div className="row">
         <Button type="submit" variant="primary" disabled={creating || name.trim() === ""}>
           {t("boards:new.create")}
@@ -541,14 +616,92 @@ function NewBoard(props: {
   );
 }
 
-function EditBoard(props: {
+function ProjectHint({ projects, project }: { projects: string[]; project: string }) {
+  const t = useTexts();
+  return (
+    <>
+      <span className="boards-path">{project}</span> {t("boards:project.hint")}
+      {!projects.includes(project) && ` ${t("boards:project.opens")}`}
+    </>
+  );
+}
+
+/** The project of a board, and what is to be decided to give it to another one. */
+function MoveBoard(props: {
+  projects: string[];
+  project: string;
   board: Board;
+  busy: boolean;
+  onMove: (project: string, team: string | null, separate: boolean) => Promise<void>;
+}) {
+  const t = useTexts();
+  const { projects, board, busy, onMove } = props;
+  const [project, setProject] = useState(props.project);
+  /** Undefined until the user chooses. */
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const [moving, setMoving] = useState(false);
+  const place = usePlace(project);
+  const teams = useTeams(project);
+  // The other project may have a team of the same name.
+  const same = teams?.find((team) => team === board.team);
+  const team = chosen === undefined ? (same ?? teams?.[0] ?? null) : chosen;
+  return (
+    <form
+      className="boards-form boards-section"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setMoving(true);
+        await onMove(project, team, place.separate);
+        setMoving(false);
+      }}
+    >
+      <Field
+        label={t("boards:project.label")}
+        hint={busy ? t("boards:move.busy") : <ProjectHint projects={projects} project={project} />}
+      >
+        {(control) => (
+          <ProjectSelect
+            {...control}
+            disabled={busy}
+            projects={projects}
+            value={project}
+            onChange={(next) => {
+              setProject(next);
+              setChosen(undefined);
+            }}
+          />
+        )}
+      </Field>
+      {project !== props.project && !busy && (
+        <>
+          <p className="description">{t("boards:move.hint")}</p>
+          <Field label={t("boards:team.label")} hint={teams?.length === 0 ? t("boards:noTeam.define") : undefined}>
+            {(control) => <TeamSelect id={control.id} teams={teams} value={team} onChange={setChosen} />}
+          </Field>
+          <PlaceField {...place} />
+          <div className="row">
+            <Button type="submit" variant="primary" disabled={moving}>
+              {t("boards:move.submit")}
+            </Button>
+          </div>
+        </>
+      )}
+    </form>
+  );
+}
+
+function EditBoard(props: {
+  projects: string[];
+  project: string;
+  board: Board;
+  busy: boolean;
+  onMove: (project: string, team: string | null, separate: boolean) => Promise<void>;
   unsaved: Unsaved;
   onRename: (name: string) => Promise<boolean>;
   onDelete: () => void;
 }) {
   const t = useTexts();
-  const { board, unsaved, onRename, onDelete } = props;
+  const { board, unsaved, onRename, onDelete, ...move } = props;
   const [name, setName] = useState(board.name);
   return (
     <>
@@ -581,6 +734,7 @@ function EditBoard(props: {
           </Button>
         </div>
       </form>
+      <MoveBoard {...move} board={board} />
       <section className="boards-section">
         <p className="description">{board.separate ? t("boards:deleteHintWorktree") : t("boards:deleteHint")}</p>
         <Button small variant="danger" onClick={onDelete}>

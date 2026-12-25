@@ -608,6 +608,24 @@
 .g-kanban__detail { overflow: hidden; color: var(--ink-muted); font: 450 12.5px/18px var(--font-text); text-overflow: ellipsis; white-space: nowrap; }
 .g-kanban__facts { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); color: var(--ink-muted); font: 450 12.5px/18px var(--font-text); }
 
+/* ---------------------------------------------------------------- Kurzkarten
+   Was eine eigene Seite hat, in Kürze. Die ganze Karte ist anklickbar. */
+.g-summaries { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.g-summary { position: relative; display: grid; align-content: start; gap: var(--space-1); min-width: 0; padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); font: 400 14px/21px var(--font-text); }
+.g-summary:hover { border-color: var(--line-strong); }
+.g-summary__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.g-summary__head > .g-badge { flex: none; }
+.g-summary__title { min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: 600 14px/20px var(--font-text); text-align: left;
+  overflow-wrap: anywhere; cursor: pointer; }
+.g-summary__title::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-md); }
+.g-summary__title:focus-visible { outline: none; }
+.g-summary__title:focus-visible::after { outline: 2px solid var(--brand-strong); outline-offset: 1px; }
+.g-summary__detail { overflow: hidden; color: var(--ink-muted); font: 450 12.5px/18px var(--font-text); text-overflow: ellipsis; white-space: nowrap; }
+.g-summary__figures { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-1) 0 0; color: var(--ink-muted); font: 450 12.5px/18px var(--font-text); }
+.g-summary__figures > div { display: flex; gap: var(--space-1); }
+.g-summary__figures dd { margin: 0; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
 /* ---------------------------------------------------------------- Drawer
    Details am rechten Rand, über dem nächsten positionierten Element. Der Inhalt dahinter bleibt bedienbar. */
 .g-drawer { position: absolute; z-index: 5; inset: 0 0 0 auto; display: flex; flex-direction: column; width: min(480px, 100%);

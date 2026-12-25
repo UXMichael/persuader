@@ -15,6 +15,7 @@ import {
   Field,
   Input,
   KanbanBoard,
+  SummaryCard,
   LabelsProvider,
   matchingOptions,
   Meter,
@@ -439,4 +440,12 @@ test("a drawer leaves the focus to a field that wants it", () => {
     </Drawer>,
   );
   expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Title" }));
+});
+
+test("a summary card opens with a click and names its figures", async () => {
+  const onOpen = vi.fn();
+  render(<SummaryCard title="Shop" detail="Team web" figures={[{ label: "Ready", value: 3 }]} onOpen={onOpen} />);
+  await user.click(byName("Shop"));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Ready").nextElementSibling!.textContent).toBe("3");
 });

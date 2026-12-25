@@ -105,7 +105,8 @@ fn project_mcp(
     if !args.mcp || !args.claude_mcp {
         return ProjectMcp::default();
     }
-    let Some(dirs) = claude_dirs(cwd) else {
+    let options = args.options_dir(cwd);
+    let Some(dirs) = claude_dirs(&options) else {
         return ProjectMcp::default();
     };
     let configured = configured.as_object().cloned().unwrap_or_default();
@@ -114,7 +115,11 @@ fn project_mcp(
     for warning in warnings {
         warn(&warning);
     }
-    servers
+    // They work on the files of the session, wherever they are defined.
+    match GitRepo::discover(cwd).filter(|_| options != cwd) {
+        Some(repo) => servers.run_in(&args.options_dir(&repo.root), &repo.root),
+        None => servers,
+    }
 }
 
 /// The directories whose Claude files apply in `cwd`, see [`project_dirs`].
@@ -128,7 +133,7 @@ fn claude_dirs(cwd: &Path) -> Option<Vec<PathBuf>> {
 /// Offers Claude's skills in a persuader project.
 fn setup_skills(args: &Args, coder: &mut Coder) {
     if args.claude_skills {
-        coder.skills = claude_dirs(&coder.root).map(SkillStore::for_project);
+        coder.skills = claude_dirs(&coder.options_dir).map(SkillStore::for_project);
     }
 }
 
@@ -174,6 +179,7 @@ fn setup_lsp(args: &Args, coder: &mut Coder, warn: &dyn Fn(&str)) {
 
 /// Applies the settings shared by the terminal REPL and ACP sessions.
 fn configure_coder(coder: &mut Coder, args: &Args) {
+    coder.options_dir = args.options_dir(&coder.root);
     coder.stream = args.stream;
     coder.dry_run = args.dry_run;
     coder.auto_commits = args.auto_commits;
@@ -255,6 +261,7 @@ fn setup_memory(args: &Args, coder: &mut Coder) {
         .as_ref()
         .map(|repo| repo.root.clone())
         .unwrap_or_else(|| coder.root.clone());
+    let options = args.options_dir(&root);
     let embedder = if args.memory || args.rag {
         match embedder(&args.memory_embedding_model) {
             Ok(embedder) => embedder,
@@ -269,14 +276,14 @@ fn setup_memory(args: &Args, coder: &mut Coder) {
         None
     };
     if args.memory {
-        let mut store = MemoryStore::for_project(&root);
+        let mut store = MemoryStore::for_project(&options);
         if let Some(embedder) = &embedder {
             store = store.with_embedder(embedder.clone());
         }
         coder.memory = Some(store);
     }
     if args.rag {
-        let mut index = context::rag::RagIndex::for_project(&root);
+        let mut index = context::rag::RagIndex::for_project(&root, &options);
         if let Some(embedder) = &embedder {
             index = index.with_embedder(embedder.clone());
         }
@@ -359,12 +366,14 @@ async fn run() -> Result<()> {
     } else {
         GitRepo::discover(&root)
     };
+    let options = args.options_dir(&root);
+    let options_root = repo
+        .as_ref()
+        .map(|repo| repo.root.clone())
+        .or_else(|| GitRepo::discover(&root).map(|repo| repo.root))
+        .map(|root| args.options_dir(&root));
     let prompt_overrides = {
         let user_dir = prompts::user_prompt_dir().ok();
-        let git_root = repo
-            .as_ref()
-            .map(|repo| repo.root.clone())
-            .or_else(|| GitRepo::discover(&root).map(|repo| repo.root));
         // Those of extensions come first, so that the user's own ones win.
         let mut dirs: Vec<PathBuf> = args
             .installed_extensions
@@ -374,17 +383,23 @@ async fn run() -> Result<()> {
             .collect();
         dirs.extend(prompts::prompt_dirs(
             user_dir.as_deref(),
-            &root,
-            git_root.as_deref(),
-            args.prompts_dir.as_deref().map(Path::new),
+            &options,
+            options_root.as_deref(),
+            args.prompts_dir
+                .as_deref()
+                .map(|dir| options.join(dir))
+                .as_deref(),
         ));
         prompts::read_overrides(&dirs)
     };
     prompts::init(&prompt_overrides);
     let (metadata, metadata_warnings) = model_info::load(
-        &root,
-        repo.as_ref().map(|repo| repo.root.as_path()),
-        args.model_metadata_file.as_deref().map(Path::new),
+        &options,
+        options_root.as_deref().filter(|_| repo.is_some()),
+        args.model_metadata_file
+            .as_deref()
+            .map(|file| options.join(file))
+            .as_deref(),
         args.verbose,
     )
     .await;
