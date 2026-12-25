@@ -1573,7 +1573,7 @@ async fn usage_of_answers_session_and_context_is_reported() {
     let used = |mut reply: LlmResponse, input, output| {
         reply.tokens.input = input;
         reply.tokens.output = output;
-        reply.price = Library::default().price(&info, "m", false);
+        reply.price = Library::default().price(&info, "m", None);
         reply
     };
     let backend = Arc::new(MockBackend::with_responses([

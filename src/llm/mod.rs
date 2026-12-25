@@ -795,7 +795,7 @@ fn price(model: &str, base: &LlmConfig) -> Option<Price> {
     let library = Library::load_user().unwrap_or_default();
     let nothing = model_info::ModelInfo::default();
     let info = model_info::global().unwrap_or(&nothing);
-    library.price(info, model, base.base_url.is_some())
+    library.price(info, model, base.base_url.as_deref())
 }
 
 /// The model id for liter-llm and the client configuration for `model`: those of its profile

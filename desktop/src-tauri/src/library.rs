@@ -325,6 +325,11 @@ fn entries(
     info: &ModelInfo,
 ) -> Vec<Entry> {
     let prefix = format!("{}/", source.id);
+    // Only the config's own address says where models without a profile are.
+    let config_url = match source.kind {
+        Kind::Config => source.base_url.as_deref(),
+        _ => None,
+    };
     let own = library.models.keys();
     names.extend(own.filter_map(|id| id.strip_prefix(&prefix).map(str::to_string)));
     names.sort_by_key(|name| (name.to_lowercase(), name.clone()));
@@ -340,7 +345,7 @@ fn entries(
                 known.input_price = None;
                 known.output_price = None;
             }
-            let values = own.clone().unwrap_or_default().or(known);
+            let values = library.described(&id, config_url).or(known);
             Entry {
                 id,
                 name,
@@ -411,5 +416,23 @@ mod tests {
         assert_eq!(lab[0].values.context_window, Some(1000));
         assert_eq!(lab[0].values.input_price, None);
         assert!(connection(&library, &json!({}), "gone").is_err());
+    }
+
+    #[test]
+    fn a_model_of_the_config_shows_what_was_entered_for_a_profile_of_the_same_server() {
+        let library = library(json!({
+            "profiles": {"ai": {"provider": "lemonade", "base_url": "http://lab/v1"}},
+            "models": {"ai/qwen": {"input_price": 0.4, "output_price": 0.4}},
+        }));
+        let config = json!({"llm": {"model": "lemonade/qwen", "base_url": "http://lab/v1"}});
+        let (source, _) = config_source(&config, &library).unwrap();
+        let rows = entries(
+            &library,
+            &source,
+            vec!["qwen".into()],
+            &ModelInfo::default(),
+        );
+        assert_eq!(rows[0].own, None);
+        assert_eq!(rows[0].values.input_price, Some(0.4));
     }
 }

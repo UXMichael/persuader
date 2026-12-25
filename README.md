@@ -311,7 +311,9 @@ After each answer persuader shows the tokens and the estimated costs of the answ
 also commit messages, summaries of the history and the members of a team.
 
 - The prices come from the model library, else from the model metadata below, including those for cached
-  input and long requests. The provider's prices are not used for a server with its own `base_url` or
+  input and long requests, else from liter-llm's built-in catalog. A price in the library counts for every
+  id of the same model on the same server: one entered for `box/qwen3-coder-30b` also applies to
+  `openai/qwen3-coder-30b` if `base_url` in the config has the address of `box`. The provider's prices are not used for a server with its own `base_url` or
   `api-base`; enter the price of such a model in the library, or under its full name in a metadata
   file. The `claude-cli` models belong to your subscription and have no price.
 - Costs are left out when no price is known. If it is missing for some requests, the text says so.

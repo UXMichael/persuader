@@ -32,7 +32,7 @@ fn usage_of(response: &LlmResponse, messages: &[ChatMessage], tools: &[ToolSpec]
             calls.map(|call| estimate_tokens(&call.name) + estimate_tokens(&call.arguments));
         tokens.output = (estimate_tokens(&response.text) + calls.sum::<usize>()) as u64;
     }
-    let cost = response.price.as_ref().map(|price| price.cost(tokens));
+    let cost = response.price.as_ref().and_then(|price| price.cost(tokens));
     Usage {
         requests: 1,
         prompt_tokens: tokens.input,
@@ -222,7 +222,7 @@ mod tests {
                 output,
                 ..Default::default()
             },
-            price: Library::default().price(&info, "m", false),
+            price: Library::default().price(&info, "m", None),
             ..Default::default()
         }
     }
