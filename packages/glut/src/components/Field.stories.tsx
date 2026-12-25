@@ -97,6 +97,21 @@ export const InARow: Story = {
 export const Small: Story = {
   render: () => <Input small type="search" aria-label="Search settings" placeholder="Search settings" />,
 };
+/** Without a border and as wide as the value, for toolbars. It still needs a name and a tooltip. */
+export const Quiet: Story = {
+  render: () => (
+    <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+      <Select quiet aria-label="Mode" title="Mode">
+        <option>Code</option>
+        <option>Architect</option>
+      </Select>
+      <Select quiet aria-label="Region" title="Region" disabled>
+        <option>Germany</option>
+      </Select>
+      <Button small>Stop</Button>
+    </div>
+  ),
+};
 export const Unavailable: Story = {
   args: {
     label: "Port",

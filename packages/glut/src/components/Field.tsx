@@ -95,9 +95,14 @@ export function Textarea({ code, className, ...props }: TextareaProps) {
   );
 }
 
+export interface SelectProps extends ComponentProps<"select"> {
+  /** As high as a small button, without a border and only as wide as the value, for toolbars. */
+  quiet?: boolean;
+}
+
 /** A choice from a short list. For longer ones there is `Typeahead`. */
-export function Select({ className, ...props }: ComponentProps<"select">) {
-  return <select className={classes("g-select", className)} {...props} />;
+export function Select({ quiet, className, ...props }: SelectProps) {
+  return <select className={classes("g-select", quiet && "g-select--quiet", className)} {...props} />;
 }
 
 export interface CheckProps extends Omit<ComponentProps<"input">, "type"> {

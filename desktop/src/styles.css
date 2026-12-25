@@ -337,33 +337,25 @@ body {
   margin-bottom: 0;
 }
 
-/* A long name or a narrow window takes a second line. */
-.composer > .row {
-  flex-wrap: wrap;
+/* Stays one line below the message: a long name of a model gives way. */
+.composer > .controls {
+  gap: var(--space-1);
+  margin-top: calc(-1 * var(--space-1));
+  margin-bottom: var(--space-2);
 }
 
-.mode {
-  font-weight: 600;
+.controls > .g-select {
+  flex: none;
+  max-width: 160px;
 }
 
-.mode > .g-select {
-  max-width: 200px;
-  font-weight: 400;
+/* Its text starts where the message field does. */
+.controls > .g-select:first-child {
+  margin-left: calc(-1 * var(--space-2));
 }
 
-.model-picker {
-  flex: 1 1 240px;
-  min-width: 0;
-  max-width: 420px;
-}
-
-.model-picker > label {
-  font-weight: 600;
-}
-
-.model-picker > .g-typeahead {
-  flex: 1;
-  min-width: 0;
+.controls > .g-typeahead {
+  flex: 0 1 auto;
 }
 
 .usage {
@@ -379,6 +371,7 @@ body {
 }
 
 .composer .send {
+  flex: none;
   margin-left: auto;
 }
 

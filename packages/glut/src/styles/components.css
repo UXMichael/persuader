@@ -64,6 +64,13 @@
 /* Eigener Winkel: der des Browsers klebt am Rand und sieht auf jedem System anders aus. */
 .g-select { appearance: none; padding-right: 36px; background: var(--surface) var(--icon-chevron) no-repeat right 10px center / 16px; }
 .g-code-input { font-family: var(--font-mono); font-size: 13px; }
+/* Ruhig: in Leisten, ohne Rahmen und nur so breit wie der Wert. Gesperrt bleibt der Wert lesbar, nur der Winkel fehlt. */
+.g-select--quiet, .g-input--quiet { min-height: var(--control-sm); padding-left: var(--space-2); border-color: transparent; background-color: transparent;
+  text-overflow: ellipsis; field-sizing: content; }
+.g-select--quiet { padding-right: 28px; background-position: right 8px center; }
+:is(.g-select--quiet, .g-input--quiet):not(:disabled):hover { background-color: var(--surface-sunken); }
+:is(.g-select--quiet, .g-input--quiet):disabled { opacity: 1; color: var(--ink-muted); }
+.g-select--quiet:disabled { background-image: none; }
 
 /* ---------------------------------------------------------------- Badge */
 .g-badge { display: inline-block; white-space: nowrap; padding: 2px var(--space-2); border-radius: var(--radius-sm);
@@ -411,6 +418,15 @@
 .g-typeahead__option[data-chosen][aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--brand-strong); }
 .g-typeahead__option[aria-disabled="true"] { color: var(--ink-muted); cursor: not-allowed; }
 .g-typeahead__detail { flex: none; font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
+.g-typeahead--quiet { min-width: 0; max-width: 100%; }
+.g-typeahead--quiet > .g-input { width: auto; min-width: min(140px, 100%); max-width: 100%; }
+.g-typeahead--quiet > .g-input[role="combobox"] { padding-right: 28px; }
+.g-typeahead--quiet:has(> [role="combobox"])::after { top: 8px; right: 8px; }
+.g-typeahead--quiet:has(> :disabled)::after { content: none; }
+.g-typeahead--quiet > .g-typeahead__popup { right: auto; width: max-content; min-width: 100%; max-width: min(420px, 80vw); }
+@supports not (field-sizing: content) {
+  .g-typeahead--quiet > .g-input { width: 280px; }
+}
 .g-typeahead__note { margin: 0; padding: var(--space-2) var(--space-3); font: 450 12.5px/18px var(--font-text); color: var(--ink-muted); }
 .g-typeahead__list:not(:empty) + .g-typeahead__note { border-top: 1px solid var(--line); }
 

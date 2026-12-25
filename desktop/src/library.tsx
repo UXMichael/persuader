@@ -150,17 +150,16 @@ export function ModelPicker(props: {
     [library.library, library.models, settings, value, t],
   );
   return (
-    <div className="row model-picker">
-      <label htmlFor={id}>{t("chat:composer.model")}</label>
-      <Typeahead
-        above
-        id={id}
-        options={options}
-        value={value}
-        disabled={disabled}
-        onFocus={library.loadOnce}
-        onChange={onChange}
-      />
-    </div>
+    <Typeahead
+      above
+      quiet
+      id={id}
+      label={t("chat:composer.model")}
+      options={options}
+      value={value}
+      disabled={disabled}
+      onFocus={library.loadOnce}
+      onChange={onChange}
+    />
   );
 }

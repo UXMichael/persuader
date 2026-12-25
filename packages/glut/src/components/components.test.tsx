@@ -143,6 +143,11 @@ test("the typeahead keeps the old value for unknown text", async () => {
   expect(change).not.toHaveBeenCalled();
 });
 
+test("a typeahead without a visible label has a name and shows the whole value", () => {
+  render(<Typeahead quiet id="t" label="Model" options={[{ value: "a", label: "Alpha" }]} value="a" onChange={() => {}} />);
+  expect(screen.getByRole("combobox", { name: "Model" }).title).toBe("Model: Alpha");
+});
+
 test("the error summary names the first fields and leads to them", async () => {
   const select = vi.fn();
   const items = ["Port", "Name", "Region"].map((label) => ({ id: label, label }));
