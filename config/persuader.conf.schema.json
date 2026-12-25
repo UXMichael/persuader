@@ -344,6 +344,12 @@
         }
       }
     },
+    "teams": {
+      "description": "More teams by name. A Kanban board (page Boards of the desktop app, --board) is assigned to one of them or to the team in team, and that team works on its items. They need no team mode.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/team_name" },
+      "additionalProperties": { "$ref": "#/$defs/named_team" }
+    },
     "mcp_servers": {
       "description": "MCP servers by name. Their tools appear as <name>__<tool>; every call asks for approval unless yes-always or brave mode is on. Project entries override user entries with the same name.",
       "type": "object",
@@ -576,9 +582,32 @@
       "default": true
     },
     "agent_shared_docs": {
-      "description": "Also find the documents that all agents share. Its own documents (added on the page Team, or with /docs add --agent <name>) and the files of the repository are always searched.",
+      "description": "Also find the documents that all agents share. Its own documents (added on the page Team, or with /docs add --agent <name>, <team>.<name> for a team in teams) and the files of the repository are always searched.",
       "type": "boolean",
       "default": true
+    },
+
+    "team_name": {
+      "description": "Letters, digits, _ and -. The name default stands for the team in team.",
+      "type": "string",
+      "pattern": "^(?!default$)[A-Za-z0-9_-]+$",
+      "patternErrorMessage": "May only contain letters, digits, _ and -, and must not be default."
+    },
+
+    "named_team": {
+      "description": "A team with a lead and members, like the one in team.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lead", "agents"],
+      "properties": {
+        "lead": { "$ref": "#/$defs/team_lead" },
+        "agents": {
+          "description": "Team members by name (letters, digits, _ and -). The lead and the other members see each name with its description.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/agent_name" },
+          "additionalProperties": { "$ref": "#/$defs/team_agent" }
+        }
+      }
     },
 
     "team_lead": {

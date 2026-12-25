@@ -7,6 +7,7 @@
     "new": "New task",
     "newIn": "New task in {{project}}",
     "noBranch": "no branch",
+    "board": "Kanban board",
     "deleteHint": "Delete this task and its worktree, after a question",
     "close": "Close {{title}}",
     "closeHint": "Close this task. Its chat stays under “Chats”.",
@@ -35,6 +36,7 @@
     "merged_one": "Merged {{count}} commit into {{target}}.",
     "merged_other": "Merged {{count}} commits into {{target}}.",
     "delete": "Delete task",
+    "deleteOnly": "Delete worktree",
     "deleteHint": "Deletes the worktree, after a question",
     "blocked": {
       "nothing": "There is nothing to merge yet.",

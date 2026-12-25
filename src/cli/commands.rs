@@ -75,6 +75,11 @@ pub const COMMANDS: &[CommandInfo] = &[
     command("skills", "", "List the skills; /<skill> [arguments] uses one"),
     command("extensions", "[command]", "List, install, allow, switch off or remove extensions"),
     command("lsp", "", "Show the language servers"),
+    command(
+        "board",
+        "[next|watch]",
+        "Show the Kanban board or let the team work on it",
+    ),
     command("memory", "[query]", "List or search the memory notes"),
     command("remember", "[--user] <text>", "Save a memory note"),
     command("forget", "<name>", "Delete a memory note"),
@@ -483,6 +488,7 @@ pub fn run_command(
                 io.tool_output(&format!("{} ({}{note}): {}", usage.trim_end(), skill.scope.name(), skill.description));
             }
         }
+        "board" => board_command(arguments, coder, io)?,
         "extensions" => crate::extensions::command(arguments, coder, io)?,
         "mcp" => match &coder.tools.mcp {
             Some(mcp) => io.tool_output(&mcp.describe()),
@@ -495,6 +501,36 @@ pub fn run_command(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// `/board`: shows the board the team works on, or the boards of the project. The
+/// work itself is started before commands are handled, see [`crate::boards::Request`].
+fn board_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) -> Result<()> {
+    if arguments == "watch" {
+        io.tool_warning("/board watch works only in the terminal; /board next works on one item.");
+    } else if !arguments.is_empty() {
+        io.tool_warning("Usage: /board [next|watch]");
+    } else if let Some(link) = &coder.board {
+        io.tool_output(&crate::boards::overview(&link.board()?));
+    } else {
+        let (boards, problems) = persuader_boards::Boards::of(&coder.root)?.list()?;
+        for problem in problems {
+            io.tool_warning(&problem);
+        }
+        if boards.is_empty() {
+            io.tool_output(
+                "This project has no boards. Create one on the page Boards of the desktop app.",
+            );
+        }
+        for board in boards {
+            let team = board.team.as_deref().unwrap_or("none");
+            io.tool_output(&format!(
+                "{} (team: {team}): persuader --board {}",
+                board.name, board.id
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `/profile`: lists the agent profiles or changes to one.
@@ -531,7 +567,8 @@ fn profile_command(arguments: &str, coder: &mut Coder, io: &dyn CommandOutput) -
 
 /// `/docs`: lists, adds, removes and searches the documents of the semantic
 /// search (project: `.persuader/docs/`, global: `docs/` next to the user config).
-/// `--agent <name>` means the documents of one agent of the team.
+/// `--agent <name>` means the documents of one agent of the team, `<team>.<name>` for a
+/// team of `teams`.
 fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
     use crate::context::rag::{Filter, Source, supported_formats};
     let Some(rag) = &coder.rag else {
@@ -554,7 +591,7 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
                     .trim()
                     .split_once(char::is_whitespace)
                     .unwrap_or((after.trim(), ""));
-                if let Err(error) = crate::team::check_name(name, "--agent") {
+                if let Err(error) = crate::team::check_agent_id(name, "--agent") {
                     io.tool_warning(&format!("{error:#}"));
                     return;
                 }

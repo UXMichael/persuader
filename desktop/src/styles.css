@@ -173,18 +173,21 @@ body {
   gap: var(--space-5);
 }
 
-.new-task legend {
+.new-task legend,
+.boards-form legend {
   padding: 0;
   margin-bottom: var(--space-2);
   font: 600 14px/20px var(--font-text);
 }
 
-.new-task fieldset > * + * {
+.new-task fieldset > * + *,
+.boards-form fieldset > * + * {
   margin-top: 0;
 }
 
 /* Below the text of its option, not below the circle. */
-.new-task .description {
+.new-task .description,
+.boards-form .description {
   margin: 0 0 var(--space-3) 24px;
 }
 
@@ -993,4 +996,121 @@ footer {
 
 .extension-source > .g-btn {
   flex: none;
+}
+
+/* Boards: the lanes fill the window and scroll on their own, the drawer lies over them. */
+
+.workspace-main > .boards {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow: hidden;
+  padding-bottom: var(--space-3);
+}
+
+.boards > * {
+  flex: none;
+  max-width: none;
+  margin: 0;
+}
+
+.boards > :is(.g-panel, .g-notice) {
+  max-width: 1040px;
+}
+
+.boards > .boards-lanes {
+  flex: 1;
+}
+
+.boards-head {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.boards-head label {
+  color: var(--ink-muted);
+}
+
+.boards-head .g-select {
+  max-width: 280px;
+  text-overflow: ellipsis;
+}
+
+.boards-choice {
+  font-weight: 600;
+}
+
+.boards-actions {
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.boards-form,
+.boards-item {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.boards-item {
+  gap: var(--space-5);
+}
+
+.boards-form > *,
+.boards-item > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.boards-item h3 {
+  margin: 0 0 var(--space-3);
+  font: 600 16px/22px var(--font-display);
+}
+
+.boards-item section > * + :is(.g-field, .row) {
+  margin-top: var(--space-4);
+}
+
+.boards-place {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.boards-place > .g-btn {
+  margin-left: auto;
+}
+
+.boards-parts {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.boards-parts > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.boards-parts .g-btn {
+  overflow: hidden;
+  min-width: 0;
+  margin-left: calc(-1 * var(--space-3));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.boards-parts .origin {
+  flex: none;
+}
+
+.boards-section {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.boards-form + .boards-section {
+  margin-top: var(--space-5);
 }

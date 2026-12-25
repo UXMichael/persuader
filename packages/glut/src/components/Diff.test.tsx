@@ -40,7 +40,8 @@ test("new files are marked, code is shown as text", () => {
 test("large diffs start collapsed and hopeless ones give up", () => {
   render(<Diff title="Edit big.txt" {...file(null, numbers(500).join(""))} />);
   expect(screen.getByRole<HTMLDetailsElement>("group", { name: "" }).open).toBe(false);
-  const other = numbers(20000).map((line) => `x ${line}`);
+  // In another order: texts without a common line are compared at once.
+  const other = numbers(20000).reverse();
   expect(compare(file(numbers(20000).join(""), other.join("")), 1)).toBeNull();
 });
 

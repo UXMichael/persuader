@@ -25,6 +25,7 @@ vi.mock("./api", () => ({
   startAgent: vi.fn(),
   stopAgent: vi.fn(() => Promise.resolve()),
   stopAgents: vi.fn(() => Promise.resolve()),
+  listBoards: vi.fn(),
   listWorktrees: vi.fn(),
   createWorktree: vi.fn(),
   worktreeState: vi.fn(),
@@ -913,7 +914,7 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   ];
   vi.mocked(api.listSessions).mockResolvedValue(chats);
   await chat();
-  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything(), null);
   // The conversation arrives while the session is opened.
   vi.mocked(api.startAgent).mockImplementation((_task, _project, session, onEvent) => {
     onEvent({
@@ -934,7 +935,7 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   await go("Stop agent");
   await go("Start agent");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", "old-1", expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", "old-1", expect.anything(), null);
   expect(log().getAllByText("Old question")).toHaveLength(1);
 
   vi.mocked(api.confirmDelete).mockResolvedValue(true);
@@ -946,7 +947,7 @@ test("an earlier chat is opened, continued after a restart and deleted", async (
   vi.mocked(api.startAgent).mockResolvedValue(info);
   await go("New chat");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything(), null);
   expect(screen.queryByText("Old question")).toBeNull();
 });
 
@@ -959,7 +960,7 @@ test("a chat that cannot be opened does not block the next start", async () => {
   expect(await screen.findByText("there is no session")).toBeTruthy();
   await go("Start agent");
   await screen.findByText("running");
-  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything());
+  expect(api.startAgent).toHaveBeenLastCalledWith(ANY, "/project", null, expect.anything(), null);
 });
 
 test("the model is changed for the open chat, also by a command", async () => {

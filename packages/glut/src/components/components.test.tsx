@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -8,11 +8,13 @@ import {
   BarChart,
   BottomPanel,
   Button,
+  Drawer,
   Entry,
   EntryList,
   ErrorSummary,
   Field,
   Input,
+  KanbanBoard,
   LabelsProvider,
   matchingOptions,
   Meter,
@@ -373,4 +375,63 @@ test("the whole card of an agent chooses it, and problems are said in words", as
   expect(lead!.closest("li")!.contains(member!)).toBe(true);
   expect(screen.getByText("db").parentElement!.textContent).toBe("db 0");
   expect(screen.getByText("sonar").parentElement!.textContent).toBe("sonar not connected");
+});
+
+test("cards of a board move with the keyboard and by dragging", async () => {
+  const onChange = vi.fn();
+  const onMove = vi.fn();
+  const lanes = [
+    { id: "todo", title: "To do", cards: [{ id: "1", title: "First" }, { id: "2", title: "Second" }, { id: "3", title: "Third" }] },
+    { id: "done", title: "Done", cards: [] },
+  ];
+  render(<KanbanBoard label="Work" lanes={lanes} value={null} onChange={onChange} onMove={onMove} />);
+  await user.click(byName("First"));
+  expect(onChange).toHaveBeenCalledWith("1");
+  await user.keyboard("{ArrowRight}{Alt>}{ArrowRight}{ArrowDown}{ArrowUp}{ArrowLeft}{/Alt}");
+  expect(onMove.mock.calls).toEqual([
+    ["1", "done", null],
+    ["1", "todo", "3"],
+  ]);
+  screen.getByText("First is now in To do.");
+
+  onMove.mockClear();
+  const dataTransfer = { setData: () => {} };
+  const done = screen.getByRole("region", { name: "Done" });
+  fireEvent.drop(done, { dataTransfer });
+  expect(onMove).not.toHaveBeenCalled();
+  fireEvent.dragStart(byName("Second").closest("li")!, { dataTransfer });
+  fireEvent.dragOver(done, { dataTransfer });
+  fireEvent.drop(done, { dataTransfer });
+  expect(onMove).toHaveBeenCalledWith("2", "done", null);
+});
+
+test("a drawer takes the focus, closes with Escape and gives the focus back", async () => {
+  function Page() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>Details</Button>
+        {open && (
+          <Drawer title="Item" onClose={() => setOpen(false)}>
+            Text
+          </Drawer>
+        )}
+      </>
+    );
+  }
+  render(<Page />);
+  await user.click(byName("Details"));
+  expect(document.activeElement).toBe(screen.getByRole("dialog", { name: "Item" }));
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(byName("Details"));
+});
+
+test("a drawer leaves the focus to a field that wants it", () => {
+  render(
+    <Drawer title="New item" onClose={() => {}}>
+      <Input autoFocus aria-label="Title" />
+    </Drawer>,
+  );
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Title" }));
 });

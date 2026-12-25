@@ -8,15 +8,20 @@ import {
   Disclosure,
   Notice,
   Panel,
+  Segment,
   TeamChart,
   type TeamChartAgent,
 } from "@uxmichael/glut";
 import { useCallback, useEffect, useState } from "react";
 import type { Agent } from "./agent";
 import { getTeam, type Team, type TeamAgent } from "./api";
+import { DEFAULT_TEAM } from "./boards";
 import { visible } from "./chat";
 import { t, useTexts } from "./i18n";
 import { DocumentList } from "./KnowledgeView";
+
+/** Opens the settings at an agent of the team `team`, or at the team; see `Team.name`. */
+export type ShowTeamSettings = (team: string, agent?: { name: string; lead: boolean }) => void;
 
 /** Documents named on a card. */
 const NAMED = 3;
@@ -24,8 +29,7 @@ const NAMED = 3;
 export function TeamView(props: {
   agent: Agent;
   hidden: boolean;
-  /** Opens the settings at the agent with this name, or at the team. */
-  onSettings: (agent?: { name: string; lead: boolean }) => void;
+  onSettings: ShowTeamSettings;
 }) {
   const t = useTexts();
   const { agent, hidden, onSettings } = props;
@@ -33,16 +37,21 @@ export function TeamView(props: {
   const ready = status.state === "ready" && status.team;
   const [team, setTeam] = useState<Team | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [teams, setTeams] = useState<string[]>([]);
+  /** The team the user looks at; null for the one of the chat. */
+  const [wanted, setWanted] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setTeam(await getTeam(task));
+      const next = await getTeam(task, wanted);
+      setTeam(next.team);
+      setTeams(next.teams);
       setError(null);
     } catch (reason) {
       setError(String(reason));
     }
-  }, [task]);
+  }, [task, wanted]);
   useEffect(() => {
     if (!ready) setTeam(undefined);
     else if (!hidden && !busy) void load();
@@ -60,7 +69,8 @@ export function TeamView(props: {
     );
   }
 
-  const settings = <Button onClick={() => onSettings()}>{t("team:settings")}</Button>;
+  const shown = team?.name ?? wanted ?? DEFAULT_TEAM;
+  const settings = <Button onClick={() => onSettings(shown)}>{t("team:settings")}</Button>;
   const lead = team?.agents.find((member) => member.lead);
   const selected = team?.agents.find((member) => member.name === chosen) ?? lead;
   return (
@@ -69,6 +79,20 @@ export function TeamView(props: {
         <Notice kind="danger" title={t("failed")}>
           {error}
         </Notice>
+      )}
+      {(teams.length > 1 || (teams.length === 1 && !teams.includes(shown))) && (
+        <Segment
+          label={t("team:choose")}
+          options={[...new Set([...(team === null ? [DEFAULT_TEAM] : []), ...teams])].map((name) => ({
+            value: name,
+            label: name === DEFAULT_TEAM ? t("boards:team.default") : name,
+          }))}
+          value={shown}
+          onChange={(name) => {
+            setWanted(name);
+            setChosen(null);
+          }}
+        />
       )}
       {team === undefined && !error && <p className="origin">{busy ? t("team:busy") : t("loading")}</p>}
       {team === null && (
@@ -82,11 +106,16 @@ export function TeamView(props: {
             <p className="description">{t("team:intro")}</p>
             {settings}
           </div>
-          {!team.enabled && (
-            <Notice kind="warn" title={t("team:off.title")}>
-              {t("team:off.text")}
-            </Notice>
-          )}
+          {!team.enabled &&
+            (team.name === DEFAULT_TEAM ? (
+              <Notice kind="warn" title={t("team:off.title")}>
+                {t("team:off.text")}
+              </Notice>
+            ) : (
+              <Notice kind="info" title={t("team:named.title")}>
+                {t("team:named.text")}
+              </Notice>
+            ))}
           {team.enabled && !team.running && (
             <Notice kind="info" title={t("team:waiting.title")}>
               {t("team:waiting.text")}
@@ -107,7 +136,7 @@ export function TeamView(props: {
               member={selected}
               running={team.running}
               onChanged={load}
-              onSettings={() => onSettings(selected)}
+              onSettings={() => onSettings(team.name, selected)}
             />
           </div>
         </>
@@ -245,7 +274,7 @@ function Details(props: {
           task={agent.task}
           active={!hidden}
           busy={agent.busy}
-          member={member.name}
+          member={member.id}
           onChanged={onChanged}
         />
         <p className="origin">

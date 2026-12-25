@@ -1,0 +1,108 @@
+{
+  "choose": "Board",
+  "chat": "Team chat",
+  "decide": "Decide now",
+  "start": "Start team",
+  "startHint": "The team works off everything in Ready",
+  "pause": "Pause team",
+  "pauseHint": "The team completes what it is working on and takes nothing new. The team chat stops it at once.",
+  "edit": "Board settings",
+  "delete": "Delete board",
+  "deleteHint": "Deletes the board with all work items. The team's changes to the files stay.",
+  "deleteHintWorktree": "Deletes the board with all work items. The worktree with the team's changes stays as a task.",
+  "problem": "The team has stopped",
+  "unreadable": "Some boards cannot be read",
+  "you": "You",
+  "none": {
+    "title": "No board yet",
+    "text": "Collect work for a team on a Kanban board. The team works off what you move to Ready, plans larger items by itself, writes comments about what it did and hands the result over in Review."
+  },
+  "noTeam": {
+    "title": "Nobody works on this board",
+    "choose": "Choose a team above. Until then the items stay where they are.",
+    "define": "There is no team in the settings yet. Define one with a lead and members."
+  },
+  "team": {
+    "label": "Team",
+    "default": "Default team",
+    "none": "No team",
+    "gone": "{{name}} (not in the settings)",
+    "hint": "Several boards can have the same team.",
+    "define": "Define teams"
+  },
+  "status": {
+    "noTeam": "No team",
+    "decision": "Needs a decision",
+    "working": "Working",
+    "problem": "Stopped",
+    "paused": "Paused",
+    "starting": "Starting",
+    "waiting": "Waits for work"
+  },
+  "lane": {
+    "backlog": "Backlog",
+    "ready": "Ready",
+    "in_progress": "Work in Progress",
+    "review": "Review",
+    "done": "Done"
+  },
+  "hint": {
+    "backlog": "Collect work here",
+    "ready": "The team takes the top one",
+    "in_progress": "The team works on it",
+    "review": "Check the result",
+    "done": "Accepted by you"
+  },
+  "kind": {
+    "epic": "Epic",
+    "user_story": "User story",
+    "bug": "Bug",
+    "task": "Task"
+  },
+  "new": {
+    "title": "New board",
+    "project": "Project",
+    "name": "Name",
+    "nameExample": "Web shop",
+    "place": "Where the team works",
+    "inWorktree": "In a Git worktree of its own",
+    "inWorktreeHint": "On a branch of its own, next to other teams and tasks. You merge the result in the team chat.",
+    "inFolder": "In the project folder",
+    "inFolderHint": "The changes are in the project at once. Only one team should work there at a time.",
+    "create": "Create board"
+  },
+  "item": {
+    "new": "New item",
+    "newTitle": "New work item",
+    "create": "Add to backlog",
+    "createHint": "The team starts once you move the item to Ready.",
+    "kind": "Kind",
+    "title": "Title",
+    "titleExample": "Customers can export their orders",
+    "description": "Description",
+    "descriptionExample": "What should be possible afterwards, and how can one tell that it is done?",
+    "lane": "Lane",
+    "by": "Planned by {{name}}",
+    "partOf": "Part of #{{number}}",
+    "parts_one": "{{done}} of {{count}} part finished",
+    "parts_other": "{{done}} of {{count}} parts finished",
+    "comments_one": "{{count}} comment",
+    "comments_other": "{{count}} comments",
+    "plan": "The team's plan",
+    "belongsTo": "Belongs to",
+    "history": "Comments",
+    "noComments": "The team writes here what it did.",
+    "comment": "Your comment",
+    "commentHint": "The team reads it when it takes the item.",
+    "giveBackHint": "Give the item back, and the team goes on with your comment.",
+    "send": "Comment",
+    "giveBack": "Comment and give back",
+    "accept": "Accept",
+    "delete": "Delete work item",
+    "blocked": "Needs you",
+    "blockedHint": "The team cannot go on. The last comment says why. Answer it and give the item back.",
+    "waiting": "Waits for its parts",
+    "working": "The team is on it",
+    "paused": "Paused"
+  }
+}

@@ -201,6 +201,7 @@ mod tests {
             can_edit: false,
             skills: None,
             todos: None,
+            board: None,
         };
         assert!(ReadMemory.available(&context));
         let saved = write(

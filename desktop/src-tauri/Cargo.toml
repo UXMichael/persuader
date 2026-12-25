@@ -1,6 +1,6 @@
 [package]
 name = "persuader-desktop"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Desktop app for persuader"
 license = "Apache-2.0"
@@ -19,6 +19,7 @@ anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The provider list and the model lists of the settings; the CLI uses the same version.
 liter-llm = "3"
+persuader-boards = { path = "../../crates/persuader-boards" }
 persuader-config = { path = "../../crates/persuader-config" }
 persuader-extensions = { path = "../../crates/persuader-extensions" }
 persuader-models = { path = "../../crates/persuader-models" }

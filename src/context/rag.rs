@@ -293,7 +293,7 @@ impl RagIndex {
         )
     }
 
-    /// The index of the team agent `name` (checked by [`crate::team::check_name`]): its own
+    /// The index of the team agent `name` (checked by [`crate::team::check_agent_id`]): its own
     /// documents, the code and docs of the repository and, with `shared_docs`, the documents
     /// that all agents share.
     pub fn for_agent(self: &Arc<Self>, name: &str, shared_docs: bool) -> Self {

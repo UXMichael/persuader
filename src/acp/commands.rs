@@ -65,7 +65,7 @@ impl CommandOutput for Reply {
 }
 
 /// Text that Markdown shows as it is.
-fn escape(text: &str) -> String {
+pub fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for char in text.trim_start().chars() {
         if char.is_ascii_punctuation() && !".,:;/()'\"%?=".contains(char) {

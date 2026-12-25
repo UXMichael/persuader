@@ -273,6 +273,8 @@ pub struct Coder {
     /// The steps of the current task (`update_todos`); `None` for team members,
     /// whose work is a step of the lead.
     pub todos: Option<TodoList>,
+    /// The Kanban board the team works on.
+    pub board: Option<crate::boards::BoardLink>,
     /// What the edit tools wrote and nobody has committed yet.
     tool_edits: ToolEdits,
     /// What the user asked for in the current turn.
@@ -357,6 +359,7 @@ impl Coder {
             memory: None,
             skills: None,
             todos: Some(TodoList::default()),
+            board: None,
             rag: None,
             rag_context_tokens: 1024,
             rag_turn: TurnContext::default(),
@@ -1224,6 +1227,7 @@ impl Coder {
             can_edit: self.chat_mode == "code",
             skills: self.skills.as_ref(),
             todos: self.todos.as_ref(),
+            board: self.board.as_ref(),
         });
         if self.compact_tool_specs {
             specs.iter().map(ToolSpec::compacted).collect()
@@ -1490,6 +1494,7 @@ impl Coder {
                         can_edit: self.chat_mode == "code",
                         skills: self.skills.as_ref(),
                         todos: self.todos.as_ref(),
+                        board: self.board.as_ref(),
                     };
                     let title = self.tools.title(call);
                     // The list itself says more than the call that changed it.

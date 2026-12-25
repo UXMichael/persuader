@@ -6,7 +6,7 @@ no system-wide binary. Everything below works with a plain `cargo` checkout.
 
 ## Prerequisites
 
-- A recent stable Rust toolchain. The crate uses **edition 2024**, so you need **Rust 1.85 or newer** (see `README.md`).
+- A recent stable Rust toolchain. The crate uses **edition 2024**, so you need **Rust 1.89 or newer** (see `README.md`).
   There is no `rust-toolchain.toml` pin.
 - `cargo` (ships with the Rust toolchain).
 - Git is optional but recommended: the tool auto-commits edits when run inside a

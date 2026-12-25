@@ -81,6 +81,7 @@ mod tests {
             can_edit: false,
             skills: None,
             todos: None,
+            board: None,
         }
     }
 

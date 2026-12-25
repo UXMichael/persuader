@@ -166,7 +166,11 @@ impl SessionFactory for TestSessions {
         Ok(coder)
     }
 
-    fn team(&self) -> Result<Option<(TeamConfig, bool)>> {
+    fn team_names(&self) -> Vec<String> {
+        vec!["default".into(), "web".into()]
+    }
+
+    fn team(&self, _name: Option<&str>) -> Result<Option<(TeamConfig, bool)>> {
         if self.team_member.is_none() {
             return Ok(None);
         }
@@ -182,7 +186,7 @@ impl SessionFactory for TestSessions {
     }
 
     async fn finish(&self, coder: &mut Coder) -> Result<()> {
-        let (Some(member), Some((config, _))) = (&self.team_member, self.team()?) else {
+        let (Some(member), Some((config, _))) = (&self.team_member, self.team(None)?) else {
             return Ok(());
         };
         let args = <Args as clap::Parser>::try_parse_from(["persuader"])?;
@@ -1109,7 +1113,9 @@ async fn clients_see_the_team_and_manage_the_documents_of_its_agents() {
         assert_eq!(refused["error"]["code"], rpc::INVALID_PARAMS);
 
         let shown = call("team/get", json!({})).await;
+        assert_eq!(shown["result"]["teams"], json!(["default", "web"]));
         let team = &shown["result"]["team"];
+        assert_eq!(team["name"], "default");
         assert_eq!(team["enabled"], true);
         assert_eq!(team["running"], true);
         assert_eq!(team["agents"][0]["lead"], true);

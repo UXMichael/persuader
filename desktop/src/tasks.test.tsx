@@ -190,6 +190,7 @@ test("a new task gets a worktree and its agent starts there", async () => {
     worktree.folder,
     null,
     expect.anything(),
+    null,
   );
   expect(await tasks().findByRole("button", { name: "Fix export Working persuader/fix-export" })).toBeTruthy();
   // The description is the first message, once.

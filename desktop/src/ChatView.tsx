@@ -22,38 +22,17 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type MouseEvent,
 } from "react";
-import Markdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { agentTitle, type Agent } from "./agent";
-import { openLink, reviewMessage, type ApprovalRules, type Command, type Permission } from "./api";
+import { reviewMessage, type ApprovalRules, type Command, type Permission } from "./api";
 import { visible, visibleFile, type Item, type ToolItem } from "./chat";
 import { isObject, type Json } from "./config";
-import { fromSource, t, useTexts } from "./i18n";
+import { fromSource, useTexts } from "./i18n";
 import { ModelPicker, type LibraryState } from "./library";
+import { Markdown } from "./markdown";
 import { ReviewContext, ReviewedDiff, ReviewSummary, useReview } from "./review";
 import { AnswerUsage, SessionUsage } from "./usage";
 import { SidePanel, type ShowChat } from "./SidePanel";
-
-const plugins = [remarkGfm];
-
-// Model output is untrusted: react-markdown drops raw HTML, links open in the
-// browser, and images are not loaded, because their address could carry data.
-const components: Components = {
-  a: ({ href, children }) => {
-    const open = (event: MouseEvent) => {
-      event.preventDefault();
-      if (href && /^https?:/i.test(href)) void openLink(href);
-    };
-    return (
-      <a href={href} title={href} onClick={open} onAuxClick={open}>
-        {children}
-      </a>
-    );
-  },
-  img: ({ alt, src }) => <span className="origin">{t("chat:image", { name: alt || String(src ?? "") })}</span>,
-};
 
 const TOOL_STATUS: Record<string, "running" | "done" | "failed"> = {
   pending: "running",
@@ -128,9 +107,7 @@ const Message = memo(function Message({ item }: { item: Item }) {
     case "agent":
       return (
         <MessageFrame aria-label="persuader">
-          <Markdown remarkPlugins={plugins} components={components}>
-            {item.text}
-          </Markdown>
+          <Markdown text={item.text} />
         </MessageFrame>
       );
     case "thought":

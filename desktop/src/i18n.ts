@@ -110,9 +110,15 @@ export function componentLabels(): TranslatedLabels {
       cancelComment: t("components:diff.cancelComment"),
       removeComment: t("components:diff.removeComment"),
     },
+    drawer: { close: t("close") },
     errorSummary: {
       title: (count) => t("components:errorSummary.title", { count }),
       more: (more) => t("components:errorSummary.more", { more }),
+    },
+    kanbanBoard: {
+      empty: t("components:kanbanBoard.empty"),
+      keys: t("components:kanbanBoard.keys"),
+      moved: (card, lane) => t("components:kanbanBoard.moved", { card, lane }),
     },
     sideNav: { errors: (count) => t("components:errors", { count }) },
     sidePanel: {

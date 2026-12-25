@@ -315,7 +315,9 @@ export const startAgent = (
   project: string,
   session: string | null,
   onEvent: (event: AgentEvent) => void,
-) => invoke<AgentInfo>("start_agent", { task, project, session, onEvent: new Channel(onEvent) });
+  /** The Kanban board whose team the agent leads. */
+  board: string | null,
+) => invoke<AgentInfo>("start_agent", { task, project, session, board, onEvent: new Channel(onEvent) });
 
 /** A stored session. */
 export interface SessionInfo {
@@ -475,6 +477,8 @@ export interface McpServer {
 /** An agent of the team, see src/team/overview.rs. */
 export interface TeamAgent {
   name: string;
+  /** Its name among the agents of all teams, which its documents go by. */
+  id: string;
   lead: boolean;
   /** Null for the lead. */
   description: string | null;
@@ -489,6 +493,9 @@ export interface TeamAgent {
 }
 
 export interface Team {
+  /** `default` for the one in `team` of the config, else its name in `teams`. */
+  name: string;
+  /** Whether it works in this chat. */
   enabled: boolean;
   /** Whether the agents are set up and their servers started. */
   running: boolean;
@@ -497,8 +504,12 @@ export interface Team {
   agents: TeamAgent[];
 }
 
-/** Null when the config has no team. */
-export const getTeam = async (task: string) => (await knowledge<{ team: Team | null }>(task, "team/get")).team;
+/**
+ * The team `name`, or the one of the chat, and the names of all teams. `team` is null when
+ * the config has none for the chat.
+ */
+export const getTeam = (task: string, name: string | null) =>
+  knowledge<{ team: Team | null; teams: string[] }>(task, "team/get", name === null ? {} : { team: name });
 
 /** Answers a permission request; without an option it is rejected. */
 export const answerPermission = (task: string, id: number, option: string | null) =>
@@ -554,6 +565,94 @@ export const removeWorktree = (project: string, path: string, token: string) =>
 /** Merges into the branch of the project folder; returns how many commits. */
 export const mergeWorktree = (project: string, path: string) =>
   invoke<number>("merge_worktree", { project, path });
+
+/** The state of a work item, in the order of the lanes; see crates/persuader-boards. */
+export const LANES = ["backlog", "ready", "in_progress", "review", "done"] as const;
+export type Lane = (typeof LANES)[number];
+
+export const ITEM_KINDS = ["epic", "user_story", "bug", "task"] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+
+export type Author = { kind: "user" } | { kind: "system" } | { kind: "agent"; name: string };
+
+export interface ItemComment {
+  author: Author;
+  /** Markdown, untrusted. */
+  text: string;
+  /** Seconds since 1970. */
+  time: number;
+}
+
+export interface WorkItem {
+  id: number;
+  kind: ItemKind;
+  title: string;
+  description: string;
+  lane: Lane;
+  /** The item the team made it out of. */
+  parent: number | null;
+  author: Author;
+  /** The team cannot go on without the user. */
+  blocked: boolean;
+  comments: ItemComment[];
+}
+
+export interface Board {
+  id: string;
+  name: string;
+  /** `default` for the one in `team` of the config, else its name in `teams`. */
+  team: string | null;
+  /** Whether the team starts by itself when there is something to do. */
+  active: boolean;
+  /** Why it stopped, unless the user stopped it. */
+  problem: string | null;
+  /** Whether the team works in a worktree of its own. */
+  separate: boolean;
+  /** The `path` of that worktree, once there is one. */
+  worktree: string | null;
+  /** Goes up with every change. */
+  revision: number;
+  /** In the order they are shown in and worked off. */
+  items: WorkItem[];
+  hasWork: boolean;
+  /** Items in progress that wait for their parts. */
+  waiting: number[];
+}
+
+export interface Draft {
+  kind: ItemKind;
+  title: string;
+  description: string;
+}
+
+export type BoardChange =
+  | { kind: "rename"; name: string }
+  | { kind: "assign"; team: string | null }
+  | { kind: "activate"; on: boolean; problem?: string }
+  | { kind: "add"; draft: Draft; lane: Lane }
+  | { kind: "edit"; item: number; draft: Draft }
+  /** In front of `before`, or to the end of the lane. */
+  | { kind: "move"; item: number; lane: Lane; before: number | null }
+  | { kind: "comment"; item: number; text: string }
+  | { kind: "delete"; item: number };
+
+/** `problems`: boards that cannot be read and why. */
+export const listBoards = (project: string) =>
+  invoke<{ boards: Board[]; problems: string[] }>("list_boards", { project });
+
+export const createBoard = (project: string, name: string, team: string | null, separate: boolean) =>
+  invoke<Board>("create_board", { project, name, team, separate });
+
+export const changeBoard = (project: string, board: string, change: BoardChange) =>
+  invoke<Board>("change_board", { project, board, change });
+
+/** Its worktree stays. */
+export const deleteBoard = (project: string, board: string) =>
+  invoke<void>("delete_board", { project, board });
+
+/** Where the team works; creates the worktree if there is none. Null for the project folder. */
+export const boardWorktree = (project: string, board: string) =>
+  invoke<Worktree | null>("board_worktree", { project, board });
 
 export interface TerminalSize {
   rows: number;

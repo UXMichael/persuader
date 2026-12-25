@@ -608,10 +608,15 @@ fn program() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("persuader"))
 }
 
-fn command(program: &Path, project: &Path) -> Command {
+/// `board`: the Kanban board its team works on.
+fn command(program: &Path, project: &Path, board: Option<&str>) -> Command {
     let mut command = Command::new(program);
     // The project folder decides which project config the agent reads.
     command.arg("--acp").current_dir(project);
+    if let Some(board) = board {
+        // One argument, so that no name can be an option.
+        command.arg(format!("--board={board}"));
+    }
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -744,11 +749,12 @@ pub async fn start_agent(
     task: String,
     project: PathBuf,
     session: Option<String>,
+    board: Option<String>,
     on_event: Channel<AgentEvent>,
 ) -> Result<AgentInfo, AgentError> {
     crate::config::ensure_project(&project)
         .map_err(|error| AgentError::new(format!("{error:#}")))?;
-    let command = command(&program(), &project);
+    let command = command(&program(), &project, board.as_deref());
     // A channel, unlike events, belongs to this agent alone.
     let on_event = Arc::new(move |event| {
         let _ = on_event.send(event);

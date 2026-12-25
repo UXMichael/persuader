@@ -106,6 +106,10 @@
     "title": "Teammitglieder",
     "description": "Die Agenten, die die Teamleitung fragen kann. Sie arbeiten nur im Team-Modus."
   },
+  "teams": {
+    "title": "Weitere Teams",
+    "description": "Teams für Kanban-Boards. Jedes Board bekommt auf der Seite „Boards“ eines davon oder das Team der Seite „Team“ zugewiesen. Der Team-Modus muss dafür nicht eingeschaltet sein."
+  },
   "mcp": {
     "title": "MCP-Server",
     "description": "Server, die dem Modell weitere Werkzeuge anbieten.",

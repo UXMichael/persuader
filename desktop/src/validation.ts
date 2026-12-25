@@ -167,51 +167,75 @@ const objectAt = (value: Json | undefined, key: string): JsonObject => {
 const isBlank = (value: Json | undefined) =>
   value === undefined || (typeof value === "string" && value.trim() === "");
 
-/** `TeamConfig::parse` in src/team/mod.rs; it only runs in team mode. */
+interface TeamSection {
+  path: string[];
+  team: JsonObject;
+}
+
+/** The team in `team` and those in `teams`. */
+function teamSections(config: JsonObject): { chat: TeamSection; named: TeamSection[] } {
+  const teams = objectAt(config, "teams");
+  return {
+    chat: { path: ["team"], team: objectAt(config, "team") },
+    named: Object.keys(teams).map((name) => ({ path: ["teams", name], team: objectAt(teams, name) })),
+  };
+}
+
+/** `TeamConfig::parse` in src/team/mod.rs; for `team` it only runs in team mode. */
 function teamRules(config: JsonObject, report: Report) {
-  const team = objectAt(config, "team");
-  if (team.enabled !== true) return;
-  // An incomplete lead is reported by the schema.
-  if (team.lead === undefined) report(["team", "lead", "prompt"], t("validation:team.lead"));
-  const agents = objectAt(team, "agents");
-  if (Object.keys(agents).length === 0) {
-    report(["team", "agents"], t("validation:team.member"));
+  const { chat, named } = teamSections(config);
+  if (chat.team.enabled === true) {
+    // An incomplete lead is reported by the schema.
+    if (chat.team.lead === undefined) report(["team", "lead", "prompt"], t("validation:team.lead"));
+    teamMembers(chat, t("validation:team.member"), report);
   }
-  const lead = objectAt(team, "lead").name;
-  const leadName = typeof lead === "string" && !isBlank(lead) ? lead.trim() : "teamlead";
-  if (Object.hasOwn(agents, leadName)) {
-    report(["team", "agents", leadName], t("validation:team.nameTaken"));
+  for (const section of named) {
+    // The schema reports missing members, but not an empty list.
+    if (section.team.agents !== undefined) teamMembers(section, t("validation:team.memberNeeded"), report);
   }
 }
 
-/** The agents of the team with their place in the config, the lead first. */
-function teamAgents(config: JsonObject): { path: string[]; agent: JsonObject }[] {
-  const team = objectAt(config, "team");
+function teamMembers({ path, team }: TeamSection, missing: string, report: Report) {
+  const agents = objectAt(team, "agents");
+  if (Object.keys(agents).length === 0) report([...path, "agents"], missing);
+  const lead = objectAt(team, "lead").name;
+  const leadName = typeof lead === "string" && !isBlank(lead) ? lead.trim() : "teamlead";
+  if (Object.hasOwn(agents, leadName)) {
+    report([...path, "agents", leadName], t("validation:team.nameTaken"));
+  }
+}
+
+/** The agents of a team with their place in the config, the lead first. */
+function teamAgents({ path, team }: TeamSection): { path: string[]; agent: JsonObject }[] {
   const members = objectAt(team, "agents");
   return [
-    { path: ["team", "lead"], agent: objectAt(team, "lead") },
-    ...Object.keys(members).map((name) => ({ path: ["team", "agents", name], agent: objectAt(members, name) })),
+    { path: [...path, "lead"], agent: objectAt(team, "lead") },
+    ...Object.keys(members).map((name) => ({ path: [...path, "agents", name], agent: objectAt(members, name) })),
   ];
 }
 
 /** A server name stands for one server: see `own_servers` and `connect_own_servers` in src/team/mod.rs. */
 function teamServerRules(config: JsonObject, report: Report) {
-  if (objectAt(config, "team").enabled !== true) return;
+  const { chat, named } = teamSections(config);
   const shared = objectAt(config, "mcp_servers");
-  const known = new Map<string, Json>();
-  for (const { path, agent } of teamAgents(config)) {
-    for (const [name, server] of Object.entries(objectAt(agent, "mcp_servers"))) {
-      const at = [...path, "mcp_servers", name];
-      if (Object.hasOwn(shared, name)) report(at, t("validation:team.serverShared"));
-      else if (known.has(name) && !equal(known.get(name), server)) report(at, t("validation:team.serverTaken"));
-      else known.set(name, server);
+  for (const section of [...(chat.team.enabled === true ? [chat] : []), ...named]) {
+    // Only one team works at a time in an agent, so the others may use the same name.
+    const known = new Map<string, Json>();
+    for (const { path, agent } of teamAgents(section)) {
+      for (const [name, server] of Object.entries(objectAt(agent, "mcp_servers"))) {
+        const at = [...path, "mcp_servers", name];
+        if (Object.hasOwn(shared, name)) report(at, t("validation:team.serverShared"));
+        else if (known.has(name) && !equal(known.get(name), server)) report(at, t("validation:team.serverTaken"));
+        else known.set(name, server);
+      }
     }
   }
 }
 
 function mcpRules(config: JsonObject, report: Report) {
   serverRules(objectAt(config, "mcp_servers"), ["mcp_servers"], report);
-  for (const { path, agent } of teamAgents(config)) {
+  const { chat, named } = teamSections(config);
+  for (const { path, agent } of [chat, ...named].flatMap(teamAgents)) {
     serverRules(objectAt(agent, "mcp_servers"), [...path, "mcp_servers"], report);
   }
 }

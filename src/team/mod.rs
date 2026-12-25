@@ -36,6 +36,10 @@
 //! not ask each other, never edit while that agent may not, and follow the rules
 //! of their profile. Team members follow the rules of the agent that asks.
 //!
+//! The config can define several teams. The one in `team` works in the chat; it and
+//! those in `teams` can work on boards ([`crate::boards`]). A named team keeps the
+//! documents of its agents apart from those of other teams ([`TeamConfig::agent_id`]).
+//!
 //! Members do not stream to the user as the answer: their text reaches the
 //! observer as [`CoderObserver::thought`] (ACP `agent_thought_chunk`), their
 //! tool calls and edits as usual. Without an observer (terminal) they print
@@ -72,6 +76,8 @@ use crate::tools::{DenyTools, Question, ToolApprover, ToolExecutor, ToolServer};
 pub const TOOL: &str = "team_ask";
 /// Name of the team lead when `team.lead.name` is not set.
 pub const DEFAULT_LEAD_NAME: &str = "teamlead";
+/// How boards and clients call the team of the config section `team`.
+pub const DEFAULT_TEAM: &str = "default";
 /// Name of the agent that asks subagents. No profile can have it.
 const MAIN_AGENT: &str = "main agent";
 /// Chat modes a member can work in (`architect` would need the user).
@@ -120,9 +126,10 @@ pub struct AgentConfig {
     pub resources: Resources,
 }
 
-/// The validated `team` config section.
+/// A validated team: the config section `team`, or an entry of `teams`.
 #[derive(Debug, Clone)]
 pub struct TeamConfig {
+    pub name: String,
     pub lead_name: String,
     pub lead: LeadConfig,
     /// Members by name, sorted.
@@ -208,18 +215,62 @@ impl<'a> AgentEntry<'a> {
 }
 
 impl TeamConfig {
-    /// Reads and checks the `team` section: a lead with a prompt and at least
-    /// one member, each with a prompt and a distinct name.
+    /// Reads and checks the `team` section.
     pub fn parse(section: &Value) -> Result<Self> {
-        let Some(table) = section.as_object() else {
+        if !section.is_object() {
             bail!(
                 "team mode is on, but the config has no `team` section with a `lead` and `agents`"
             );
+        }
+        Self::parse_as(DEFAULT_TEAM, "team", section)
+    }
+
+    /// The team `name` of the config: an entry of `teams`, or `team`.
+    pub fn find(args: &Args, name: &str) -> Result<Self> {
+        if name == DEFAULT_TEAM {
+            return Self::parse(&args.team_config);
+        }
+        let Some(section) = args.teams.get(name) else {
+            bail!("the config has no team `{name}` in `teams`");
+        };
+        let key = format!("teams.{name}");
+        // It becomes a part of paths.
+        check_name(name, &key)?;
+        Self::parse_as(name, &key, section)
+    }
+
+    /// The names of all teams in the config, also of those with mistakes.
+    pub fn names(args: &Args) -> Vec<String> {
+        let team = &args.team_config;
+        let default = team.get("lead").is_some() || team.get("agents").is_some();
+        let named = args.teams.as_object().into_iter().flat_map(Map::keys);
+        default
+            .then(|| DEFAULT_TEAM.to_string())
+            .into_iter()
+            .chain(named.filter(|name| *name != DEFAULT_TEAM).cloned())
+            .collect()
+    }
+
+    /// What an agent is called where the agents of all teams are together: the
+    /// folder of its documents. No name has a dot.
+    pub fn agent_id(&self, agent: &str) -> String {
+        if self.name == DEFAULT_TEAM {
+            agent.to_string()
+        } else {
+            format!("{}.{agent}", self.name)
+        }
+    }
+
+    /// Reads and checks the team at `path` in the config: a lead with a prompt and
+    /// at least one member, each with a prompt and a distinct name.
+    fn parse_as(name: &str, path: &str, section: &Value) -> Result<Self> {
+        let Some(table) = section.as_object() else {
+            bail!("`{path}` must be an object with a `lead` and `agents`");
         };
         let Some(lead) = table.get("lead").filter(|lead| !lead.is_null()) else {
-            bail!("team mode needs a team lead: set `team.lead` with a `prompt`");
+            bail!("team mode needs a team lead: set `{path}.lead` with a `prompt`");
         };
-        let entry = AgentEntry::new("team.lead".to_string(), lead, &["name"])?;
+        let entry = AgentEntry::new(format!("{path}.lead"), lead, &["name"])?;
         let lead = LeadConfig {
             name: entry.string("name")?,
             prompt: entry.prompt()?,
@@ -234,21 +285,21 @@ impl TeamConfig {
             .filter(|name| !name.is_empty())
             .unwrap_or(DEFAULT_LEAD_NAME)
             .to_string();
-        check_name(&lead_name, "team.lead.name")?;
+        check_name(&lead_name, &format!("{path}.lead.name"))?;
         let members = match table.get("agents") {
             None | Some(Value::Null) => Map::new(),
             Some(Value::Object(members)) => members.clone(),
-            Some(_) => bail!("`team.agents` must be an object of agents by name"),
+            Some(_) => bail!("`{path}.agents` must be an object of agents by name"),
         };
         if members.is_empty() {
-            bail!("team mode needs at least one member in `team.agents`");
+            bail!("team mode needs at least one member in `{path}.agents`");
         }
         let mut agents = Vec::new();
-        for (name, value) in &members {
-            let key = format!("team.agents.{name}");
-            check_name(name, &key)?;
-            if *name == lead_name {
-                bail!("the member `{name}` has the name of the team lead");
+        for (member, value) in &members {
+            let key = format!("{path}.agents.{member}");
+            check_name(member, &key)?;
+            if *member == lead_name {
+                bail!("the member `{member}` has the name of the team lead");
             }
             let entry = AgentEntry::new(key.clone(), value, &["description", "mode"])?;
             let mode = entry.string("mode")?;
@@ -261,7 +312,7 @@ impl TeamConfig {
                 );
             }
             agents.push((
-                name.clone(),
+                member.clone(),
                 AgentConfig {
                     description: entry.string("description")?,
                     prompt: entry.prompt()?,
@@ -274,6 +325,7 @@ impl TeamConfig {
         }
         agents.sort_by(|a, b| a.0.cmp(&b.0));
         let config = Self {
+            name: name.to_string(),
             lead_name,
             lead,
             agents,
@@ -320,9 +372,19 @@ pub fn check_name(name: &str, key: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks how [`TeamConfig::agent_id`] names an agent: `<agent>` or `<team>.<agent>`.
+pub fn check_agent_id(id: &str, key: &str) -> Result<()> {
+    match id.split_once('.') {
+        Some((team, agent)) => check_name(team, key).and_then(|()| check_name(agent, key)),
+        None => check_name(id, key),
+    }
+}
+
 /// The members of a team. The lead's [`Coder`] owns it through its
 /// [`TeamLink`]; the members link back weakly.
 pub struct Team {
+    /// [`TeamConfig::name`]; empty for subagents.
+    name: String,
     lead: String,
     members: Vec<Member>,
 }
@@ -383,7 +445,7 @@ impl Member {
 impl Team {
     /// Builds the team from `(name, description, coder)` and links every
     /// member's toolbox to it. Returns the link for the lead's toolbox.
-    pub fn assemble(lead: &str, members: Vec<(String, String, Coder)>) -> TeamLink {
+    pub fn assemble(name: &str, lead: &str, members: Vec<(String, String, Coder)>) -> TeamLink {
         let members = members
             .into_iter()
             .map(|(name, description, coder)| Member {
@@ -394,6 +456,7 @@ impl Team {
             })
             .collect();
         let team = Arc::new(Self {
+            name: name.to_string(),
             lead: lead.to_string(),
             members,
         });
@@ -450,6 +513,16 @@ impl TeamLink {
         match &self.team {
             TeamRef::Owner(team) => Some(Arc::clone(team)),
             TeamRef::Member(team) => team.upgrade(),
+        }
+    }
+
+    /// Lets the members forget what they were asked, for work that has nothing to do
+    /// with it.
+    pub fn reset(&self) {
+        for member in self.team().iter().flat_map(|team| &team.members) {
+            if let Ok(mut coder) = member.coder.try_lock() {
+                coder.reset();
+            }
         }
     }
 
@@ -848,8 +921,8 @@ impl Shared {
         names.filter(|name| !sees(name)).collect()
     }
 
-    /// Gives the agent `coder` its part. `agent`: its name and resources in the
-    /// team; without them it gets everything.
+    /// Gives the agent `coder` its part. `agent`: its [`TeamConfig::agent_id`] and
+    /// resources; without them it gets everything.
     fn give(&self, coder: &mut Coder, agent: Option<(&str, &Resources)>) {
         let hidden = self.hidden_servers(agent.map(|(_, resources)| resources));
         coder.tools.mcp = self
@@ -857,8 +930,8 @@ impl Shared {
             .clone()
             .map(|tools| Box::new(SharedTools::new(tools, hidden)) as Box<dyn ToolExecutor>);
         coder.rag = match (&self.rag, agent) {
-            (Some(rag), Some((name, resources))) => {
-                Some(Arc::new(rag.for_agent(name, resources.shared_docs)))
+            (Some(rag), Some((id, resources))) => {
+                Some(Arc::new(rag.for_agent(id, resources.shared_docs)))
             }
             (rag, _) => rag.clone(),
         };
@@ -941,6 +1014,7 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
     }
     main.tools.team = Some(TeamLink {
         team: TeamRef::Owner(Arc::new(Team {
+            name: String::new(),
             lead: MAIN_AGENT.to_string(),
             members,
         })),
@@ -1020,7 +1094,8 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
 
     let own_servers = connect_own_servers(lead, config, defaults).await;
     let shared = Shared::take(lead, own_servers);
-    shared.give(lead, Some((&config.lead_name, &config.lead.resources)));
+    let lead_id = config.agent_id(&config.lead_name);
+    shared.give(lead, Some((&lead_id, &config.lead.resources)));
     let mut members = Vec::new();
     for (name, agent) in &config.agents {
         let (settings, llm) = agent_model(
@@ -1031,9 +1106,11 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         )
         .await;
         let backend = (defaults.backend)(name, llm);
-        let resources = Some((name.as_str(), &agent.resources));
+        let id = config.agent_id(name);
+        let resources = Some((id.as_str(), &agent.resources));
         let mut coder = shared.member(lead, settings, backend, defaults.args, resources);
         coder.chat_mode = agent.mode.clone().unwrap_or_else(|| "code".to_string());
+        coder.board = lead.board.as_ref().map(|board| board.for_member(name));
         members.push((
             name.clone(),
             with_servers(description(agent), agent, &shared.own_servers),
@@ -1041,7 +1118,7 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         ));
     }
 
-    let link = Team::assemble(&config.lead_name, members);
+    let link = Team::assemble(&config.name, &config.lead_name, members);
     if let Some(team) = link.team() {
         for member in &team.members {
             if let Ok(mut coder) = member.coder.try_lock() {

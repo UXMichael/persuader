@@ -173,6 +173,13 @@ const named: Page[] = [
     parts: [{ keys: ["team.agents"] }],
   },
   {
+    id: "teams",
+    title: "teams.title",
+    group: "group.agents",
+    description: "teams.description",
+    parts: [{ keys: ["teams"] }],
+  },
+  {
     id: "mcp",
     title: "mcp.title",
     group: "group.agents",

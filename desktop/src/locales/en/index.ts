@@ -1,6 +1,7 @@
 // The texts of the app in English, one file for each area. They define the keys.
 import agent from "./agent.json";
 import app from "./app.json";
+import boards from "./boards.json";
 import chat from "./chat.json";
 import common from "./common.json";
 import components from "./components.json";
@@ -20,6 +21,7 @@ import validation from "./validation.json";
 export default {
   agent,
   app,
+  boards,
   chat,
   common,
   components,

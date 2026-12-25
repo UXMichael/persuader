@@ -1,0 +1,108 @@
+{
+  "choose": "Board",
+  "chat": "Team-Chat",
+  "decide": "Jetzt entscheiden",
+  "start": "Team starten",
+  "startHint": "Das Team arbeitet alles in „Ready“ ab",
+  "pause": "Team pausieren",
+  "pauseHint": "Das Team schließt ab, woran es arbeitet, und beginnt nichts Neues. Im Team-Chat stoppen Sie es sofort.",
+  "edit": "Board-Einstellungen",
+  "delete": "Board löschen",
+  "deleteHint": "Löscht das Board mit allen Workitems. Die Änderungen des Teams an den Dateien bleiben.",
+  "deleteHintWorktree": "Löscht das Board mit allen Workitems. Der Worktree mit den Änderungen des Teams bleibt als Aufgabe.",
+  "problem": "Das Team hat angehalten",
+  "unreadable": "Einige Boards lassen sich nicht lesen",
+  "you": "Sie",
+  "none": {
+    "title": "Noch kein Board",
+    "text": "Sammeln Sie Arbeit für ein Team auf einem Kanban-Board. Das Team arbeitet ab, was Sie nach „Ready“ schieben, plant größere Workitems selbst, kommentiert, was es getan hat, und legt das Ergebnis in „Review“ ab."
+  },
+  "noTeam": {
+    "title": "An diesem Board arbeitet niemand",
+    "choose": "Wählen Sie oben ein Team. Bis dahin bleiben die Workitems, wo sie sind.",
+    "define": "In den Einstellungen gibt es noch kein Team. Legen Sie eines mit Leitung und Mitgliedern fest."
+  },
+  "team": {
+    "label": "Team",
+    "default": "Standard-Team",
+    "none": "Kein Team",
+    "gone": "{{name}} (nicht in den Einstellungen)",
+    "hint": "Mehrere Boards können dasselbe Team haben.",
+    "define": "Teams festlegen"
+  },
+  "status": {
+    "noTeam": "Kein Team",
+    "decision": "Entscheidung nötig",
+    "working": "Arbeitet",
+    "problem": "Angehalten",
+    "paused": "Pausiert",
+    "starting": "Startet",
+    "waiting": "Wartet auf Arbeit"
+  },
+  "lane": {
+    "backlog": "Backlog",
+    "ready": "Ready",
+    "in_progress": "Work in Progress",
+    "review": "Review",
+    "done": "Done"
+  },
+  "hint": {
+    "backlog": "Hier sammeln Sie Arbeit",
+    "ready": "Das Team nimmt das oberste",
+    "in_progress": "Das Team arbeitet daran",
+    "review": "Prüfen Sie das Ergebnis",
+    "done": "Von Ihnen abgenommen"
+  },
+  "kind": {
+    "epic": "Epic",
+    "user_story": "User Story",
+    "bug": "Bug",
+    "task": "Aufgabe"
+  },
+  "new": {
+    "title": "Neues Board",
+    "project": "Projekt",
+    "name": "Name",
+    "nameExample": "Webshop",
+    "place": "Wo das Team arbeitet",
+    "inWorktree": "In einem eigenen Git-Worktree",
+    "inWorktreeHint": "Auf einem eigenen Branch, neben anderen Teams und Aufgaben. Das Ergebnis mergen Sie im Team-Chat.",
+    "inFolder": "Im Projektordner",
+    "inFolderHint": "Die Änderungen sind sofort im Projekt. Dort sollte nur ein Team gleichzeitig arbeiten.",
+    "create": "Board anlegen"
+  },
+  "item": {
+    "new": "Neu",
+    "newTitle": "Neues Workitem",
+    "create": "In das Backlog legen",
+    "createHint": "Das Team beginnt, sobald Sie das Workitem nach „Ready“ schieben.",
+    "kind": "Art",
+    "title": "Titel",
+    "titleExample": "Kunden können ihre Bestellungen exportieren",
+    "description": "Beschreibung",
+    "descriptionExample": "Was soll danach möglich sein, und woran erkennt man, dass es fertig ist?",
+    "lane": "Lane",
+    "by": "Geplant von {{name}}",
+    "partOf": "Teil von #{{number}}",
+    "parts_one": "{{done}} von {{count}} Teil fertig",
+    "parts_other": "{{done}} von {{count}} Teilen fertig",
+    "comments_one": "{{count}} Kommentar",
+    "comments_other": "{{count}} Kommentare",
+    "plan": "Plan des Teams",
+    "belongsTo": "Gehört zu",
+    "history": "Kommentare",
+    "noComments": "Hier schreibt das Team, was es getan hat.",
+    "comment": "Ihr Kommentar",
+    "commentHint": "Das Team liest ihn, wenn es das Workitem nimmt.",
+    "giveBackHint": "Geben Sie das Workitem zurück, dann macht das Team mit Ihrem Kommentar weiter.",
+    "send": "Kommentieren",
+    "giveBack": "Kommentieren und zurückgeben",
+    "accept": "Abnehmen",
+    "delete": "Workitem löschen",
+    "blocked": "Braucht Sie",
+    "blockedHint": "Das Team kommt nicht weiter. Der letzte Kommentar sagt, warum. Antworten Sie darauf und geben Sie das Workitem zurück.",
+    "waiting": "Wartet auf seine Teile",
+    "working": "Das Team ist dran",
+    "paused": "Pausiert"
+  }
+}

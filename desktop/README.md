@@ -46,6 +46,13 @@ missing is in [the plan](../docs/gui-implementation-plan.md).
   leads it, and the prompt, model, MCP tools and documents of each agent. Choosing an agent shows everything
   it knows and manages its own documents; "Edit" opens it in the settings.
 
+- The page "Boards" (`src/BoardsView.tsx`, `KanbanBoard`, `Drawer` and `CommentList` of the component
+  library) shows the [Kanban boards](../README.md#kanban-boards) of the open projects. Cards move by dragging or
+  with Alt and an arrow key. Every board has a task in the list of tasks: the chat with its team, where you answer
+  questions about tool calls, stop the team at once and merge its worktree. As long as the app is open,
+  `src/boards.ts` starts the agent of a board when there is something to do and sends it `/board next` for each item.
+  Stopping the agent pauses the board.
+
 - "Merge into <branch>" takes the commits of a worktree over into the branch of the project folder. It
   needs both sides committed, and takes a merge with conflicts back.
 

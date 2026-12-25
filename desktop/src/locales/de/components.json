@@ -16,6 +16,11 @@
     "title_other": "{{count}} Felder prüfen:",
     "more": "und {{more}} weitere"
   },
+  "kanbanBoard": {
+    "empty": "Hier ist nichts",
+    "keys": "Alt und eine Pfeiltaste verschieben die Karte.",
+    "moved": "{{card}} ist jetzt in {{lane}}."
+  },
   "errors_one": "{{count}} Fehler",
   "errors_other": "{{count}} Fehler",
   "sidePanel": {

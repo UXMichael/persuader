@@ -16,6 +16,11 @@
     "title_other": "{{count}} fields need attention:",
     "more": "and {{more}} more"
   },
+  "kanbanBoard": {
+    "empty": "Nothing here",
+    "keys": "Alt and an arrow key move the card.",
+    "moved": "{{card}} is now in {{lane}}."
+  },
   "errors_one": "{{count}} error",
   "errors_other": "{{count}} errors",
   "sidePanel": {

@@ -106,6 +106,10 @@
     "title": "Team members",
     "description": "The agents the team lead can ask. They work only in team mode."
   },
+  "teams": {
+    "title": "More teams",
+    "description": "Teams for Kanban boards. On the page Boards each board is assigned to one of them, or to the one on the page “Team”. They need no team mode."
+  },
   "mcp": {
     "title": "MCP servers",
     "description": "Servers that offer the model more tools.",

@@ -60,6 +60,7 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
             || key == "lsp_servers"
             || key == "approvals"
             || key == "profiles"
+            || key == "teams"
             || key == LLM_TABLE
         {
             continue;
