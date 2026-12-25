@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 
+use crate::cli::console;
 use crate::mcp::project::{Choice, FILE, ProjectServer};
 use crate::tools::{About, Question, ToolApprover};
 use crate::utils::visible;
@@ -36,18 +37,28 @@ impl ToolApprover for ConsoleToolApprover {
                 "Write this change?",
             ),
         };
-        if self.pretty {
-            println!("\x1b[33m{text}\x1b[0m");
+        let text = if question.agent.is_empty() {
+            text
         } else {
-            println!("{text}");
-        }
+            format!("[{}] {text}", question.agent)
+        };
+        let text = if self.pretty {
+            format!("\x1b[33m{text}\x1b[0m")
+        } else {
+            text
+        };
         // Not even `yes_always` and brave mode skip the question for commands.
         let is_command = matches!(question.about, About::Command(_));
         let automatic = self.yes_always || self.brave.load(Ordering::Relaxed);
         if automatic && !is_command && !question.required {
+            console::print_line(text);
             return true;
         }
-        confirm(prompt)
+        console::ask(|| {
+            println!("{text}");
+            confirm(prompt)
+        })
+        .await
     }
 }
 

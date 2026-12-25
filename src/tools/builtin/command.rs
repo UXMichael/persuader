@@ -154,6 +154,8 @@ async fn run(command: &str, root: &Path, timeout: Duration) -> String {
         .env("PAGER", "cat")
         .env("GIT_PAGER", "cat")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // `git status` must not lock the index while another agent commits.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -103,6 +103,8 @@ pub enum AgentEvent {
         content: Value,
         /// The `approvals` section that would answer this question.
         rule: Value,
+        /// The team member or subagent that asks; null for the agent of the chat.
+        agent: Value,
         /// ACP `PermissionOption`s: `optionId`, `name` and `kind`.
         options: Value,
     },
@@ -219,6 +221,7 @@ impl Client {
                     kind: params["toolCall"]["kind"].clone(),
                     content: params["toolCall"]["content"].clone(),
                     rule: params["toolCall"]["_meta"]["persuader"]["approvals"].clone(),
+                    agent: params["toolCall"]["_meta"]["persuader"]["agent"].clone(),
                     options: options.clone(),
                 });
             }

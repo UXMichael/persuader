@@ -16,6 +16,7 @@ mod repo;
 mod team;
 mod tools;
 mod utils;
+mod workspace;
 
 use anyhow::{Context, Result, anyhow};
 use std::io::IsTerminal;
@@ -196,6 +197,7 @@ fn configure_coder(coder: &mut Coder, args: &Args) {
     coder.tools.approvals = Arc::clone(&args.approvals);
     coder.max_tool_calls = args.max_tool_calls;
     coder.max_continuations = args.max_continuations;
+    coder.parallel_agents = args.parallel_agents;
     coder.compaction_threshold = args.context_compaction_threshold;
     coder.tool_offload_tokens = args.tool_offload_tokens;
 }

@@ -5,8 +5,8 @@
 //! own prompt (its role) and may have its own model and `llm` provider
 //! settings; without them it uses the default model and provider. The team
 //! lead is the agent the user talks to, in the terminal as in ACP mode. It
-//! coordinates the team through the `team_ask` tool: it sends a member a
-//! task, waits for the member's reply and decides what happens next. Members
+//! coordinates the team through the `team_ask` tool: it sends members a
+//! task each, waits for their replies and decides what happens next. Members
 //! can ask each other with the same tool, so they work together as their
 //! prompts describe, but only the lead talks to the user.
 //!
@@ -27,9 +27,24 @@
 //!
 //! [`McpManager`]: crate::mcp::McpManager
 //!
-//! An agent that is waiting for a reply cannot be asked itself (its coder is
-//! busy), so a chain of requests never loops back: `team_ask` answers such a
-//! request with an error and the asking agent continues without it.
+//! # Working at the same time
+//!
+//! The agent that asks decides what runs at the same time: several `team_ask` calls in
+//! one answer reach different members together ([`TeamLink::ask`]), and what depends on
+//! a reply is asked after it. Agents mostly wait, for a model or a program, so they are
+//! tasks on tokio's threads and not threads of their own. They share as little as
+//! possible:
+//!
+//! - A [`Coder`] with its chat, model and unsaved work belongs to its agent. A member
+//!   does one task at a time; whoever asks it meanwhile waits.
+//! - Files and commits are shared by the rules of [`crate::workspace`].
+//! - Counters, the undo steps and connections are behind short locks that nobody holds
+//!   while waiting for something.
+//! - What the agents say is shown one after the other ([`voices`]).
+//!
+//! Requests never loop back: an agent cannot ask one that waits for its own reply,
+//! directly or through others ([`Waiting`]). `team_ask` answers such a request with an
+//! error and the asking agent continues without it.
 //!
 //! Without team mode the same tool asks subagents: the agent profiles with
 //! `subagent` ([`setup_subagents`]). They only work for the agent of the chat, do
@@ -48,29 +63,35 @@
 mod overview;
 #[cfg(test)]
 mod tests;
+mod voices;
 
 pub use overview::{document, overview};
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use tokio::sync::{Semaphore, mpsc};
+use tokio::task::JoinSet;
 
 use crate::cli::args::Args;
+use crate::cli::console::ConsoleObserver;
 use crate::coders::{Coder, CoderObserver};
 use crate::context::rag::RagIndex;
 use crate::llm::models::ModelSettings;
-use crate::llm::{LlmBackend, ProviderBackend, ToolCallRequest, ToolSpec};
+use crate::llm::{LlmBackend, ProviderBackend, ToolSpec};
 use crate::mcp::{self, McpServerConfig};
 use crate::profiles::{Mode, Profile};
 use crate::prompts::{SUBAGENT, TEAM_LEAD, TEAM_MEMBER, TEAM_REQUEST};
 use crate::tools::approvals::Approvals;
 use crate::tools::hooks::Hooks;
 use crate::tools::{DenyTools, Question, ToolApprover, ToolExecutor, ToolServer};
+use crate::workspace::Claims;
+use voices::{MemberObserver, Voices};
 
 /// The tool an agent uses to ask another agent of the team.
 pub const TOOL: &str = "team_ask";
@@ -387,12 +408,67 @@ pub struct Team {
     name: String,
     lead: String,
     members: Vec<Member>,
+    waiting: Waiting,
+    /// Where members speak that work at the same time in the terminal.
+    console: Arc<Voices>,
+}
+
+/// Which agent waits for which others, once per request.
+#[derive(Default)]
+struct Waiting(Mutex<Vec<(String, String)>>);
+
+/// Ends the waiting, also when the request is cancelled.
+struct Wait<'a> {
+    waiting: &'a Waiting,
+    pair: (String, String),
+}
+
+impl Waiting {
+    fn pairs(&self) -> MutexGuard<'_, Vec<(String, String)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes that `from` waits for `agent`. `None` when that one waits for `from`
+    /// itself, maybe through others: then neither would ever go on.
+    fn begin(&self, from: &str, agent: &str) -> Option<Wait<'_>> {
+        let mut pairs = self.pairs();
+        let mut reached = vec![agent];
+        let mut next = 0;
+        while let Some(&current) = reached.get(next) {
+            if current == from {
+                return None;
+            }
+            for (waits, other) in pairs.iter() {
+                if waits == current && !reached.contains(&other.as_str()) {
+                    reached.push(other);
+                }
+            }
+            next += 1;
+        }
+        let pair = (from.to_string(), agent.to_string());
+        pairs.push(pair.clone());
+        Some(Wait {
+            waiting: self,
+            pair,
+        })
+    }
+}
+
+impl Drop for Wait<'_> {
+    fn drop(&mut self) {
+        let mut pairs = self.waiting.pairs();
+        if let Some(index) = pairs.iter().position(|pair| *pair == self.pair) {
+            pairs.swap_remove(index);
+        }
+    }
 }
 
 struct Member {
     name: String,
     description: String,
     coder: tokio::sync::Mutex<Coder>,
+    /// Whether it prints to the terminal instead of having an observer.
+    prints: bool,
     /// Set for a subagent.
     profile: Option<SubagentProfile>,
 }
@@ -406,10 +482,14 @@ struct SubagentProfile {
 }
 
 /// The state of the agent that asks.
+#[derive(Clone)]
 pub struct Caller {
     pub model: ModelSettings,
     pub rules: Arc<Approvals>,
     pub can_edit: bool,
+    /// Whether it has an observer. In the terminal it has one only while several
+    /// agents work.
+    pub observed: bool,
 }
 
 impl Member {
@@ -428,7 +508,9 @@ impl Member {
         };
         coder.tools.approvals = Arc::new(profile.rules(rules, true)?);
         let edits = caller.can_edit && profile.mode.unwrap_or(Mode::Code) == Mode::Code;
-        coder.chat_mode = if edits { Mode::Code } else { Mode::Ask }.name().to_string();
+        coder.chat_mode = if edits { Mode::Code } else { Mode::Ask }
+            .name()
+            .to_string();
         if profile.model.is_none() {
             coder.model = caller.model;
         }
@@ -451,6 +533,7 @@ impl Team {
             .map(|(name, description, coder)| Member {
                 name,
                 description,
+                prints: coder.observer.is_none(),
                 coder: tokio::sync::Mutex::new(coder),
                 profile: None,
             })
@@ -459,20 +542,20 @@ impl Team {
             name: name.to_string(),
             lead: lead.to_string(),
             members,
+            waiting: Waiting::default(),
+            console: Voices::new(ConsoleObserver::shared()),
         });
         for member in &team.members {
             if let Ok(mut coder) = member.coder.try_lock() {
                 coder.tools.team = Some(TeamLink {
                     team: TeamRef::Member(Arc::downgrade(&team)),
                     agent: member.name.clone(),
-                    caller: Mutex::default(),
                 });
             }
         }
         TeamLink {
             team: TeamRef::Owner(team),
             agent: lead.to_string(),
-            caller: Mutex::default(),
         }
     }
 
@@ -502,11 +585,34 @@ pub struct TeamLink {
     team: TeamRef,
     /// The agent this link belongs to.
     agent: String,
-    /// Its state, for the next request.
-    caller: Mutex<Option<Caller>>,
 }
 
-type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+/// The number of a request and its arguments.
+type Request = (usize, String);
+
+/// The replies to the requests of [`TeamLink::ask`]. Dropping it stops the agents.
+pub struct Replies {
+    _agents: JoinSet<()>,
+    replies: mpsc::UnboundedReceiver<(usize, String)>,
+    /// Requests without a reply.
+    open: BTreeSet<usize>,
+}
+
+impl Replies {
+    /// The next reply that is there, with the number of its request.
+    pub async fn next(&mut self) -> Option<(usize, String)> {
+        if let Some((request, reply)) = self.replies.recv().await {
+            self.open.remove(&request);
+            return Some((request, reply));
+        }
+        // An agent has panicked. The others have still done their work.
+        let request = self.open.pop_first()?;
+        let reply = "Error: the agent failed because of an internal error".to_string();
+        Some((request, reply))
+    }
+}
+
+type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 impl TeamLink {
     fn team(&self) -> Option<Arc<Team>> {
@@ -524,11 +630,6 @@ impl TeamLink {
                 coder.reset();
             }
         }
-    }
-
-    /// Tells the state of the agent that is about to call [`Self::ask`].
-    pub fn asking(&self, caller: Caller) {
-        *self.caller.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller);
     }
 
     /// The members with their models, e.g. `coder (ollama/qwen3)`.
@@ -566,7 +667,7 @@ impl TeamLink {
         Some(ToolSpec {
             name: TOOL.to_string(),
             description: Some(format!(
-                "{who} to do a task or answer a question, and wait for the reply. The member only knows what you write and the files you pass, and remembers earlier requests. Members:\n{}",
+                "{who} to do a task or answer a question, and wait for the reply. The member only knows what you write and the files you pass, and remembers earlier requests. Several calls in one answer reach different members at the same time: do that when their tasks do not depend on each other and change different files. When a task needs the result of another one, call the tool for it only after you have that reply. Members:\n{}",
                 team.roster(&self.agent)
             )),
             parameters: json!({
@@ -585,127 +686,168 @@ impl TeamLink {
         })
     }
 
-    /// Runs a `team_ask` call: the member answers the request and its reply
-    /// becomes the tool result. Errors are returned as text for the model.
-    pub fn ask<'a>(&'a self, args_json: &'a str) -> BoxFuture<'a, String> {
-        Box::pin(async move {
-            let Some(team) = self.team() else {
-                return "Error: the team is no longer available".to_string();
-            };
-            let args: Value = match serde_json::from_str(args_json) {
-                Ok(args) => args,
-                Err(error) => return format!("Error: invalid arguments: {error}"),
-            };
-            let Some(agent) = args.get("agent").and_then(Value::as_str) else {
-                return "Error: missing `agent`".to_string();
-            };
-            let Some(message) = args
-                .get("message")
-                .and_then(Value::as_str)
-                .filter(|message| !message.trim().is_empty())
-            else {
-                return "Error: missing `message`".to_string();
-            };
-            if agent == self.agent {
-                return "Error: you cannot ask yourself".to_string();
+    /// Lets the members work on `requests` (the arguments of `team_ask` calls) and
+    /// returns their replies as they come. Different members work at the same time, at
+    /// most `parallel`; the requests to one member are answered in their order. With
+    /// `parallel` 1 all are.
+    ///
+    /// Every member that works is a task of its own on tokio's threads, so none holds
+    /// up another, and one that panics does not take the others with it.
+    pub fn ask(&self, requests: Vec<String>, caller: &Caller, parallel: usize) -> Replies {
+        let open = (0..requests.len()).collect();
+        let mut groups: Vec<(Option<String>, Vec<Request>)> = Vec::new();
+        for (number, request) in requests.into_iter().enumerate() {
+            let agent = serde_json::from_str::<Value>(&request)
+                .ok()
+                .and_then(|args| Some(args.get("agent")?.as_str()?.to_string()))
+                .filter(|_| parallel > 1);
+            match groups.iter_mut().find(|(other, _)| *other == agent) {
+                Some((_, group)) => group.push((number, request)),
+                None => groups.push((agent, vec![(number, request)])),
             }
-            let Some(member) = team.members.iter().find(|member| member.name == agent) else {
-                return format!(
-                    "Error: unknown team member `{agent}`. Members:\n{}",
-                    team.roster(&self.agent)
-                );
-            };
-            let Ok(mut coder) = member.coder.try_lock() else {
-                return format!(
-                    "Error: `{agent}` is waiting for a reply in this chain of requests and cannot be asked now; continue without it or ask someone else"
-                );
-            };
-            let caller = self
-                .caller
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            if let Some(caller) = caller
-                && let Err(error) = member.prepare(&mut coder, caller).await
-            {
-                return format!("Error: `{agent}` cannot work: {error:#}");
-            }
-            // A request that was cancelled mid-way left its question behind.
-            if coder
-                .messages
-                .last()
-                .is_some_and(|message| message.role == "user")
-            {
-                coder.messages.pop();
-            }
-            for file in args
-                .get("files")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                coder.add_file(Path::new(file), false);
-            }
-            announce(&coder, &format!("[{} → {agent}]", self.agent));
-            if let Err(error) = coder.summarize_history().await {
-                coder
-                    .notices
-                    .push(format!("Could not summarize the chat history: {error:#}"));
-            }
-            let request = TEAM_REQUEST
-                .text()
-                .trim_end()
-                .replace("{from}", &self.agent)
-                .replace("{message}", message);
-            let result = coder.send(&request).await;
-            for notice in coder.take_notices() {
-                announce(&coder, &format!("[{agent}] {notice}"));
-            }
-            match result {
-                Ok(reply) if reply.trim().is_empty() => format!("{agent} sent no reply."),
-                Ok(reply) => reply,
-                Err(error) => format!("Error: `{agent}` failed: {error:#}"),
-            }
-        })
+        }
+        let mut caller = caller.clone();
+        caller.observed |= groups.len() > 1;
+        let slots = Arc::new(Semaphore::new(parallel.max(1)));
+        let (sender, replies) = mpsc::unbounded_channel();
+        let mut agents = JoinSet::new();
+        for (_, group) in groups {
+            let (team, from) = (self.team(), self.agent.clone());
+            let (caller, slots, sender) = (caller.clone(), Arc::clone(&slots), sender.clone());
+            agents.spawn(async move {
+                // Only for the requests of this answer: with a limit for the whole team,
+                // agents that wait for others could take all places.
+                let _slot = slots.acquire().await;
+                for (number, request) in group {
+                    let reply = match &team {
+                        Some(team) => {
+                            ask(Arc::clone(team), from.clone(), caller.clone(), request).await
+                        }
+                        None => "Error: the team is no longer available".to_string(),
+                    };
+                    let _ = sender.send((number, reply));
+                }
+            });
+        }
+        Replies {
+            _agents: agents,
+            replies,
+            open,
+        }
     }
+}
+
+/// While a member works on a request.
+struct Working {
+    observer: Option<Arc<dyn CoderObserver>>,
+    claims: Claims,
+    finished: bool,
+}
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        // Cancelled, it may have files claimed that others wait for.
+        self.claims.release();
+        match &self.observer {
+            Some(observer) if self.finished => observer.pause(),
+            Some(observer) => observer.stopped(),
+            None => {}
+        }
+    }
+}
+
+/// Runs a `team_ask` call of the agent `from`: the member answers the request and its
+/// reply becomes the tool result. Errors are returned as text for the model.
+fn ask(team: Arc<Team>, from: String, caller: Caller, args_json: String) -> BoxFuture<String> {
+    Box::pin(async move {
+        let args: Value = match serde_json::from_str(&args_json) {
+            Ok(args) => args,
+            Err(error) => return format!("Error: invalid arguments: {error}"),
+        };
+        let Some(agent) = args.get("agent").and_then(Value::as_str) else {
+            return "Error: missing `agent`".to_string();
+        };
+        let Some(message) = args
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|message| !message.trim().is_empty())
+        else {
+            return "Error: missing `message`".to_string();
+        };
+        if agent == from {
+            return "Error: you cannot ask yourself".to_string();
+        }
+        let Some(member) = team.members.iter().find(|member| member.name == agent) else {
+            return format!(
+                "Error: unknown team member `{agent}`. Members:\n{}",
+                team.roster(&from)
+            );
+        };
+        let Some(_wait) = team.waiting.begin(&from, agent) else {
+            return format!(
+                "Error: `{agent}` is waiting for a reply in this chain of requests and cannot be asked now; continue without it or ask someone else"
+            );
+        };
+        // It may still work for another agent.
+        let mut coder = member.coder.lock().await;
+        if member.prints {
+            let observer = || MemberObserver::new(&team.console, agent).without_reasoning();
+            coder.observer = caller.observed.then(|| Arc::new(observer()) as _);
+        }
+        let mut working = Working {
+            observer: coder.observer.clone(),
+            claims: coder.claims.clone(),
+            finished: false,
+        };
+        if let Err(error) = member.prepare(&mut coder, caller).await {
+            return format!("Error: `{agent}` cannot work: {error:#}");
+        }
+        // A request that was cancelled mid-way left its question behind.
+        if coder
+            .messages
+            .last()
+            .is_some_and(|message| message.role == "user")
+        {
+            coder.messages.pop();
+        }
+        for file in args
+            .get("files")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            coder.add_file(Path::new(file), false);
+        }
+        announce(&coder, &format!("[{from} → {agent}]"));
+        if let Err(error) = coder.summarize_history().await {
+            coder
+                .notices
+                .push(format!("Could not summarize the chat history: {error:#}"));
+        }
+        let request = TEAM_REQUEST
+            .text()
+            .trim_end()
+            .replace("{from}", &from)
+            .replace("{message}", message);
+        let result = coder.send(&request).await;
+        for notice in coder.take_notices() {
+            announce(&coder, &format!("[{agent}] {notice}"));
+        }
+        working.finished = true;
+        match result {
+            Ok(reply) if reply.trim().is_empty() => format!("{agent} sent no reply."),
+            Ok(reply) => reply,
+            Err(error) => format!("Error: `{agent}` failed: {error:#}"),
+        }
+    })
 }
 
 /// Shows who is working now: as thought through the observer, else on stdout.
 fn announce(coder: &Coder, text: &str) {
     match &coder.observer {
-        Some(observer) => observer.thought(&format!("\n\n{text}\n\n")),
+        Some(observer) => observer.announce(&format!("\n\n{text}\n\n")),
         None => println!("\n{text}"),
-    }
-}
-
-/// The observer of a member: passes its output on to the lead's `observer`,
-/// the member's text as thought.
-pub fn member_observer(observer: &Arc<dyn CoderObserver>) -> Arc<dyn CoderObserver> {
-    Arc::new(MemberObserver(Arc::clone(observer)))
-}
-
-struct MemberObserver(Arc<dyn CoderObserver>);
-
-impl CoderObserver for MemberObserver {
-    fn text(&self, chunk: &str) {
-        self.0.thought(chunk);
-    }
-
-    fn thought(&self, chunk: &str) {
-        self.0.thought(chunk);
-    }
-
-    fn tool_call(&self, call: &ToolCallRequest, title: &str) {
-        self.0.tool_call(call, title);
-    }
-
-    fn tool_result(&self, call: &ToolCallRequest, output: &str) {
-        self.0.tool_result(call, output);
-    }
-
-    fn file_edit(&self, path: &Path, old: Option<&str>, new: &str) {
-        self.0.file_edit(path, old, new);
     }
 }
 
@@ -887,6 +1029,8 @@ struct Shared {
     rag: Option<Arc<RagIndex>>,
     /// The agents' own servers that are connected.
     own_servers: HashSet<String>,
+    /// Where the members speak; `None` in the terminal.
+    voices: Option<Arc<Voices>>,
 }
 
 impl Shared {
@@ -900,6 +1044,7 @@ impl Shared {
             hooks: Arc::clone(&lead.tools.hooks),
             rag: lead.rag.clone(),
             own_servers,
+            voices: lead.observer.clone().map(Voices::new),
         };
         shared.give(lead, None);
         shared
@@ -943,6 +1088,7 @@ impl Shared {
     fn member(
         &self,
         lead: &Coder,
+        name: &str,
         settings: ModelSettings,
         backend: Box<dyn LlmBackend>,
         args: &Args,
@@ -955,7 +1101,12 @@ impl Shared {
         // The list shown is the one of the lead.
         coder.todos = None;
         coder.spinner = lead.spinner;
-        coder.observer = lead.observer.as_ref().map(member_observer);
+        coder.observer = self
+            .voices
+            .as_ref()
+            .map(|voices| Arc::new(MemberObserver::new(voices, name)) as _);
+        coder.tools.agent = name.to_string();
+        coder.claims = Claims::new(Arc::clone(&lead.claims.workspace));
         coder.lsp = lead.lsp.clone();
         coder.undo_log = lead.undo_log.clone();
         coder.usage = Arc::clone(&lead.usage);
@@ -995,7 +1146,7 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
             None => main.model.clone(),
         };
         let backend = (defaults.backend)(name, defaults.llm.clone());
-        let mut coder = shared.member(main, settings, backend, defaults.args, None);
+        let mut coder = shared.member(main, name, settings, backend, defaults.args, None);
         coder.profiles.base_rules = Arc::clone(&main.profiles.base_rules);
         coder.profile_prompt = SUBAGENT
             .text()
@@ -1005,6 +1156,7 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
         members.push(Member {
             name: name.to_string(),
             description: shorten(profile.summary()),
+            prints: coder.observer.is_none(),
             coder: tokio::sync::Mutex::new(coder),
             profile: Some(SubagentProfile {
                 profile: profile.clone(),
@@ -1017,9 +1169,10 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
             name: String::new(),
             lead: MAIN_AGENT.to_string(),
             members,
+            waiting: Waiting::default(),
+            console: Voices::new(ConsoleObserver::shared()),
         })),
         agent: MAIN_AGENT.to_string(),
-        caller: Mutex::default(),
     });
 }
 
@@ -1108,7 +1261,7 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
         let backend = (defaults.backend)(name, llm);
         let id = config.agent_id(name);
         let resources = Some((id.as_str(), &agent.resources));
-        let mut coder = shared.member(lead, settings, backend, defaults.args, resources);
+        let mut coder = shared.member(lead, name, settings, backend, defaults.args, resources);
         coder.chat_mode = agent.mode.clone().unwrap_or_else(|| "code".to_string());
         coder.board = lead.board.as_ref().map(|board| board.for_member(name));
         members.push((

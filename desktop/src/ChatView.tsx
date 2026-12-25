@@ -52,20 +52,24 @@ const TOOL_TONE: Record<string, BadgeProps["tone"]> = {
 const showInput = (input: Json) =>
   visible(typeof input === "string" ? input : JSON.stringify(input, null, 2));
 
+/** Several agents of a team can work at the same time, so their calls name them. */
+const byAgent = (agent: string | null | undefined, title: string) =>
+  visible(agent ? `[${agent}] ${title}` : title);
+
 function ToolCall({ item }: { item: ToolItem }) {
   const t = useTexts();
   const { status, input, output, diffs } = item;
-  const title = agentTitle(item.title);
+  const title = byAgent(item.agent, agentTitle(item.title));
   // A failed edit did not change the file.
   if (diffs.length > 0 && status !== "failed") {
-    return diffs.map((diff) => <ReviewedDiff key={diff.path} title={visible(title)} diff={diff} />);
+    return diffs.map((diff) => <ReviewedDiff key={diff.path} title={title} diff={diff} />);
   }
   const state = <Badge tone={TOOL_TONE[status]}>{TOOL_STATUS[status] ? t(`chat:tool.status.${TOOL_STATUS[status]}`) : status}</Badge>;
   const hasInput = input !== undefined && input !== null;
   if (!hasInput && output === "") {
     return (
       <p>
-        {visible(title)} {state}
+        {title} {state}
       </p>
     );
   }
@@ -74,7 +78,7 @@ function ToolCall({ item }: { item: ToolItem }) {
       className="tool"
       summary={
         <>
-          {visible(title)} {state}
+          {title} {state}
         </>
       }
     >
@@ -166,7 +170,7 @@ function Question(props: {
     <Approval
       className="approval"
       label={t("chat:approval.label")}
-      title={command === null ? visible(question) : t("chat:approval.runCommand")}
+      title={byAgent(permission.agent, command === null ? question : t("chat:approval.runCommand"))}
       kind={t(`chat:approval.kind.${lasting ? "new" : (kind?.label ?? "tool")}`)}
       tone={kind?.tone}
       note={

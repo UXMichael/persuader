@@ -33,6 +33,8 @@ pub struct Toolbox {
     pub hooks: Arc<Hooks>,
     /// The other agents of the team (`team_ask`), in team mode.
     pub team: Option<crate::team::TeamLink>,
+    /// The name of a team member or subagent, for [`Question::agent`].
+    pub agent: String,
 }
 
 impl Default for Toolbox {
@@ -43,6 +45,7 @@ impl Default for Toolbox {
             approvals: Arc::default(),
             hooks: Arc::default(),
             team: None,
+            agent: String::new(),
         }
     }
 }
@@ -116,12 +119,19 @@ impl Toolbox {
         self.hooks.after(&name, call, result).await
     }
 
+    /// The result of a call that the rules forbid.
+    pub fn forbidden(&self, call: &ToolCallRequest) -> Option<String> {
+        let name = self.display_name(&call.name);
+        self.approvals.hides(&name).then(|| refused(&name))
+    }
+
     /// Runs `call`, which [`Self::check`] has let through, and returns the result text for the model. Errors,
-    /// unknown tools and declined calls are reported as text as well.
+    /// unknown tools and declined calls are reported as text as well. Requests to other
+    /// agents run in [`crate::team::TeamLink::ask`].
     pub async fn call(&self, context: &ToolContext<'_>, call: &ToolCallRequest) -> String {
         let name = self.display_name(&call.name);
-        if self.approvals.hides(&name) {
-            return refused(&name);
+        if let Some(refused) = self.forbidden(call) {
+            return refused;
         }
         if let Some(tool) = builtin::find(&call.name).filter(|tool| tool.available(context)) {
             let args = serde_json::from_str(&call.arguments).unwrap_or_default();
@@ -143,15 +153,6 @@ impl Toolbox {
                 Decision::Run => tool.call(context, &call.arguments).await,
                 Decision::Refused(message) => message,
             };
-        }
-        if let Some(team) = self
-            .team
-            .as_ref()
-            .filter(|_| call.name == crate::team::TOOL)
-        {
-            // Asking a team member needs no approval: the member's own
-            // external tool calls and memory writes still ask.
-            return team.ask(&call.arguments).await;
         }
         // Writing a note is local, but it changes every later session: ask
         // like for MCP tools.
@@ -216,6 +217,7 @@ impl Toolbox {
     async fn ask(&self, about: About<'_>, args: &str, required: bool) -> Decision {
         let question = Question {
             about,
+            agent: &self.agent,
             args,
             required,
         };

@@ -8,7 +8,7 @@ use std::cell::RefCell;
 
 use super::SessionUpdates;
 use crate::cli::commands::{COMMANDS, CommandOutput, help, is_command, parse_command, run_command};
-use crate::coders::{Coder, CoderObserver};
+use crate::coders::Coder;
 use crate::utils::fence_for;
 
 /// The `available_commands_update` for a new session: commands and skills.
