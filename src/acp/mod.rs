@@ -34,8 +34,9 @@
 //!   `--auto-test` does not apply.
 //! - In team mode ([`crate::team`]) each session gets its own team once its
 //!   observer and approver are set ([`SessionFactory::finish`]). Member
-//!   replies arrive as `agent_thought_chunk`; their tool calls nest inside the
-//!   lead's `team_ask` call, so running tool calls are kept as a stack.
+//!   replies arrive as `agent_thought_chunk`; their tool calls come while
+//!   the lead's `team_ask` call runs and name the member in `_meta.persuader.agent`.
+//!   Several members can work and ask for permission at the same time.
 //! - Sessions are stored and can be listed, reopened and deleted
 //!   ([`sessions`]).
 //! - After every request `usage_update` tells how full the context window is and
@@ -734,7 +735,10 @@ async fn open_session(
         profile: Mutex::new(None),
         usage: Arc::clone(&coder.usage),
     });
-    coder.observer = Some(updates.clone());
+    coder.observer = Some(Arc::new(EditorObserver {
+        updates: Arc::clone(&updates),
+        agent: String::new(),
+    }));
     coder.tools.approver = Box::new(EditorApprover(Arc::clone(&updates)));
     updates.changed(&coder, &coder.chat_mode);
     if let Some(model) = model {
@@ -1083,6 +1087,10 @@ async fn run_turn(
 
 struct RunningCall {
     id: String,
+    /// The id the model gave it, unique among the running calls of its agent.
+    call: String,
+    /// The member that made it, empty for the agent of the session.
+    agent: String,
     /// Whether the call itself is an edit, which then shows the change.
     is_edit: bool,
     diff: Option<Value>,
@@ -1095,8 +1103,8 @@ struct SessionUpdates {
     recorder: Recorder,
     root: PathBuf,
     next_tool_call: AtomicU64,
-    /// ACP ids of the running tool calls, innermost last: a team lead's
-    /// `team_ask` runs while the member's own tool calls start and end.
+    /// The running tool calls: a team lead's `team_ask` runs while the calls of the
+    /// members start and end, also of several at the same time.
     running_tool_calls: Mutex<Vec<RunningCall>>,
     auto_approve: bool,
     /// Tools the user allowed for the rest of the session.
@@ -1168,6 +1176,41 @@ impl SessionUpdates {
         );
     }
 
+    /// Adds to the answer.
+    fn text(&self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.update(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": chunk},
+        }));
+    }
+
+    fn todos(&self, todos: &[Todo]) {
+        let entries: Vec<Value> = todos
+            .iter()
+            .map(|Todo { text, status }| {
+                json!({"content": text, "priority": "medium", "status": status})
+            })
+            .collect();
+        self.update(json!({"sessionUpdate": "plan", "entries": entries}));
+    }
+
+    fn context(&self, used: usize, size: usize) {
+        // The protocol has no way to say that the size is not known.
+        if size == 0 {
+            return;
+        }
+        let mut update = json!({"sessionUpdate": "usage_update", "used": used, "size": size});
+        let session = self.usage.session();
+        // A sum with gaps would look like the whole.
+        if let Some(cost) = session.cost.filter(|_| session.unpriced == 0) {
+            update["cost"] = json!({"amount": cost, "currency": "USD"});
+        }
+        self.update(update);
+    }
+
     fn new_id(&self, kind: &str) -> String {
         let number = self.next_tool_call.fetch_add(1, Ordering::Relaxed);
         format!("{kind}-{number}")
@@ -1179,10 +1222,13 @@ impl SessionUpdates {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// ACP id of the tool call that needs approval.
-    fn asking_id(&self) -> String {
-        let running = self.running().last().map(|call| call.id.clone());
-        running.unwrap_or_else(|| self.new_id("tool"))
+    /// ACP id of the tool call of `agent` that needs approval.
+    fn asking_id(&self, agent: &str) -> String {
+        let running = self.running();
+        let call = running.iter().rfind(|call| call.agent == agent);
+        let id = call.map(|call| call.id.clone());
+        drop(running);
+        id.unwrap_or_else(|| self.new_id("tool"))
     }
 
     /// Asks the user whether the editor model should implement the plan.
@@ -1342,52 +1388,69 @@ fn preview(text: &str) -> String {
     }
 }
 
-impl CoderObserver for SessionUpdates {
+/// Tells the client which team member a tool call belongs to.
+fn add_agent(update: &mut Value, agent: &str) {
+    if !agent.is_empty() {
+        update["_meta"]["persuader"]["agent"] = json!(agent);
+    }
+}
+
+/// Shows the editor what one agent of the session does.
+struct EditorObserver {
+    updates: Arc<SessionUpdates>,
+    /// Empty for the agent the user talks to.
+    agent: String,
+}
+
+impl CoderObserver for EditorObserver {
     fn text(&self, chunk: &str) {
-        if chunk.is_empty() {
-            return;
-        }
-        self.update(json!({
-            "sessionUpdate": "agent_message_chunk",
-            "content": {"type": "text", "text": chunk},
-        }));
+        self.updates.text(chunk);
     }
 
     fn thought(&self, chunk: &str) {
         if chunk.is_empty() {
             return;
         }
-        self.update(json!({
+        self.updates.update(json!({
             "sessionUpdate": "agent_thought_chunk",
             "content": {"type": "text", "text": chunk},
         }));
     }
 
     fn tool_call(&self, call: &ToolCallRequest, title: &str) {
-        let id = self.new_id("tool");
-        self.update(json!({
+        let id = self.updates.new_id("tool");
+        let mut update = json!({
             "sessionUpdate": "tool_call",
             "toolCallId": id,
             "title": title,
             "kind": tool_kind(&call.name),
             "status": "pending",
             "rawInput": raw_input(&call.arguments),
-        }));
-        self.running().push(RunningCall {
+        });
+        add_agent(&mut update, &self.agent);
+        self.updates.update(update);
+        self.updates.running().push(RunningCall {
             id,
+            call: call.id.clone(),
+            agent: self.agent.clone(),
             is_edit: edit::is_edit(&call.name),
             diff: None,
         });
     }
 
-    fn tool_result(&self, _call: &ToolCallRequest, output: &str) {
-        let Some(RunningCall { id, diff, .. }) = self.running().pop() else {
+    fn tool_result(&self, call: &ToolCallRequest, output: &str) {
+        let mut running = self.updates.running();
+        let index = running
+            .iter()
+            .rposition(|other| other.agent == self.agent && other.call == call.id);
+        let Some(RunningCall { id, diff, .. }) = index.map(|index| running.remove(index)) else {
             return;
         };
+        drop(running);
         let failed = output == TOOL_DECLINED || output.starts_with("Error:");
         let text = json!({"type": "content", "content": {"type": "text", "text": preview(output)}});
         let content: Vec<Value> = diff.into_iter().chain([text]).collect();
-        self.update(json!({
+        self.updates.update(json!({
             "sessionUpdate": "tool_call_update",
             "toolCallId": id,
             "status": if failed { "failed" } else { "completed" },
@@ -1398,44 +1461,43 @@ impl CoderObserver for SessionUpdates {
     fn file_edit(&self, path: &Path, old: Option<&str>, new: &str) {
         let change = diff(path, old, new);
         // An edit tool shows its change itself, together with the result.
-        if let Some(call) = self.running().last_mut().filter(|call| call.is_edit) {
+        if let Some(call) = self
+            .updates
+            .running()
+            .iter_mut()
+            .rfind(|call| call.agent == self.agent)
+            .filter(|call| call.is_edit)
+        {
             call.diff = Some(change);
             return;
         }
-        let relative = model_path(path.strip_prefix(&self.root).unwrap_or(path));
-        self.update(json!({
+        let relative = model_path(path.strip_prefix(&self.updates.root).unwrap_or(path));
+        let mut update = json!({
             "sessionUpdate": "tool_call",
-            "toolCallId": self.new_id("edit"),
+            "toolCallId": self.updates.new_id("edit"),
             "title": format!("Edit {relative}"),
             "kind": "edit",
             "status": "completed",
             "content": [change],
             "locations": [{"path": path.to_string_lossy()}],
-        }));
+        });
+        add_agent(&mut update, &self.agent);
+        self.updates.update(update);
+    }
+
+    fn for_agent(&self, agent: &str) -> Option<Arc<dyn CoderObserver>> {
+        Some(Arc::new(Self {
+            updates: Arc::clone(&self.updates),
+            agent: agent.to_string(),
+        }))
     }
 
     fn todos(&self, todos: &[Todo]) {
-        let entries: Vec<Value> = todos
-            .iter()
-            .map(|Todo { text, status }| {
-                json!({"content": text, "priority": "medium", "status": status})
-            })
-            .collect();
-        self.update(json!({"sessionUpdate": "plan", "entries": entries}));
+        self.updates.todos(todos);
     }
 
     fn context(&self, used: usize, size: usize) {
-        // The protocol has no way to say that the size is not known.
-        if size == 0 {
-            return;
-        }
-        let mut update = json!({"sessionUpdate": "usage_update", "used": used, "size": size});
-        let session = self.usage.session();
-        // A sum with gaps would look like the whole.
-        if let Some(cost) = session.cost.filter(|_| session.unpriced == 0) {
-            update["cost"] = json!({"amount": cost, "currency": "USD"});
-        }
-        self.update(update);
+        self.updates.context(used, size);
     }
 }
 
@@ -1478,7 +1540,7 @@ impl ToolApprover for EditorApprover {
             return true;
         }
         let mut tool_call = json!({
-            "toolCallId": updates.asking_id(),
+            "toolCallId": updates.asking_id(question.agent),
             "title": title,
             "kind": kind,
             "rawInput": raw_input(question.args),
@@ -1497,6 +1559,7 @@ impl ToolApprover for EditorApprover {
         if rule["tools"].is_object() || rule["allow_commands"][0].is_string() {
             tool_call["_meta"] = json!({"persuader": {"approvals": rule}});
         }
+        add_agent(&mut tool_call, question.agent);
         let answer = updates.ask(tool_call, always.map(|(_, name)| name)).await;
         if let (Some("allow_always"), Some((key, _))) = (answer.as_deref(), always) {
             always_allowed().insert(key.to_string());

@@ -138,7 +138,7 @@ const named: Page[] = [
     group: "group.agents",
     description: "approvals.description",
     parts: [
-      { title: "approvals.part.general", keys: ["agent-tools", "max-tool-calls", "max-continuations"] },
+      { title: "approvals.part.general", keys: ["agent-tools", "max-tool-calls", "max-continuations", "parallel-agents"] },
       { keys: ["approvals.tools"] },
       {
         title: "approvals.part.commands",

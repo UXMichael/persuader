@@ -243,7 +243,7 @@ export type SessionUpdate =
   | { sessionUpdate: "plan"; entries: Todo[] }
   | { sessionUpdate: "current_mode_update"; currentModeId: string }
   | { sessionUpdate: "config_option_update"; configOptions: ConfigOption[] }
-  | ({ sessionUpdate: "tool_call"; title: string } & ToolCall)
+  | ({ sessionUpdate: "tool_call"; title: string; _meta?: { persuader?: { agent?: string } } } & ToolCall)
   | ({ sessionUpdate: "tool_call_update"; title?: string } & ToolCall);
 
 /** A step of a longer task. */
@@ -297,6 +297,8 @@ export interface Permission {
   content?: ToolContent[] | null;
   /** The `approvals` section that would answer this question. */
   rule?: ApprovalRules | null;
+  /** The team member or subagent that asks. */
+  agent?: string | null;
   options: { optionId: string; name: string; kind: string }[];
 }
 

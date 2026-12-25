@@ -1,12 +1,12 @@
 pub mod editblock;
 pub mod shell;
-mod terminal;
+pub mod terminal;
 pub mod udiff;
 pub mod undo;
 pub mod wholefile;
 
 use anyhow::{Context, Result, anyhow};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -32,11 +32,13 @@ use crate::prompts::{
 };
 use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
+use crate::team;
 use crate::tools::builtin::edit::{self, Edit};
 use crate::tools::builtin::todo::{self, TODO_TOOL, Todo, TodoList};
 use crate::tools::hooks::Checked;
 use crate::tools::{Decision, TOOL_DECLINED, ToolContext, Toolbox};
 use crate::utils::{estimate_tokens, model_path, resolve_path};
+use crate::workspace::Claims;
 use similar::TextDiff;
 
 const TOOL_LIMIT_INSTRUCTION: &str = "No more tool calls are possible. Answer now using the tool results above; do not call any tool. If work is left, say what is done and what comes next.";
@@ -51,6 +53,9 @@ const MAX_TOOL_RESULT_SHRINKS: usize = 3;
 /// How often a reply cut off by the output token limit is continued.
 const MAX_CONTINUATIONS: usize = 5;
 const CONTINUE_INSTRUCTION: &str = "Your previous reply was cut off because it hit the output token limit. Continue exactly where it stopped, even in the middle of a line or code block. Do not repeat any text, do not restart a code block or edit block, and do not add any preamble.";
+
+/// How many agents work at the same time when `--parallel-agents` is not given.
+pub const DEFAULT_PARALLEL_AGENTS: usize = 4;
 
 /// Appends a continuation to a cut-off reply, dropping text the model
 /// repeated from the end of the reply.
@@ -163,7 +168,8 @@ pub trait CoderObserver: Send + Sync {
     }
     /// A tool call is about to run; `title` is the name shown to the user.
     fn tool_call(&self, _call: &ToolCallRequest, _title: &str) {}
-    /// The result of the tool call last announced with [`Self::tool_call`].
+    /// The result of a call announced with [`Self::tool_call`]. Only those that ask other
+    /// agents run at the same time; the id tells them apart.
     fn tool_result(&self, _call: &ToolCallRequest, _output: &str) {}
     /// An edit is about to be written to `path` (`old` is `None` for a new file).
     fn file_edit(&self, _path: &Path, _old: Option<&str>, _new: &str) {}
@@ -172,6 +178,19 @@ pub trait CoderObserver: Send + Sync {
     fn context(&self, _used: usize, _size: usize) {}
     /// The steps of the task have changed; empty when there are none any more.
     fn todos(&self, _todos: &[Todo]) {}
+    /// Tells which agent begins to work, as a thought that names it.
+    fn announce(&self, text: &str) {
+        self.thought(text);
+    }
+    /// The agent has said all it has to say for now.
+    fn pause(&self) {}
+    /// The agent was stopped in the middle of its work.
+    fn stopped(&self) {}
+    /// The observer for the tool calls and edits of another agent; `None` when this one
+    /// needs not tell them apart.
+    fn for_agent(&self, _agent: &str) -> Option<std::sync::Arc<dyn CoderObserver>> {
+        None
+    }
 }
 
 pub struct Coder {
@@ -277,6 +296,10 @@ pub struct Coder {
     pub board: Option<crate::boards::BoardLink>,
     /// What the edit tools wrote and nobody has committed yet.
     tool_edits: ToolEdits,
+    /// The files this agent is changing; the members of a team work in one workspace.
+    pub claims: Claims,
+    /// How many agents work at the same time for this one, at most.
+    pub parallel_agents: usize,
     /// What the user asked for in the current turn.
     request: String,
     round: Round,
@@ -290,6 +313,14 @@ struct Round {
     declined: bool,
     /// The model made or changed its list of steps; kept for the whole turn.
     planned: bool,
+}
+
+/// `output` with what the model has to know about its call.
+fn with_note(note: Option<String>, output: String) -> String {
+    match note {
+        Some(note) => format!("{note}\n\n{output}"),
+        None => output,
+    }
 }
 
 /// Edits of the tools are committed together at the end of an answer: a commit
@@ -370,6 +401,8 @@ impl Coder {
             profiles: crate::profiles::Active::default(),
             undo_log: undo::UndoLog::default(),
             tool_edits: ToolEdits::default(),
+            claims: Claims::default(),
+            parallel_agents: DEFAULT_PARALLEL_AGENTS,
             request: String::new(),
             round: Round::default(),
         }
@@ -773,11 +806,15 @@ impl Coder {
             };
             match changes.and_then(|changes| self.write_changes(changes, false)) {
                 Ok(changed) => {
-                    if self.auto_commits && !self.dry_run && !changed.is_empty() {
-                        self.auto_commit(&changed, user_text).await?;
-                    }
+                    let committed = if self.auto_commits && !self.dry_run && !changed.is_empty() {
+                        self.auto_commit(&changed, user_text).await
+                    } else {
+                        Ok(())
+                    };
+                    self.claims.release();
+                    committed?;
                     if let (Some(lsp), Some(baseline)) = (lsp, baseline) {
-                        let errors = lsp.new_errors(&changed, &baseline).await;
+                        let errors = self.new_errors(&lsp, &changed, &baseline).await;
                         self.notices.extend(lsp.take_notices());
                         if !errors.is_empty() {
                             let report = lsp.format_diagnostics(&errors, lsp::MAX_REPORTED);
@@ -828,6 +865,7 @@ impl Coder {
                     self.make_room(&mut turn_start, &mut compacted).await;
                 }
                 Err(error) => {
+                    self.claims.release();
                     if reflection == self.max_reflections {
                         return Err(anyhow!(
                             "failed to apply model edits after {} reflection(s): {error}",
@@ -1437,9 +1475,12 @@ impl Coder {
             if tools.is_empty() || response.tool_calls.is_empty() {
                 return Ok(response);
             }
+            let mut ids = HashSet::new();
             for (position, call) in response.tool_calls.iter_mut().enumerate() {
-                if call.id.starts_with("text_call_") {
+                // Some servers give all calls the same id.
+                if call.id.starts_with("text_call_") || !ids.insert(call.id.clone()) {
                     call.id = format!("call_{}", calls_made + position);
+                    ids.insert(call.id.clone());
                 }
             }
             if self.stream && !response.text.is_empty() {
@@ -1455,7 +1496,9 @@ impl Coder {
             // Edits that come with tool calls are written before the tools
             // run, so a tool (or a team member asked with `team_ask`) sees them.
             let mut edit_note = self.apply_edits_before_tools(&response.text).await;
-            for call in &response.tool_calls {
+            // Of the calls that follow and also ask an agent; these run at the same time.
+            let mut replies: VecDeque<String> = VecDeque::new();
+            for (index, call) in response.tool_calls.iter().enumerate() {
                 let result = if call.name == memory::WRITE_TOOL && memory_writes > 0 {
                     // Weak models save every step of an answer as a note,
                     // which would ask the user again and again.
@@ -1467,67 +1510,19 @@ impl Coder {
                     calls_made += 1;
                     self.round.tool_calls += 1;
                     self.round.planned |= call.name == TODO_TOOL;
-                    if call.name == crate::team::TOOL {
-                        // The member's edits are steps and commits of their own.
-                        self.commit_tool_edits().await;
-                        if let Some(team) = &self.tools.team {
-                            team.asking(crate::team::Caller {
-                                model: self.model.clone(),
-                                rules: std::sync::Arc::clone(&self.tools.approvals),
-                                can_edit: self.chat_mode == "code",
-                            });
+                    let output = if self.asks_agent(call) {
+                        if replies.is_empty() {
+                            let left = self.max_tool_calls + 1 - calls_made;
+                            let calls = response.tool_calls[index..].iter().take(left);
+                            let calls: Vec<ToolCallRequest> =
+                                calls.take_while(|call| self.asks_agent(call)).cloned().collect();
+                            replies = self.ask_agents(calls).await.into();
                         }
-                    }
-                    let Checked {
-                        call,
-                        note,
-                        refused,
-                    } = self.tools.check(call).await;
-                    let call = &call;
-                    let context = ToolContext {
-                        offload: &self.offload,
-                        lsp: self.lsp.as_deref(),
-                        root: &self.root,
-                        memory: self.memory.as_ref(),
-                        rag: self.rag.as_ref(),
-                        agent_tools: self.agent_tools,
-                        can_edit: self.chat_mode == "code",
-                        skills: self.skills.as_ref(),
-                        todos: self.todos.as_ref(),
-                        board: self.board.as_ref(),
-                    };
-                    let title = self.tools.title(call);
-                    // The list itself says more than the call that changed it.
-                    let is_todos = call.name == TODO_TOOL && context.todos.is_some();
-                    match &self.observer {
-                        _ if is_todos => {}
-                        Some(observer) => observer.tool_call(call, &title),
-                        None => terminal::show_call(call, &title),
-                    }
-                    let output = if let Some(refused) = refused {
-                        refused
+                        replies.pop_front().unwrap_or_default()
                     } else {
-                        let output = if edit::is_edit(&call.name)
-                            && context.agent_tools
-                            && context.can_edit
-                        {
-                            self.edit_with_tool(call).await
-                        } else {
-                            self.tools.call(&context, call).await
-                        };
-                        // Before it is shown or offloaded to a file.
-                        let output = self.tools.filter_result(call, output).await;
-                        match note {
-                            Some(note) => format!("{note}\n\n{output}"),
-                            None => output,
-                        }
+                        self.run_tool(call).await
                     };
                     self.round.declined = output.ends_with(TOOL_DECLINED);
-                    match &self.observer {
-                        _ if is_todos => self.show_todos(),
-                        Some(observer) => observer.tool_result(call, &output),
-                        None => terminal::show_result(call, &output),
-                    }
                     let output = self.offload_tool_output(call, output);
                     let tokens = self.real_tokens(estimate_tokens(&output));
                     let mut budget = self.tool_result_budget(&messages, spec_tokens);
@@ -1560,6 +1555,113 @@ impl Coder {
         }
     }
 
+    /// Runs one call and shows it with its result, which is returned for the model.
+    async fn run_tool(&mut self, call: &ToolCallRequest) -> String {
+        let Checked {
+            call,
+            note,
+            refused,
+        } = self.tools.check(call).await;
+        let call = &call;
+        let context = ToolContext {
+            offload: &self.offload,
+            lsp: self.lsp.as_deref(),
+            root: &self.root,
+            memory: self.memory.as_ref(),
+            rag: self.rag.as_ref(),
+            agent_tools: self.agent_tools,
+            can_edit: self.chat_mode == "code",
+            skills: self.skills.as_ref(),
+            todos: self.todos.as_ref(),
+            board: self.board.as_ref(),
+        };
+        // The list itself says more than the call that changed it.
+        let is_todos = call.name == TODO_TOOL && context.todos.is_some();
+        if !is_todos {
+            self.show_call(call);
+        }
+        let output = if let Some(refused) = refused {
+            refused
+        } else {
+            let output = if edit::is_edit(&call.name) && context.agent_tools && context.can_edit {
+                self.edit_with_tool(call).await
+            } else {
+                self.tools.call(&context, call).await
+            };
+            // Before it is shown or offloaded to a file.
+            let output = self.tools.filter_result(call, output).await;
+            with_note(note, output)
+        };
+        if is_todos {
+            self.show_todos();
+        } else {
+            self.show_result(call, &output);
+        }
+        output
+    }
+
+    fn show_call(&self, call: &ToolCallRequest) {
+        let title = self.tools.title(call);
+        match &self.observer {
+            Some(observer) => observer.tool_call(call, &title),
+            None => terminal::show_call(call, &title),
+        }
+    }
+
+    fn show_result(&self, call: &ToolCallRequest, output: &str) {
+        match &self.observer {
+            Some(observer) => observer.tool_result(call, output),
+            None => terminal::show_result(call, output),
+        }
+    }
+
+    fn asks_agent(&self, call: &ToolCallRequest) -> bool {
+        call.name == team::TOOL && self.tools.team.is_some()
+    }
+
+    /// Lets other agents work on `calls` at the same time and returns their replies in
+    /// the order of the calls. It needs no approval: what these agents do still asks.
+    async fn ask_agents(&mut self, calls: Vec<ToolCallRequest>) -> Vec<String> {
+        // Their edits are steps and commits of their own, maybe in the same files.
+        self.commit_tool_edits().await;
+        let mut replies = vec![String::new(); calls.len()];
+        let mut checked = Vec::new();
+        for (index, call) in calls.iter().enumerate() {
+            let Checked {
+                call,
+                note,
+                refused,
+            } = self.tools.check(call).await;
+            self.show_call(&call);
+            match refused.or_else(|| self.tools.forbidden(&call)) {
+                Some(refused) => {
+                    self.show_result(&call, &refused);
+                    replies[index] = refused;
+                }
+                None => checked.push((index, call, note)),
+            }
+        }
+        let Some(link) = &self.tools.team else {
+            return replies;
+        };
+        let requests = checked.iter().map(|(_, call, _)| call.arguments.clone());
+        let caller = team::Caller {
+            model: self.model.clone(),
+            rules: std::sync::Arc::clone(&self.tools.approvals),
+            can_edit: self.chat_mode == "code",
+            observed: self.observer.is_some(),
+        };
+        let mut answers = link.ask(requests.collect(), &caller, self.parallel_agents);
+        while let Some((request, reply)) = answers.next().await {
+            let (index, call, note) = &mut checked[request];
+            let reply = self.tools.filter_result(call, reply).await;
+            let reply = with_note(note.take(), reply);
+            self.show_result(call, &reply);
+            replies[*index] = reply;
+        }
+        replies
+    }
+
     /// Applies the edits in a reply that also calls tools (code mode only)
     /// and returns a note for the model about the outcome, or `None` when the
     /// reply holds no edits. Without this the edits would be lost, because only
@@ -1571,13 +1673,10 @@ impl Coder {
         let request = self.request.clone();
         let result = match self.checked_changes(text).await {
             Ok(changes) if changes.is_empty() => return None,
-            Ok(changes) => {
-                self.commit_tool_edits().await;
-                self.write_changes(changes, false)
-            }
+            Ok(changes) => self.write_changes(changes, false),
             Err(error) => Err(error),
         };
-        match result {
+        let note = match result {
             Ok(changed) => {
                 if self.auto_commits
                     && !self.dry_run
@@ -1603,18 +1702,23 @@ impl Coder {
                     .trim_end()
                     .replace("{error}", &format!("{error:#}")),
             ),
-        }
+        };
+        self.claims.release();
+        note
     }
 
     /// Runs `edit_file` or `write_file` and returns the result for the model.
     async fn edit_with_tool(&mut self, call: &ToolCallRequest) -> String {
-        match self.try_edit_with_tool(call).await {
-            Ok(result) => result,
-            Err(error) => format!("Error: {error:#}"),
-        }
+        let result = self.try_edit_with_tool(call).await;
+        // The others stay out of a file only while a change of it is not committed.
+        self.claims.keep(&self.tool_edits.files);
+        result.unwrap_or_else(|error| format!("Error: {error:#}"))
     }
 
     async fn try_edit_with_tool(&mut self, call: &ToolCallRequest) -> Result<String> {
+        let path = Edit::plan(&self.root, call)?.path;
+        self.claim(std::slice::from_ref(&path)).await;
+        // Another agent may have changed the file before it was claimed.
         let edit = Edit::plan(&self.root, call)?;
         self.ensure_writable(&edit.path)?;
         if let Decision::Refused(message) = self.tools.decide_edit(call, &edit).await {
@@ -1653,7 +1757,7 @@ impl Coder {
         };
         let mut result = format!("{done} {}.", edit.shown);
         if let (Some(lsp), Some(baseline)) = (lsp, baseline) {
-            let errors = lsp.new_errors(&paths, &baseline).await;
+            let errors = self.new_errors(&lsp, &paths, &baseline).await;
             self.notices.extend(lsp.take_notices());
             if !errors.is_empty() {
                 let report = lsp.format_diagnostics(&errors, lsp::MAX_REPORTED);
@@ -1664,17 +1768,40 @@ impl Coder {
         Ok(result)
     }
 
-    /// Commits what the edit tools wrote since the last commit.
+    /// Commits what the edit tools wrote since the last commit. After that other
+    /// agents can edit these files.
     async fn commit_tool_edits(&mut self) {
         let ToolEdits { files, .. } = std::mem::take(&mut self.tool_edits);
-        if files.is_empty() || !self.auto_commits || self.dry_run {
-            return;
+        if !files.is_empty() && self.auto_commits && !self.dry_run {
+            let request = self.request.clone();
+            if let Err(error) = self.auto_commit(&files, &request).await {
+                self.notices
+                    .push(format!("Could not commit the edits: {error:#}"));
+            }
         }
-        let request = self.request.clone();
-        if let Err(error) = self.auto_commit(&files, &request).await {
-            self.notices
-                .push(format!("Could not commit the edits: {error:#}"));
+        self.claims.release();
+    }
+
+    /// Keeps other agents from editing `paths` until this one has committed. Waits
+    /// for those who are at it, and holds no file meanwhile.
+    async fn claim(&mut self, paths: &[PathBuf]) {
+        if !self.claims.take(paths) {
+            self.commit_tool_edits().await;
+            self.claims.wait(paths).await;
         }
+    }
+
+    /// The errors that the edit of `paths` caused. Those in files that another agent
+    /// is changing right now are its own.
+    async fn new_errors(
+        &self,
+        lsp: &LspManager,
+        paths: &[PathBuf],
+        baseline: &lsp::Baseline,
+    ) -> Vec<lsp::Diagnostic> {
+        let mut errors = lsp.new_errors(paths, baseline).await;
+        errors.retain(|error| !self.claims.is_foreign(&error.path));
+        errors
     }
 
     /// Tokens left for a new tool result in the request.
@@ -1687,8 +1814,22 @@ impl Coder {
 
     /// The edits of a reply after the hooks have seen them: for these each is a
     /// call of `write_file`, or a guard for files could be passed by.
+    ///
+    /// The files stay claimed, so that no other agent changes them before they are
+    /// written and committed.
     async fn checked_changes(&mut self, response: &str) -> Result<HashMap<PathBuf, String>> {
         let mut changes = self.plan_changes(response)?;
+        if changes.is_empty() {
+            return Ok(changes);
+        }
+        self.commit_tool_edits().await;
+        let mut paths: Vec<PathBuf> = Vec::new();
+        while !changes.keys().all(|path| paths.contains(path)) {
+            paths.extend(changes.keys().cloned());
+            self.claim(&paths).await;
+            // Another agent may have changed a file before it was claimed.
+            changes = self.plan_changes(response)?;
+        }
         if self.tools.hooks.is_empty() {
             return Ok(changes);
         }
@@ -1838,7 +1979,9 @@ impl Coder {
         let Some(repo) = &self.repo else {
             return Ok(());
         };
-        let diff = repo.diff().unwrap_or_default();
+        let diff = repo
+            .diff_where(|path| !self.claims.is_foreign(path))
+            .unwrap_or_default();
         let language_instruction = if self.chat_language.eq_ignore_ascii_case("English") {
             String::new()
         } else {
@@ -1885,16 +2028,25 @@ impl Coder {
                 } else {
                     self.root.join(path)
                 };
-                if !files.contains(&full_path) {
+                if !files.contains(&full_path) && !self.claims.is_foreign(&full_path) {
                     files.push(full_path);
                 }
             }
         }
-        let commit = repo.commit_with_verify(&files, &message, self.git_commit_verify)?;
-        if let Some(id) = commit {
-            self.undo_log.committed(id, files, &message);
-        }
-        Ok(())
+        let lock = self.claims.workspace.lock_repo().await;
+        let (repo, undo_log) = (repo.clone(), self.undo_log.clone());
+        let verify = self.git_commit_verify;
+        // Git hooks can take long; other agents go on meanwhile. A commit that has
+        // begun is completed, also when the turn is cancelled.
+        tokio::task::spawn_blocking(move || {
+            let _lock = lock;
+            if let Some(id) = repo.commit_with_verify(&files, &message, verify)? {
+                undo_log.committed(id, files, &message);
+            }
+            Ok(())
+        })
+        .await
+        .context("the commit was interrupted")?
     }
 
     /// Messages for the user, including those of the language servers.

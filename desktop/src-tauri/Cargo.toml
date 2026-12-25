@@ -1,6 +1,6 @@
 [package]
 name = "persuader-desktop"
-version = "0.1.4"
+version = "0.2.1"
 edition = "2024"
 description = "Desktop app for persuader"
 license = "Apache-2.0"

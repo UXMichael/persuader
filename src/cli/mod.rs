@@ -6,6 +6,7 @@ pub mod args;
 pub mod banner;
 pub mod commands;
 pub mod config;
+pub mod console;
 pub mod errors;
 pub mod io;
 pub mod shell;

@@ -127,6 +127,7 @@ src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), conf
                       config -> options), commands.rs (/slash commands), io.rs (rustyline, output),
                       shell.rs (/run, suggested commands), approver.rs (tool-call approval), errors.rs,
                       spinner.rs ("thinking" indicator on stderr, hides <think> output),
+                      console.rs (questions and output while several agents work),
                       banner.rs (ASCII logo of the interactive terminal),
                       config_schema_tests.rs (schema/default config/options stay in sync)
 src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats editblock.rs (diff,
@@ -152,6 +153,8 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       repo map boost, `semantic_search` tool; vectors in the state dir
 src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
                       the lead's MCP tools/approver/hooks/observer, the `team_ask` tool (no approval);
+                      members asked in one answer work at the same time (`TeamLink::ask`,
+                      `parallel-agents`; what they share is in the module docs), voices.rs keeps their text apart;
                       own MCP servers per agent (one McpManager, `SharedTools` hides those of others) and own
                       documents (`RagIndex::for_agent`); overview.rs: the team as clients show it;
                       agent profiles with `subagent` as members when there is no team;
@@ -186,6 +189,8 @@ src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags +
                       ABAP via a statement scanner (map/abap.rs)
 src/boards.rs         a team works on a Kanban board (`--board`, `/board next`): one work item per turn; its
                       tools are in src/tools/builtin/board.rs
+src/workspace.rs      files and commits shared by agents that work at the same time: who edits a file has
+                      it until the change is committed
 src/profiles.rs       agent profiles (config `profiles`, `agent-profile`): model, mode, prompt and rules on
                       top of `approvals`; the chat's profile is `Coder::profiles`, changed by `choose`
 src/extensions.rs     what an allowed extension adds to a session (servers, skills, commands, profiles,
@@ -296,6 +301,8 @@ DEVELOP.md            longer build/run/debug guide for humans
   to write an edit of the model must pass them, also in subagents.
 - Removing a worktree (`desktop/src-tauri/src/worktrees.rs`) must never lose uncommitted work without the
   user's confirmation: it needs the token of the state the user has seen.
+- Agents of a team run at the same time. Never edit a file or commit around `Coder::claim` and
+  `Workspace::lock_repo`, and never wait (for a model, the user, another agent) while holding a lock.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;
   report through `Coder::observer` or stderr.
 - Auto-commits must commit only the paths persuader changed and preserve the user's other staged

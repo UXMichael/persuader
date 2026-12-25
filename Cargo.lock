@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Persuader"
-version = "0.9.4"
+version = "0.10.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6171,7 +6171,7 @@ dependencies = [
 
 [[package]]
 name = "persuader-desktop"
-version = "0.1.4"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "chrono",

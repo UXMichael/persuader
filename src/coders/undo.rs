@@ -1,7 +1,8 @@
 //! Undo for the edits of this session, used by `/undo` and ACP clients.
 //!
 //! Each set of edits that is written together is one step, and so are the
-//! edits that the tools of one answer make. A step keeps the
+//! edits that the tools of one answer make. The steps are in the order of their
+//! commits, also when several agents work at the same time. A step keeps the
 //! content of its files before and after, because the parent commit is not
 //! enough to go back to: a commit also contains what the user had changed in
 //! those files but not committed yet. It also works without Git.
@@ -68,16 +69,17 @@ impl UndoLog {
     }
 
     /// Adds the files that were written together and returns the id of the step.
-    /// They join the step `join` if that is still the latest one and not
-    /// committed.
+    /// They join the step `join` if that is not committed. Agents do not edit the same
+    /// file before a commit (see [`crate::workspace`]), so steps of others that came
+    /// after it do not matter.
     pub fn record(&self, mut files: Vec<FileChange>, join: Option<u64>) -> Option<u64> {
         let mut log = self.lock();
         let joined = log
             .steps
-            .back()
-            .is_some_and(|step| Some(step.id) == join && step.commit.is_none());
-        let id = if joined {
-            let step = log.steps.pop_back()?;
+            .iter()
+            .rposition(|step| Some(step.id) == join && step.commit.is_none())
+            .and_then(|index| log.steps.remove(index));
+        let id = if let Some(step) = joined {
             for earlier in step.files {
                 match files.iter_mut().find(|file| file.path == earlier.path) {
                     Some(file) => file.before = earlier.before,
@@ -105,18 +107,22 @@ impl UndoLog {
         Some(id)
     }
 
-    /// Notes that `files` were committed, and the latest step with them.
+    /// Notes that `files` were committed, and the latest step with them, which
+    /// becomes the last one.
     pub fn committed(&self, id: String, files: Vec<PathBuf>, message: &str) {
-        if let Some(step) = self.lock().steps.back_mut()
-            && step.commit.is_none()
-            // Files that Git ignores are in the step, but not in the commit.
-            && step.files.iter().any(|file| files.contains(&file.path))
-        {
+        let mut log = self.lock();
+        let step = log.steps.iter().rposition(|step| {
+            step.commit.is_none()
+                // Files that Git ignores are in the step, but not in the commit.
+                && step.files.iter().any(|file| files.contains(&file.path))
+        });
+        if let Some(mut step) = step.and_then(|index| log.steps.remove(index)) {
             step.commit = Some(Commit {
                 id,
                 files,
                 message: message.to_string(),
             });
+            log.steps.push_back(step);
         }
     }
 }

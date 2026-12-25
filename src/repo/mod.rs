@@ -93,6 +93,11 @@ impl GitRepo {
     }
 
     pub fn diff(&self) -> Result<String> {
+        self.diff_where(|_| true)
+    }
+
+    /// The uncommitted changes of the files that `wanted` accepts.
+    pub fn diff_where(&self, wanted: impl Fn(&Path) -> bool) -> Result<String> {
         use gix::status::index_worktree::Item;
         use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
 
@@ -114,6 +119,7 @@ impl GitRepo {
                 status: EntryStatus::Change(change),
                 ..
             } = item?
+                && wanted(&self.root.join(rela_path.to_str_lossy().as_ref()))
             {
                 let removed = matches!(change, Change::Removed);
                 if removed || matches!(change, Change::Modification { .. } | Change::Type { .. }) {
@@ -206,7 +212,6 @@ impl GitRepo {
         let mut index: gix::index::File = (**snapshot).clone();
         let (mut pipeline, _) = repo.filter_pipeline(None)?;
         let mut staged = Vec::new();
-        let mut needs_sort = false;
         for path in paths {
             let rela_path: &BStr = path.as_bytes().as_bstr();
             match pipeline.worktree_file_to_object(rela_path, &index)? {
@@ -230,7 +235,8 @@ impl GitRepo {
                         }
                         None => {
                             index.dangerously_push_entry(stat, id, Flags::empty(), mode, rela_path);
-                            needs_sort = true;
+                            // Or the next path is not found and gets a second entry.
+                            index.sort_entries();
                         }
                     }
                     staged.push((path.clone(), Some((id, kind))));
@@ -240,9 +246,6 @@ impl GitRepo {
                     staged.push((path.clone(), None));
                 }
             }
-        }
-        if needs_sort {
-            index.sort_entries();
         }
         index.write(Default::default(), Default::default())?;
         Ok(staged)
@@ -585,6 +588,21 @@ mod tests {
         repo.undo_last_persuader_commit().unwrap();
         assert_eq!(repo.last_commit().unwrap(), initial);
         assert!(repo.undo_last_persuader_commit().is_err());
+    }
+
+    #[test]
+    fn a_new_file_and_a_known_one_are_committed_together() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = init_repo(temp.path());
+        let [new, known] = ["a.txt", "b.txt"].map(|name| temp.path().join(name));
+        fs::write(&known, "one\n").unwrap();
+        repo.commit(std::slice::from_ref(&known), "initial")
+            .unwrap();
+        fs::write(&new, "new\n").unwrap();
+        fs::write(&known, "two\n").unwrap();
+        repo.commit(&[new, known], "both").unwrap();
+        assert!(repo.dirty_files().unwrap().is_empty());
+        assert_eq!(repo.tracked_files().unwrap().len(), 2);
     }
 
     #[test]

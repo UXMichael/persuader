@@ -269,6 +269,12 @@
       "minimum": 0,
       "default": 10
     },
+    "parallel-agents": {
+      "description": "How many agents work at the same time when a team lead, or an agent with subagents, gives several tasks in one answer; 1: one after the other. They wait for each other when they edit the same file. Tasks for the same member always run one after the other. A local model server answers several requests at once only if it is set up for that. --parallel-agents / PERSUADER_PARALLEL_AGENTS.",
+      "type": "integer",
+      "minimum": 1,
+      "default": 4
+    },
     "memory": {
       "description": "Keep notes across sessions: project notes in .persuader/memory/ at the Git root, user notes in memory/ next to the user config. The index goes with every request; the model reads notes with memory_read and saves them with memory_write after approval. --memory / PERSUADER_MEMORY.",
       "type": "boolean",

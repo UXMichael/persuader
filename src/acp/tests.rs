@@ -180,7 +180,7 @@ impl SessionFactory for TestSessions {
         }
         TeamConfig::parse(&json!({
             "lead": lead,
-            "agents": {"coder": {"prompt": "Write code."}},
+            "agents": {"coder": {"prompt": "Write code."}, "tester": {"prompt": "Test."}},
         }))
         .map(|team| Some((team, true)))
     }
@@ -830,6 +830,72 @@ async fn team_members_work_as_thoughts_and_ask_the_editor_for_their_tools() {
     })
     .await;
     assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn members_that_work_at_the_same_time_keep_their_calls_apart() {
+    let temp = tempfile::tempdir().unwrap();
+    let ask = |agent: &str| ToolCallRequest {
+        id: "call".into(),
+        name: crate::team::TOOL.into(),
+        arguments: json!({"agent": agent, "message": "Read main.rs"}).to_string(),
+    };
+    let lead = Arc::new(MockBackend::with_responses([
+        LlmResponse {
+            tool_calls: vec![ask("coder"), ask("tester")],
+            ..Default::default()
+        },
+        text_reply("Both read it."),
+    ]));
+    // Both members use the same ids.
+    let member = Arc::new(MockBackend::with_responses([
+        tool_reply("call"),
+        tool_reply("call"),
+        text_reply("ok"),
+        text_reply("ok"),
+    ]));
+    let mut factory = TestSessions::new(Some(Arc::clone(&lead)));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    factory.tool_calls = Some(Arc::clone(&calls));
+    factory.team_member = Some(Arc::clone(&member));
+    with_agent(&factory, |mut client| async move {
+        let session = client.new_session(1, temp.path()).await;
+        client
+            .request(
+                2,
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "read"}]}),
+            )
+            .await;
+        let exchange = client.exchange(2, Some("allow_once")).await;
+        assert_eq!(exchange.response["result"]["stopReason"], "end_turn");
+        let tool_calls = exchange.updates_of("tool_call");
+        assert_eq!(tool_calls.len(), 4);
+        let results = exchange.updates_of("tool_call_update");
+        assert_eq!(results.len(), 4);
+        for call in &tool_calls {
+            let of_call = results
+                .iter()
+                .filter(|result| result["toolCallId"] == call["toolCallId"]);
+            assert_eq!(of_call.count(), 1, "{call}");
+        }
+        assert!(tool_calls[0].get("_meta").is_none());
+        let agent = |value: &Value| value["_meta"]["persuader"]["agent"].clone();
+        let mut asked = Vec::new();
+        for request in &exchange.permission_requests {
+            let request = &request["toolCall"];
+            let call = tool_calls
+                .iter()
+                .find(|call| call["toolCallId"] == request["toolCallId"])
+                .unwrap();
+            assert_eq!(agent(call), agent(request));
+            asked.push(agent(request).as_str().unwrap().to_string());
+        }
+        asked.sort();
+        assert_eq!(asked, ["coder", "tester"]);
+    })
+    .await;
+    assert_eq!(calls.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

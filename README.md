@@ -1236,11 +1236,13 @@ How it works:
 - The lead hands out work with the `team_ask` tool (member, message, optional files to add to the
   member's chat) and gets the member's reply as the tool result. It can then ask the next member,
   send a follow-up, or answer you.
+- Tasks that do not depend on each other run at the same time: when the lead calls `team_ask` several
+  times in one answer, these members work in parallel, see [Agents at the same time](#agents-at-the-same-time).
 - Members can ask each other with the same tool, so they work together as their prompts describe.
   Edits in a reply that also calls tools are written before the tools run (in every mode, not only
   in team mode), so a member that edits a file and asks for a review in one reply is reviewed on
   the edited file.
-  An agent that is waiting for a reply cannot be asked, so requests never go around in a circle.
+  An agent cannot ask one that is waiting for its own reply, so requests never go around in a circle.
 - Every member keeps its own chat history across requests and works like the lead: it edits files
   in its edit format (`mode` `code`, the default) or only answers (`ask`), auto-commits, and uses
   the repo map, language servers, memory and MCP tools. MCP tool calls and memory writes of members
@@ -1253,6 +1255,27 @@ How it works:
 - Team mode needs a `lead` with a `prompt` and at least one agent with a `prompt`; persuader stops
   at startup with an error otherwise. Each agent's requests count towards its own
   `--max-tool-calls`.
+
+### Agents at the same time
+
+The lead decides by the task: members it asks in one answer work at the same time, and it asks for what
+depends on a result once it has that result. The same holds for subagents and for members that ask others.
+You can say in the lead's `prompt` what should run in parallel, for example "Let the reviewer and the tester
+work at the same time".
+
+- `parallel-agents` limits how many agents one agent lets work at the same time (default 4). With `1` they work
+  one after the other. Tasks for the same member always do, because it keeps one chat history.
+- All members work in the same folder. Who edits a file has it until the change is committed; another member
+  that wants to edit it waits and then sees the new content. So no change is lost, every commit holds the
+  work of one agent, and `/undo` takes the changes back in the order of the commits.
+- Files are only protected against edits with persuader's edit tools and edit blocks. Commands and MCP tools can change any
+  file, and a build sees what the others have written so far. Work that needs a folder of its own belongs into
+  separate tasks or boards with a Git worktree (desktop app).
+- Several members may ask for approval at the same time. The questions name the member and are shown one after
+  the other in the terminal and the desktop app; the other members go on meanwhile.
+- Text of members is not mixed: while one speaks, the text of the others waits.
+- A local server such as LM Studio or Lemonade must be set up to answer several requests at once, or they wait
+  there. More agents at the same time use up tokens faster.
 
 ### Own servers and documents
 
@@ -1432,6 +1455,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--agent-tools <BOOL>`                     | `PERSUADER_AGENT_TOOLS`                     | `true`                         |
 | `--max-tool-calls <N>`                     | `PERSUADER_MAX_TOOL_CALLS`                  | `25`                           |
 | `--max-continuations <N>`                  | `PERSUADER_MAX_CONTINUATIONS`               | `10` (`0`: never)              |
+| `--parallel-agents <N>`                    | `PERSUADER_PARALLEL_AGENTS`                 | `4` (`1`: one after the other) |
 | `--context-compaction-threshold <F>`       | `PERSUADER_CONTEXT_COMPACTION_THRESHOLD`    | `0.85` (of the context window) |
 | `--tool-offload-tokens <N>`                | `PERSUADER_TOOL_OFFLOAD_TOKENS`             | `20000` (`0` disables)         |
 | `--encoding <NAME>`                        | `PERSUADER_ENCODING`                        | –                              |
