@@ -77,9 +77,9 @@ only then the editor knows the session.
 - The chat modes `code`, `ask` and `architect` are offered as session modes. In architect mode the
   editor asks whether the editor model should implement the plan.
 - The model of a chat can be changed in editors that support session config options; offered are the
-  configured model and the models of the [model library](../README.md#model-library-provider-profiles-own-models-and-prices).
+  configured model and the models of the [model library](../../README.md#model-library-provider-profiles-own-models-and-prices).
   The choice lasts for that chat and changes no config file.
-- [Agent profiles](../README.md#agent-profiles) from the config are a session config option, too.
+- [Agent profiles](../../README.md#agent-profiles) from the config are a session config option, too.
 - In [team mode](teams-and-boards.md) every session gets its own team. The members' work shows up as
   the agent's thoughts, and their tool calls ask for approval in the editor like the lead's.
 
@@ -104,7 +104,7 @@ use:
 
 ## The desktop app
 
-The [desktop app](../README.md) is an ACP client like your editor: everything beyond the config
+The [desktop app](../../README.md) is an ACP client like your editor: everything beyond the config
 files goes through `persuader --acp`, never around it. That is why its chat, undo, files, notes,
 documents and team pages behave exactly like an editor session.
 

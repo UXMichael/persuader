@@ -2,7 +2,7 @@
 
 A reference of what you can type in the chat, what you can pass to `persuader` on the command line,
 and the files it writes. Everything here also works in [editors](editor-integration.md) and the
-[desktop app](../README.md), except the commands marked as terminal-only.
+[desktop app](../../README.md), except the commands marked as terminal-only.
 
 ## In-chat commands
 
