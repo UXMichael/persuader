@@ -13,19 +13,29 @@ const OUTPUT_LINES: usize = 20;
 
 /// Names a call that runs without a question. The approver already shows the
 /// others.
-pub fn show_call(call: &ToolCallRequest, title: &str) {
-    if matches!(
+pub fn call_text(call: &ToolCallRequest, title: &str) -> Option<String> {
+    let silent = matches!(
         call.name.as_str(),
         "read_file" | "find_files" | "search_text"
-    ) {
-        eprintln!("{}", visible(title));
+    );
+    silent.then(|| visible(title).to_string())
+}
+
+pub fn show_call(call: &ToolCallRequest, title: &str) {
+    if let Some(text) = call_text(call, title) {
+        eprintln!("{text}");
     }
 }
 
-/// Shows the end of a command's output, where errors and summaries are.
+/// The end of a command's output, where errors and summaries are.
+pub fn result_text(call: &ToolCallRequest, output: &str) -> Option<String> {
+    let shown = call.name == COMMAND_TOOL && output != TOOL_DECLINED;
+    shown.then(|| visible(&last_lines(output)).to_string())
+}
+
 pub fn show_result(call: &ToolCallRequest, output: &str) {
-    if call.name == COMMAND_TOOL && output != TOOL_DECLINED {
-        eprintln!("{}", visible(&last_lines(output)));
+    if let Some(text) = result_text(call, output) {
+        eprintln!("{text}");
     }
 }
 

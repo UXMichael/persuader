@@ -536,6 +536,26 @@ test("tool calls are decided one after the other", async () => {
   expect(screen.getByText("Allow: Tool call: fs/write")).toBeTruthy();
 });
 
+test("calls and questions name the team member they come from", async () => {
+  const report = await chat();
+  const persuader = { agent: "coder" };
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "go{Enter}");
+  report(
+    { type: "update", update: { sessionUpdate: "tool_call", toolCallId: "tool-1", title: "read_file a.ts", _meta: { persuader } } },
+    {
+      type: "permission",
+      id: 3,
+      title: "Run command: cargo test",
+      kind: "execute",
+      input: { command: "cargo test" },
+      agent: "tester",
+      options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }],
+    },
+  );
+  expect(screen.getByText(/\[coder\] read_file a\.ts/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "[tester] Run this command?" })).toBeTruthy();
+});
+
 test("a command is shown as it runs and can become a rule in the user config", async () => {
   const report = await chat();
   await user.type(screen.getByRole("textbox", { name: "Message" }), "go{Enter}");

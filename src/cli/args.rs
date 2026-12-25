@@ -216,6 +216,10 @@ pub struct Args {
     /// `--max-tool-calls` tools again.
     #[arg(long, env = "PERSUADER_MAX_CONTINUATIONS", default_value_t = 10)]
     pub max_continuations: usize,
+    /// How many agents work at the same time when a team lead (or an agent with
+    /// subagents) gives several tasks in one answer; 1: one after the other.
+    #[arg(long, env = "PERSUADER_PARALLEL_AGENTS", default_value_t = crate::coders::DEFAULT_PARALLEL_AGENTS)]
+    pub parallel_agents: usize,
     /// Fraction of the context window at which old tool context is offloaded
     /// and the chat history is summarized.
     #[arg(long, env = "PERSUADER_CONTEXT_COMPACTION_THRESHOLD", default_value_t = crate::context::DEFAULT_COMPACTION_THRESHOLD)]

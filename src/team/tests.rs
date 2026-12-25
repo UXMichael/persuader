@@ -1,5 +1,5 @@
 use super::*;
-use crate::llm::{LlmResponse, MockBackend};
+use crate::llm::{LlmResponse, MockBackend, ToolCallRequest};
 use clap::Parser;
 use std::fs;
 use std::sync::Mutex;
@@ -261,7 +261,8 @@ async fn invalid_requests_are_answered_with_errors() {
             "Error: unknown team member `tester`",
         ),
     ] {
-        let result = link.ask(args).await;
+        let caller = caller();
+        let (_, result) = link.ask(vec![args.into()], &caller, 4).next().await.unwrap();
         assert!(result.starts_with(expected), "{args}: {result}");
     }
     assert!(backend.requests.lock().unwrap().is_empty());
@@ -722,4 +723,337 @@ fn a_config_can_have_several_teams() {
     for id in ["../x", "a.b.c", "a/b.c", ".", "a."] {
         assert!(check_agent_id(id, "agent").is_err(), "{id}");
     }
+}
+
+fn caller() -> Caller {
+    Caller {
+        model: ModelSettings::from_name("sonnet", Some("diff")),
+        rules: Arc::default(),
+        can_edit: true,
+        observed: false,
+    }
+}
+
+/// One answer with a `team_ask` call for each `(agent, message)`. All have the same id,
+/// as from some servers.
+fn calls(requests: &[(&str, &str)]) -> LlmResponse {
+    let calls = requests
+        .iter()
+        .flat_map(|(agent, message)| call("call", agent, message).tool_calls);
+    LlmResponse {
+        tool_calls: calls.collect(),
+        ..Default::default()
+    }
+}
+
+fn tool(name: &str, arguments: Value) -> LlmResponse {
+    LlmResponse {
+        tool_calls: vec![ToolCallRequest {
+            id: "call".into(),
+            name: name.into(),
+            arguments: arguments.to_string(),
+        }],
+        ..Default::default()
+    }
+}
+
+/// Answers its first request only when all others with the same barrier have one, too.
+struct Together {
+    barrier: Arc<tokio::sync::Barrier>,
+    first: std::sync::atomic::AtomicBool,
+    replies: Arc<MockBackend>,
+}
+
+impl Together {
+    fn backend(barrier: &Arc<tokio::sync::Barrier>, replies: Vec<LlmResponse>) -> Box<Self> {
+        Box::new(Self {
+            barrier: Arc::clone(barrier),
+            first: true.into(),
+            replies: Arc::new(MockBackend::with_responses(replies)),
+        })
+    }
+}
+
+#[async_trait]
+impl LlmBackend for Together {
+    async fn send(
+        &self,
+        model: &str,
+        messages: &[crate::llm::ChatMessage],
+        tools: &[ToolSpec],
+        stream: bool,
+        on_chunk: Option<Box<dyn FnMut(String) + Send>>,
+    ) -> Result<LlmResponse> {
+        if self.first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.barrier.wait().await;
+        }
+        let reply = self.replies.send(model, messages, tools, stream, on_chunk);
+        reply.await
+    }
+}
+
+/// A lead with members that begin at the same time.
+fn team_at_once(
+    root: &Path,
+    lead: &Arc<MockBackend>,
+    members: Vec<(&str, Vec<LlmResponse>)>,
+) -> Coder {
+    let barrier = Arc::new(tokio::sync::Barrier::new(members.len()));
+    let mut lead = coder(root, lead);
+    let members = members.into_iter().map(|(name, replies)| {
+        let mut member = coder(root, &Arc::new(MockBackend::new(["unused"])));
+        member.backend = Together::backend(&barrier, replies);
+        member.claims = Claims::new(Arc::clone(&lead.claims.workspace));
+        member.undo_log = lead.undo_log.clone();
+        member.agent_tools = true;
+        member.tools.approvals = Arc::clone(&lead.tools.approvals);
+        (name.to_string(), String::new(), member)
+    });
+    lead.tools.team = Some(Team::assemble(DEFAULT_TEAM, "teamlead", members.collect()));
+    lead
+}
+
+async fn soon<T>(work: impl Future<Output = T>) -> T {
+    let limit = std::time::Duration::from_secs(20);
+    tokio::time::timeout(limit, work)
+        .await
+        .expect("the agents wait for each other")
+}
+
+/// The results of the calls in the last answer.
+fn replies(backend: &MockBackend) -> Vec<String> {
+    let requests = backend.requests.lock().unwrap();
+    let last = requests.last().unwrap().iter();
+    last.filter(|message| message.role == "tool")
+        .map(|message| message.content.clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_asked_in_one_answer_work_at_the_same_time() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        calls(&[("a", "1"), ("b", "2"), ("nobody", "3"), ("a", "4")]),
+        text("Done."),
+    ]));
+    let members = vec![
+        ("a", vec![text("one"), text("four")]),
+        ("b", vec![text("two")]),
+    ];
+    let mut lead = team_at_once(temp.path(), &backend, members);
+    assert_eq!(soon(lead.send("go")).await.unwrap(), "Done.");
+    let replies = replies(&backend);
+    assert_eq!((replies[0].as_str(), replies[1].as_str()), ("one", "two"));
+    assert!(replies[2].contains("unknown team member"));
+    assert_eq!(replies[3], "four");
+    // The server can tell the calls apart again.
+    let requests = backend.requests.lock().unwrap();
+    let ids: HashSet<_> = requests[1]
+        .iter()
+        .flat_map(|message| &message.tool_calls)
+        .map(|call| call.id.clone())
+        .collect();
+    assert_eq!(ids.len(), 4);
+}
+
+#[tokio::test]
+async fn with_a_limit_of_one_the_requests_run_in_their_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        calls(&[("a", "1"), ("b", "2"), ("a", "3")]),
+        text("Done."),
+    ]));
+    let mut lead = coder(temp.path(), &backend);
+    lead.parallel_agents = 1;
+    let working = Arc::new(Mutex::new(Vec::new()));
+    struct Slow(Arc<Mutex<Vec<String>>>);
+    #[async_trait]
+    impl LlmBackend for Slow {
+        async fn send(
+            &self,
+            _: &str,
+            messages: &[crate::llm::ChatMessage],
+            _: &[ToolSpec],
+            _: bool,
+            _: Option<Box<dyn FnMut(String) + Send>>,
+        ) -> Result<LlmResponse> {
+            let request = messages.last().unwrap().content.clone();
+            let number = request.trim_end().chars().last().unwrap();
+            self.0.lock().unwrap().push(format!("{number} begins"));
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            self.0.lock().unwrap().push(format!("{number} ends"));
+            Ok(text("ok"))
+        }
+    }
+    let member = |name: &str| {
+        let mut member = coder(temp.path(), &backend);
+        member.model.reminder = "sys".into();
+        member.backend = Box::new(Slow(Arc::clone(&working)));
+        (name.to_string(), String::new(), member)
+    };
+    let members = vec![member("a"), member("b")];
+    lead.tools.team = Some(Team::assemble(DEFAULT_TEAM, "teamlead", members));
+    lead.send("go").await.unwrap();
+    assert_eq!(
+        *working.lock().unwrap(),
+        [
+            "1 begins", "1 ends", "2 begins", "2 ends", "3 begins", "3 ends"
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_of_the_same_file_are_all_kept_in_commits_of_their_own() {
+    let temp = tempfile::tempdir().unwrap();
+    gix::init(temp.path()).unwrap();
+    let file = temp.path().join("list.txt");
+    let lines = |marks: [&str; 3]| -> String {
+        let numbered = marks.iter().enumerate();
+        numbered
+            .map(|(number, mark)| format!("line {number}{mark}\n"))
+            .collect()
+    };
+    fs::write(&file, lines(["", "", ""])).unwrap();
+    let repo = crate::repo::GitRepo::discover(temp.path()).unwrap();
+    repo.commit(std::slice::from_ref(&file), "initial").unwrap();
+
+    let edit = |number: usize| {
+        let args = json!({"path": "list.txt", "old_text": format!("line {number}\n"),
+            "new_text": format!("line {number}!\n")});
+        tool("edit_file", args)
+    };
+    let block = text("### list.txt\n<<<<<<< SEARCH\nline 2\n=======\nline 2!\n>>>>>>> REPLACE");
+    let backend = Arc::new(MockBackend::with_responses([
+        calls(&[("a", "x"), ("b", "x"), ("c", "x")]),
+        text("Done."),
+    ]));
+    let mut rules = Approvals::default();
+    rules
+        .add(&json!({"tools": {"edit_file": "always"}}), true)
+        .unwrap();
+    // Each writes something else first, and commits with a message of the model.
+    let other = |name: &str| tool("write_file", json!({"path": name, "content": "x\n"}));
+    let with_tools = |name: &str, number| {
+        vec![
+            other(name),
+            edit(number),
+            text("message"),
+            text("edited"),
+            text("message"),
+        ]
+    };
+    rules
+        .add(&json!({"tools": {"write_file": "always"}}), true)
+        .unwrap();
+    let members = vec![
+        ("a", with_tools("a.txt", 0)),
+        ("b", with_tools("b.txt", 1)),
+        ("c", vec![block, text("message")]),
+    ];
+    let mut lead = team_at_once(temp.path(), &backend, members);
+    lead.tools.approvals = Arc::new(rules);
+    lead.repo = Some(repo.clone());
+    lead.auto_commits = true;
+    for member in &lead.tools.team.as_ref().unwrap().team().unwrap().members {
+        let mut member = member.coder.lock().await;
+        member.repo = Some(repo.clone());
+        member.auto_commits = true;
+    }
+    assert_eq!(soon(lead.send("go")).await.unwrap(), "Done.");
+
+    assert_eq!(fs::read_to_string(&file).unwrap(), lines(["!", "!", "!"]));
+    assert!(repo.dirty_files().unwrap().is_empty());
+    // The steps are in the order of the commits, so all of them can be taken back.
+    let mut left = 3;
+    while let Some(change) = lead.last_change() {
+        assert!(change.commit.is_some(), "{change:?}");
+        lead.undo(Some(change.id)).unwrap();
+        assert!(repo.dirty_files().unwrap().is_empty());
+        if change.files.iter().any(|file| file == "list.txt") {
+            left -= 1;
+            let text = fs::read_to_string(&file).unwrap();
+            assert_eq!(text.matches('!').count(), left);
+        }
+    }
+    assert_eq!(left, 0);
+    assert!(!temp.path().join("a.txt").exists() && !temp.path().join("b.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_that_ask_each_other_at_the_same_time_do_not_wait_forever() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        calls(&[("a", "x"), ("b", "x")]),
+        text("Done."),
+    ]));
+    let asks = |other: &str| vec![call("1", other, "?"), text("mine"), text("yours")];
+    let mut lead = team_at_once(
+        temp.path(),
+        &backend,
+        vec![("a", asks("b")), ("b", asks("a"))],
+    );
+    assert_eq!(soon(lead.send("go")).await.unwrap(), "Done.");
+    let team = lead.tools.team.as_ref().unwrap().team().unwrap();
+    assert!(team.waiting.pairs().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_cancelled_turn_the_members_can_be_asked_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        calls(&[("a", "x"), ("b", "x")]),
+        calls(&[("a", "x"), ("b", "x")]),
+        text("Done."),
+    ]));
+    let replies = || vec![text("ok")];
+    let members = vec![("a", replies()), ("b", replies()), ("never asked", vec![])];
+    let mut lead = team_at_once(temp.path(), &backend, members);
+    let team = lead.tools.team.as_ref().unwrap().team().unwrap();
+    // Both wait for the third one.
+    let send = lead.send("go");
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), send)
+            .await
+            .is_err()
+    );
+    lead.messages.clear();
+    assert_eq!(soon(lead.send("go")).await.unwrap(), "Done.");
+    assert_eq!(self::replies(&backend), ["ok", "ok"]);
+    assert!(team.waiting.pairs().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_that_panics_does_not_take_the_others_with_it() {
+    struct Panics;
+    #[async_trait]
+    impl LlmBackend for Panics {
+        async fn send(
+            &self,
+            _: &str,
+            _: &[crate::llm::ChatMessage],
+            _: &[ToolSpec],
+            _: bool,
+            _: Option<Box<dyn FnMut(String) + Send>>,
+        ) -> Result<LlmResponse> {
+            panic!("a mistake in a member")
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MockBackend::with_responses([
+        calls(&[("a", "x"), ("b", "x")]),
+        text("Done."),
+    ]));
+    let mut lead = coder(temp.path(), &backend);
+    let mut a = coder(temp.path(), &backend);
+    a.backend = Box::new(Panics);
+    let b = coder(temp.path(), &Arc::new(MockBackend::new(["fine"])));
+    let members = vec![
+        ("a".into(), String::new(), a),
+        ("b".into(), String::new(), b),
+    ];
+    lead.tools.team = Some(Team::assemble(DEFAULT_TEAM, "teamlead", members));
+    assert_eq!(soon(lead.send("go")).await.unwrap(), "Done.");
+    let replies = replies(&backend);
+    assert!(replies[0].contains("internal error"), "{replies:?}");
+    assert_eq!(replies[1], "fine");
 }

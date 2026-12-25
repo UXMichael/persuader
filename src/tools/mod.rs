@@ -106,6 +106,9 @@ pub struct ServerTool {
 #[derive(Debug, Clone, Copy)]
 pub struct Question<'a> {
     pub about: About<'a>,
+    /// The team member or subagent that wants to do it; empty for the agent the user
+    /// talks to. Several can ask at the same time.
+    pub agent: &'a str,
     /// The arguments of the call (JSON).
     pub args: &'a str,
     /// The user's rules want this question, so `--yes-always` and brave mode

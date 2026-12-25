@@ -14,6 +14,8 @@ export interface ToolItem {
   kind: "tool";
   id: string;
   title: string;
+  /** The team member or subagent that made the call. */
+  agent?: string;
   status: string;
   input?: Json;
   output: string;
@@ -71,6 +73,7 @@ function applyUpdate(items: Item[], update: SessionUpdate) {
         kind: "tool",
         id: update.toolCallId,
         title: update.title,
+        agent: update._meta?.persuader?.agent,
         status: update.status ?? "pending",
         input: update.rawInput,
         ...details(update.content ?? []),
