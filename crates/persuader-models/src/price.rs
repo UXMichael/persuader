@@ -1,29 +1,25 @@
-//! What a request costs, from the prices of the model library and the metadata.
+//! What a request costs, from the prices of the model library, the metadata and
+//! liter-llm's catalog. liter-llm calculates, this module chooses the price.
 //!
 //! The result is an estimate: discounts, batch prices and other terms of the
 //! user's contract are not known here.
 
+use liter_llm::cost::{ModelPricing, PricingSource, PricingTier, usage_cost_with_source};
+use liter_llm::{PromptTokensDetails, Usage};
 use serde_json::{Map, Value};
 
 use crate::info::ModelInfo;
-use crate::library::{CLAUDE_CLI, Library, TOKENS_PER_PRICE};
+use crate::library::{CLAUDE_CLI, Library, Model, TOKENS_PER_PRICE};
 
-/// USD per token.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Rates {
-    input: f64,
-    output: f64,
-    /// Input tokens the provider had in its cache, or wrote to it.
-    cache_read: f64,
-    cache_write: f64,
-}
+/// The prices of a model, which liter-llm's cost calculation takes instead of
+/// those of its own catalog.
+#[derive(Debug, Clone, Default)]
+pub struct Price(ModelPricing);
 
-/// The prices of a model.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Price {
-    base: Rates,
-    /// Other rates for requests with more input tokens, largest size first.
-    long: Vec<(u64, Rates)>,
+impl PricingSource for Price {
+    fn price(&self, _model: &str) -> Option<ModelPricing> {
+        Some(self.0.clone())
+    }
 }
 
 /// The tokens of one request. The cached ones are part of `input`.
@@ -35,102 +31,157 @@ pub struct Tokens {
     pub cache_write: u64,
 }
 
+impl From<Tokens> for Usage {
+    fn from(tokens: Tokens) -> Self {
+        Self {
+            prompt_tokens: tokens.input,
+            completion_tokens: tokens.output,
+            total_tokens: tokens.input + tokens.output,
+            prompt_tokens_details: Some(PromptTokensDetails {
+                cached_tokens: tokens.cache_read,
+                cache_creation_tokens: tokens.cache_write,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+}
+
 impl Price {
     /// USD
-    pub fn cost(&self, tokens: Tokens) -> f64 {
-        let long = self.long.iter().find(|(size, _)| tokens.input > *size);
-        let rates = long.map_or(&self.base, |(_, rates)| rates);
-        let cached = tokens.cache_read + tokens.cache_write;
-        tokens.input.saturating_sub(cached) as f64 * rates.input
-            + tokens.cache_read as f64 * rates.cache_read
-            + tokens.cache_write as f64 * rates.cache_write
-            + tokens.output as f64 * rates.output
+    pub fn cost(&self, tokens: Tokens) -> Option<f64> {
+        // The name does not matter: this source has the price of one model.
+        usage_cost_with_source(Some(self), "", &tokens.into())
     }
 
-    /// The same prices for all requests, USD per million tokens.
+    /// The same prices for all requests, USD per token.
     fn flat(input: f64, output: f64) -> Self {
-        let input = input / TOKENS_PER_PRICE;
-        Self {
-            base: Rates {
-                input,
-                output: output / TOKENS_PER_PRICE,
-                cache_read: input,
-                cache_write: input,
-            },
-            long: Vec::new(),
-        }
+        let mut pricing = ModelPricing::default();
+        pricing.input_cost_per_token = input;
+        pricing.output_cost_per_token = output;
+        Self(pricing)
     }
 
     /// Reads an entry of the LiteLLM database. `None` without both prices.
     fn from_entry(entry: &Map<String, Value>) -> Option<Self> {
-        let rates = |suffix: &str, base: Option<&Rates>| {
-            let rate = |key: &str| entry.get(&format!("{key}{suffix}")).and_then(Value::as_f64);
-            let input = rate("input_cost_per_token").or(base.map(|base| base.input))?;
-            Some(Rates {
-                input,
-                output: rate("output_cost_per_token").or(base.map(|base| base.output))?,
-                cache_read: rate("cache_read_input_token_cost").unwrap_or(input),
-                cache_write: rate("cache_creation_input_token_cost").unwrap_or(input),
-            })
-        };
-        let base = rates("", None)?;
-        let mut long: Vec<(u64, Rates)> = entry
+        let rate = |key: &str| entry.get(key).and_then(Value::as_f64);
+        let mut price = Self::flat(
+            rate("input_cost_per_token")?,
+            rate("output_cost_per_token")?,
+        );
+        let pricing = &mut price.0;
+        pricing.cache_read_input_token_cost = rate("cache_read_input_token_cost");
+        pricing.cache_creation_input_token_cost = rate("cache_creation_input_token_cost");
+        pricing.tiers = entry
             .keys()
             .filter_map(|key| {
                 let suffix = key.strip_prefix("input_cost_per_token")?;
                 let size = suffix.strip_prefix("_above_")?.strip_suffix("k_tokens")?;
-                Some((
-                    size.parse::<u64>().ok()? * 1000,
-                    rates(suffix, Some(&base))?,
-                ))
+                let rate = |key: &str| rate(&format!("{key}{suffix}"));
+                let mut tier = PricingTier::default();
+                // "Above" excludes the size itself, liter-llm's minimum includes it.
+                tier.min_context_tokens = size.parse::<u64>().ok()? * 1000 + 1;
+                tier.input_cost_per_token = rate("input_cost_per_token")?;
+                tier.output_cost_per_token =
+                    rate("output_cost_per_token").unwrap_or(pricing.output_cost_per_token);
+                tier.cache_read_input_token_cost = rate("cache_read_input_token_cost");
+                tier.cache_creation_input_token_cost = rate("cache_creation_input_token_cost");
+                Some(tier)
             })
             .collect();
-        long.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
-        Some(Self { base, long })
+        Some(price)
+    }
+
+    /// The price in liter-llm's built-in catalog, which needs no download.
+    fn of_catalog(model: &str) -> Option<Self> {
+        let pricing = liter_llm::cost::model_pricing(model)?;
+        (pricing.price_known != Some(false)).then(|| Self(pricing.clone()))
     }
 }
 
+/// USD per token of input and output in liter-llm's catalog.
+pub(crate) fn catalog_rates(model: &str) -> Option<(f64, f64)> {
+    let Price(pricing) = Price::of_catalog(model)?;
+    Some((pricing.input_cost_per_token, pricing.output_cost_per_token))
+}
+
 impl Library {
-    /// The price of `model`, or `None` if it is not known. What the user
-    /// entered wins. `own_server`: the config sends requests of models without
-    /// a profile to an address of its own, where the provider's prices do not
-    /// apply.
-    pub fn price(&self, info: &ModelInfo, model: &str, own_server: bool) -> Option<Price> {
-        let (provider, name, own_server) = match self.profile_of(model) {
-            Some((_, profile, name)) => {
-                (Some(&*profile.provider), name, profile.base_url.is_some())
-            }
+    /// What the user said about `model`. On a server of the user's own the same
+    /// model can have several ids: that of a profile and that of the config with
+    /// the same address. What was entered for one of them counts for all.
+    /// `base_url`: where the config sends requests of models without a profile.
+    pub fn described(&self, model: &str, base_url: Option<&str>) -> Model {
+        let own = self.models.get(model).cloned().unwrap_or_default();
+        let target = self.server_of(model, base_url);
+        if target.is_none() {
+            return own;
+        }
+        self.models
+            .iter()
+            .filter(|(id, _)| self.server_of(id, base_url) == target)
+            .fold(own, |own, (_, other)| own.or(other.clone()))
+    }
+
+    /// The address of the user's own server `model` runs on, and its name there.
+    fn server_of<'a>(
+        &'a self,
+        model: &'a str,
+        base_url: Option<&'a str>,
+    ) -> Option<(&'a str, &'a str)> {
+        let (url, name) = match self.profile_of(model) {
+            Some((_, profile, name)) => (profile.base_url.as_deref(), name),
             None => match model.split_once('/') {
-                Some((provider, name)) => (Some(provider), name, own_server),
-                None => (None, model, own_server),
+                Some((CLAUDE_CLI, _)) => return None,
+                Some((_, name)) => (base_url, name),
+                None => (base_url, model),
+            },
+        };
+        Some((url?.trim_end_matches('/'), name))
+    }
+
+    /// The price of `model`, or `None` if it is not known. What the user
+    /// entered wins. `base_url`: where the config sends requests of models
+    /// without a profile; the provider's prices do not apply there.
+    pub fn price(&self, info: &ModelInfo, model: &str, base_url: Option<&str>) -> Option<Price> {
+        let (provider, name) = match self.profile_of(model) {
+            Some((_, profile, name)) => (Some(&*profile.provider), name),
+            None => match model.split_once('/') {
+                Some((provider, name)) => (Some(provider), name),
+                None => (None, model),
             },
         };
         if provider == Some(CLAUDE_CLI) {
             // Part of the user's subscription.
             return None;
         }
-        let entry = if own_server {
+        let known = if self.server_of(model, base_url).is_some() {
             // Only the user can have described a model of this server.
-            info.exact(model)
+            info.exact(model).and_then(Price::from_entry)
         } else {
             match provider {
-                Some(provider) => info.of_provider(provider, name),
-                None => info.get(name),
+                Some(provider) => info
+                    .of_provider(provider, name)
+                    .and_then(Price::from_entry)
+                    .or_else(|| Price::of_catalog(&format!("{provider}/{name}"))),
+                None => info
+                    .get(name)
+                    .and_then(Price::from_entry)
+                    .or_else(|| Price::of_catalog(name)),
             }
         };
-        let known = entry.and_then(Price::from_entry);
-        let own = self.models.get(model);
-        let (input, output) = own.map_or((None, None), |own| (own.input_price, own.output_price));
-        if input.is_none() && output.is_none() {
+        let own = self.described(model, base_url);
+        if own.input_price.is_none() && own.output_price.is_none() {
             return known;
         }
-        let per_million = |rate: fn(&Rates) -> f64| {
-            let known = known.as_ref()?;
-            Some(rate(&known.base) * TOKENS_PER_PRICE)
-        };
+        let known = known.as_ref().map(|price| &price.0);
+        let per_token = |price: f64| price / TOKENS_PER_PRICE;
         Some(Price::flat(
-            input.or_else(|| per_million(|rates| rates.input))?,
-            output.or_else(|| per_million(|rates| rates.output))?,
+            own.input_price
+                .map(per_token)
+                .or(known.map(|known| known.input_cost_per_token))?,
+            own.output_price
+                .map(per_token)
+                .or(known.map(|known| known.output_cost_per_token))?,
         ))
     }
 }
@@ -166,35 +217,68 @@ mod tests {
         .unwrap()
     }
 
-    fn cost(model: &str, own_server: bool, input: u64, cache_read: u64) -> Option<f64> {
+    fn cost(model: &str, base_url: Option<&str>, input: u64, cache_read: u64) -> Option<f64> {
         let tokens = Tokens {
             input,
             output: 1000,
             cache_read,
             cache_write: 0,
         };
-        let price = library().price(&info(), model, own_server)?;
-        Some((price.cost(tokens) * 1e9).round() / 1e9)
+        let price = library().price(&info(), model, base_url)?;
+        Some((price.cost(tokens)? * 1e9).round() / 1e9)
     }
 
     #[test]
     fn cached_input_and_long_requests_have_their_own_prices() {
-        assert_eq!(cost("openai/gpt-x", false, 1000, 0), Some(0.012));
-        assert_eq!(cost("gpt-x", false, 1000, 0), Some(0.012));
-        assert_eq!(cost("gpt-x", false, 1000, 400), Some(0.0114));
-        assert_eq!(cost("gpt-x", false, 272_000, 0), Some(0.554));
-        assert_eq!(cost("gpt-x", false, 300_000, 0), Some(1.21));
+        assert_eq!(cost("openai/gpt-x", None, 1000, 0), Some(0.012));
+        assert_eq!(cost("gpt-x", None, 1000, 0), Some(0.012));
+        assert_eq!(cost("gpt-x", None, 1000, 400), Some(0.0114));
+        assert_eq!(cost("gpt-x", None, 272_000, 0), Some(0.554));
+        assert_eq!(cost("gpt-x", None, 300_000, 0), Some(1.21));
     }
 
     #[test]
     fn the_users_prices_win_and_other_servers_have_none() {
-        assert_eq!(cost("work/gpt-x", false, 1000, 400), Some(0.022));
-        assert_eq!(cost("lab/llama", false, 1000, 0), Some(0.0));
-        assert_eq!(cost("lab/gpt-x", false, 1000, 0), None);
-        assert_eq!(cost("openai/gpt-x", true, 1000, 0), None);
-        assert_eq!(cost("openai/mine", true, 1000, 0), Some(0.002));
+        assert_eq!(cost("work/gpt-x", None, 1000, 400), Some(0.022));
+        assert_eq!(cost("lab/llama", None, 1000, 0), Some(0.0));
+        assert_eq!(cost("lab/gpt-x", None, 1000, 0), None);
+        assert_eq!(cost("openai/gpt-x", Some("http://other/v1"), 1000, 0), None);
+        assert_eq!(
+            cost("openai/mine", Some("http://other/v1"), 1000, 0),
+            Some(0.002)
+        );
         for model in ["claude-cli/gpt-x", "groq/gpt-x", "openai/free", "nobody"] {
-            assert_eq!(cost(model, false, 1000, 0), None, "{model}");
+            assert_eq!(cost(model, None, 1000, 0), None, "{model}");
         }
+    }
+
+    #[test]
+    fn a_price_counts_for_every_id_of_the_same_model_on_the_same_server() {
+        let mut library = library();
+        let entry = json!({"input_price": 0.4, "output_price": 0.4});
+        let entry: Model = serde_json::from_value(entry).unwrap();
+        library.models.insert("lab/Qwen".into(), entry.clone());
+        library.models.insert("lemonade/Phi".into(), entry.clone());
+        library.models.insert("work/own".into(), entry);
+        let priced = |model: &str, url| library.price(&info(), model, url).is_some();
+        // The config has the address of the profile `lab`.
+        assert!(priced("lemonade/Qwen", Some("http://lab/v1")));
+        assert!(priced("lemonade/Qwen", Some("http://lab/v1/")));
+        assert!(priced("lab/Phi", Some("http://lab/v1")));
+        // Another server, another model, or an account of the provider.
+        assert!(!priced("lemonade/Qwen", Some("http://other/v1")));
+        assert!(!priced("lemonade/Qwen", None));
+        assert!(!priced("lemonade/Gemma", Some("http://lab/v1")));
+        assert!(!priced("openai/own", None));
+        assert!(!priced("claude-cli/Qwen", Some("http://lab/v1")));
+    }
+
+    #[test]
+    fn the_catalog_of_liter_llm_fills_gaps_of_the_metadata() {
+        let price = |model, url| Library::default().price(&ModelInfo::default(), model, url);
+        assert!(price("openai/gpt-4o", None).is_some());
+        assert!(price("openai/gpt-4o", Some("http://lab/v1")).is_none());
+        let shown = Model::known(&ModelInfo::default(), "openai", "gpt-4o");
+        assert!(shown.input_price.is_some() && shown.output_price.is_some());
     }
 }

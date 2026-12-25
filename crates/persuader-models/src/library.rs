@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::info::ModelInfo;
+use crate::price::catalog_rates;
 
 pub const LIBRARY_FILE: &str = "models.json";
 /// Runs the Claude Code CLI; the agent's own provider next to liter-llm's.
@@ -187,18 +188,21 @@ impl Model {
         let number = |entry: &serde_json::Map<String, Value>, key: &str| entry.get(key)?.as_u64();
         let id = format!("{provider}/{model}");
         let context_window = info.context_window(&id).map(|size| size as u64);
-        let Some(entry) = info.of_provider(provider, model) else {
-            return Self {
-                context_window,
-                ..Default::default()
-            };
-        };
-        let price = |key: &str| Some(round(entry.get(key)?.as_f64()? * TOKENS_PER_PRICE));
+        let entry = info.of_provider(provider, model);
+        let price = |key: &str| entry?.get(key)?.as_f64();
+        let mut prices = (
+            price("input_cost_per_token"),
+            price("output_cost_per_token"),
+        );
+        if prices == (None, None) {
+            prices = catalog_rates(&id).unzip();
+        }
+        let per_million = |price: f64| round(price * TOKENS_PER_PRICE);
         Self {
             context_window,
-            max_output_tokens: number(entry, "max_output_tokens"),
-            input_price: price("input_cost_per_token"),
-            output_price: price("output_cost_per_token"),
+            max_output_tokens: entry.and_then(|entry| number(entry, "max_output_tokens")),
+            input_price: prices.0.map(per_million),
+            output_price: prices.1.map(per_million),
         }
     }
 
