@@ -68,7 +68,8 @@ fewer tools to choose from and its search finds what belongs to its role:
             "postgres": { "command": "npx", "args": ["-y", "my-postgres-mcp"] },
         },
         "shared_mcp_servers": false,   // default true: also the servers all agents share
-        "shared_docs": false,          // default true: also the documents all agents share
+        "shared_docs": true,           // default true: also the documents all agents share
+        "knowledge": ["sql", "sap"],   // of these only docs/sql/ and docs/sap/; default: all
     },
 }
 ```
@@ -79,6 +80,8 @@ fewer tools to choose from and its search finds what belongs to its role:
 - Own documents live in `.persuader/team/<agent>/docs/` (project) and `team/<agent>/docs/` next to
   the user config (all projects). Add them with `/docs add [--global] --agent <name> <path>`, on the
   page "Team" of the desktop app, or copy them there. After renaming an agent, rename its folder too.
+- `knowledge` names [knowledge areas](knowledge.md#knowledge-areas), the subfolders of `docs/` in
+  which the agent finds shared documents.
 - `shared_docs` is about documents only: every agent can search the files of the repository, and
   memory notes belong to the whole team.
 

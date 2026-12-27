@@ -542,6 +542,7 @@ leaves out is as without a profile. In the desktop app the profiles are on the p
 - `prompt` is added to the system prompt; it does not replace it.
 - `approvals` has the form of the [section of the config](#approvals) and comes on top of it. `"*":
   "never"` with rules for single tools gives the profile only these tools.
+- `knowledge` names the [knowledge areas](#knowledge-areas) in which the profile finds your documents.
 - Only the mode `ask` makes sure that a profile edits nothing. The rules about `edit_file` and
   `write_file` do not cover edits the model writes in its answer.
 - The config of a project can add profiles and name the one to start with, but like everywhere it can
@@ -1101,6 +1102,28 @@ all. The semantic search (a minimal RAG) fills that gap with the local embedding
   `embeddings` feature) the search ranks by keywords, and excerpts are only added for close
   matches. PDF support is the `pdf` cargo feature (on by default).
 
+### Knowledge areas
+
+The subfolders of `docs/` are knowledge areas. `.persuader/docs/sap/` and `docs/sap/` next to the user
+config together are the area `sap`. An agent whose work needs only a part of the documents names its areas
+with `knowledge`, in an [agent profile](#agent-profiles) or for an agent of a [team](#own-servers-and-documents):
+
+```jsonc
+"profiles": {
+    "abap": { "prompt": "You develop in ABAP.", "knowledge": ["sap"] },
+    "sales": { "prompt": "You write offers.", "knowledge": ["sales", "legal"] }
+}
+```
+
+- `/docs add [--global] --area sap <path>` copies documents into an area and creates it if needed; you can also
+  copy them there yourself. `/docs` lists the areas, `/docs search --area sap <query>` searches only there.
+- With `knowledge` the agent gets neither excerpts nor search results from other areas, or from documents that
+  are directly in `docs/`. Without it everything is searched, with an empty list no shared document.
+- The code and documentation of the repository are always searched, as are a team agent's own documents.
+- When the lead of a team also has a profile with `knowledge`, it finds what is in the areas of both.
+- persuader says so when an area has no documents, for example because its name is misspelled.
+- Areas keep the search on topic. They do not protect documents: an agent can still read files with its tools.
+
 Settings: `"rag": false` turns the semantic search off, `"rag-context-tokens": 0` keeps the
 search as a tool only.
 
@@ -1135,7 +1158,7 @@ search as a tool only.
 | `/memory [query]`             | List the memory notes, or search them by meaning                    |
 | `/remember [--user] <text>`   | Save a memory note (project, or user with `--user`)                 |
 | `/forget <name>`              | Delete a memory note                                                |
-| `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents; `--agent <name>` for those of a team agent |
+| `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents; `--agent <name>` for those of a team agent, `--area <name>` for a [knowledge area](#knowledge-areas) |
 | `/board [next\|watch]`        | Show the [Kanban board](#kanban-boards) of `--board`; `next` lets the team do the next work item, `watch` all that become ready |
 | `/help`                       | List the commands                                                   |
 | `/exit`, `/quit`              | Leave (Ctrl-C and Ctrl-D also work)                                 |
@@ -1312,7 +1335,8 @@ fewer tools to choose from, and its search finds what belongs to its role:
             "postgres": { "command": "npx", "args": ["-y", "my-postgres-mcp"] },
         },
         "shared_mcp_servers": false,       // default true: also the servers all agents share
-        "shared_docs": false,              // default true: also the documents all agents share
+        "shared_docs": true,               // default true: also the documents all agents share
+        "knowledge": ["sql", "sap"],       // of these only the ones in docs/sql/ and docs/sap/; default: all
     },
 }
 ```
@@ -1327,6 +1351,8 @@ fewer tools to choose from, and its search finds what belongs to its role:
   config (all projects). Add them on the page "Team" of the desktop app, with
   `/docs add [--global] --agent <name> <path>`, or copy them there. After renaming an agent in the
   config, rename its folder as well.
+- `knowledge` names [knowledge areas](#knowledge-areas), the subfolders of `docs/` in which the agent finds
+  shared documents.
 - `shared_docs` is about documents only: every agent can search the files of the repository, and memory notes
   belong to the whole team.
 - The page "Team" of the desktop app draws the team: who leads it, and the prompt, model, MCP tools and

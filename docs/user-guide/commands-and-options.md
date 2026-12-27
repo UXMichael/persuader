@@ -58,7 +58,7 @@ These three need a terminal and are not offered to editors.
 | `/memory [query]` | List the memory notes, or search them by meaning |
 | `/remember [--user] <text>` | Save a memory note (project, or user with `--user`) |
 | `/forget <name>` | Delete a memory note |
-| `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents; `--agent <name>` for those of a team agent |
+| `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents; `--agent <name>` for those of a team agent, `--area <name>` for a [knowledge area](knowledge.md#knowledge-areas) |
 | `/skills` | List the skills of the project, your personal ones and those of extensions |
 | `/<skill> [arguments]` | Use a skill |
 

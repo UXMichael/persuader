@@ -544,6 +544,7 @@ async fn agents_have_servers_and_documents_of_their_own() {
         fs::write(path, text).unwrap();
     };
     write(".persuader/docs/shared.md", "Invoice rules for everyone.");
+    write(".persuader/docs/ops/run.md", "Invoice service.");
     write(".persuader/team/dba/docs/tables.md", "Invoice tables.");
     write("user/team/writer/docs/style.md", "Invoice wording.");
 
@@ -573,7 +574,7 @@ async fn agents_have_servers_and_documents_of_their_own() {
                 "shared_mcp_servers": false,
                 "shared_docs": false,
             },
-            "ops": {"prompt": "Operations.", "mcp_servers": {"db": server}},
+            "ops": {"prompt": "Operations.", "mcp_servers": {"db": server}, "knowledge": ["ops", "x"]},
             "writer": {"prompt": "Texts."},
         },
     }))
@@ -613,6 +614,7 @@ async fn agents_have_servers_and_documents_of_their_own() {
     let notices = lead.take_notices().join("\n");
     assert!(notices.contains("`wiki` of a team agent was not started"), "{notices}");
     assert!(notices.contains("MCP server `gone` unavailable"), "{notices}");
+    assert!(notices.contains("`x` of the agent `ops` has no documents"), "{notices}");
     assert!(lead.team_prompt.contains("- dba: Databases. (has the tools of db)"));
 
     let team = lead.tools.team.as_ref().unwrap().team().unwrap();
@@ -656,17 +658,29 @@ async fn agents_have_servers_and_documents_of_their_own() {
         paths.sort();
         paths
     };
-    assert_eq!(found(&lead), [".persuader/docs/shared.md"]);
+    let run = ".persuader/docs/ops/run.md";
+    assert_eq!(found(&lead), [run, ".persuader/docs/shared.md"]);
+    assert_eq!(found(&member(1)), [run]);
     assert_eq!(found(&member(0)), [".persuader/team/dba/docs/tables.md"]);
-    assert_eq!(found(&member(2)), [".persuader/docs/shared.md", "team/writer/docs/style.md"]);
+    assert_eq!(
+        found(&member(2)),
+        [
+            run,
+            ".persuader/docs/shared.md",
+            "team/writer/docs/style.md"
+        ]
+    );
 
     let shown = overview(&config, &lead);
     assert_eq!(shown["running"], true);
-    assert_eq!(shown["sharedDocuments"], 1);
+    assert_eq!(shown["sharedDocuments"], 2);
+    assert_eq!(shown["areas"], json!([{"name": "ops", "documents": 1}]));
     let agents = shown["agents"].as_array().unwrap();
     assert_eq!(agents[0]["name"], DEFAULT_LEAD_NAME);
     assert_eq!(agents[0]["lead"], true);
     assert_eq!(agents[0]["prompt"], "Lead.");
+    assert_eq!(agents[0]["knowledge"], Value::Null);
+    assert_eq!(agents[2]["knowledge"], json!(["ops", "x"]));
     assert_eq!(names(&agents[0]), [entry("wiki", false, true)]);
     // The own `wiki` was not started, the shared one is off.
     assert_eq!(

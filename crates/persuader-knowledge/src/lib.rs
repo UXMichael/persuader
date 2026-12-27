@@ -231,23 +231,31 @@ impl Collection {
     }
 
     /// The `limit` passages most similar to `vector` and the `limit` that best match `words`
-    /// (lowercase, only letters and digits), without order.
-    pub fn search(&self, vector: &[f32], words: &[String], limit: usize) -> Result<Vec<Found>> {
-        if limit == 0 {
+    /// (lowercase, only letters and digits), without order. With `within` only in files whose
+    /// path begins with one of these texts.
+    pub fn search(
+        &self,
+        vector: &[f32],
+        words: &[String],
+        limit: usize,
+        within: Option<&[String]>,
+    ) -> Result<Vec<Found>> {
+        if limit == 0 || within.is_some_and(<[String]>::is_empty) {
             return Ok(Vec::new());
         }
+        let condition = condition(within);
         let (vector, words) = (vector.to_vec(), words.to_vec());
         let this = self.clone();
         self.run(async move {
             let Some(table) = this.open().await? else {
                 return Ok(Vec::new());
             };
-            let matches = matches(&table, &words).await?;
+            let matches = matches(&table, &words, &condition).await?;
             let batches: Vec<RecordBatch> = table
                 .query()
                 .nearest_to(vector.as_slice())?
                 .distance_type(DistanceType::Cosine)
-                .only_if("text != ''")
+                .only_if(&condition)
                 .select(Select::columns(&COLUMNS))
                 .limit(limit)
                 .execute()
@@ -551,8 +559,21 @@ async fn is_indexed(table: &Table) -> Result<bool> {
     Ok(!table.list_indices().await?.is_empty())
 }
 
-/// [`Found::words`] of the passages that contain any of `words`, by id.
-async fn matches(table: &Table, words: &[String]) -> Result<HashMap<String, f32>> {
+/// What a passage must meet to be found: a file without text has an empty one.
+fn condition(within: Option<&[String]>) -> String {
+    let text = "text != ''";
+    let Some(within) = within else {
+        return text.to_string();
+    };
+    let paths: Vec<String> = within
+        .iter()
+        .map(|start| format!("starts_with(path, {})", quoted(start)))
+        .collect();
+    format!("{text} AND ({})", paths.join(" OR "))
+}
+
+/// [`Found::words`] of the passages that meet `condition` and contain any of `words`, by id.
+async fn matches(table: &Table, words: &[String], condition: &str) -> Result<HashMap<String, f32>> {
     let mut matches: HashMap<String, f32> = HashMap::new();
     if !is_indexed(table).await? {
         return Ok(matches);
@@ -561,6 +582,7 @@ async fn matches(table: &Table, words: &[String]) -> Result<HashMap<String, f32>
         let batches: Vec<RecordBatch> = table
             .query()
             .full_text_search(FullTextSearchQuery::new(word.clone()))
+            .only_if(condition)
             .select(Select::columns(&["id", "_score"]))
             .limit(PASSAGES_PER_WORD)
             .execute()
@@ -785,13 +807,43 @@ mod tests {
     }
 
     fn nearest(collection: &Collection, vector: &[f32], limit: usize) -> Vec<Found> {
-        let mut found = collection.search(vector, &[], limit).unwrap();
+        let mut found = collection.search(vector, &[], limit, None).unwrap();
         found.sort_by(|a, b| b.similarity.total_cmp(&a.similarity));
         found
     }
 
     fn texts(found: &[Found]) -> Vec<&str> {
         found.iter().map(|hit| hit.passage.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_search_can_be_limited_to_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let docs = Collection::new(temp.path().join("db"), "docs", "m").unwrap();
+        let mut files = Files::default();
+        files.set("docs/bob's_%/x.md", 1, &["ab", "bbb"]);
+        files.set("docs/bob's_%2/x.md", 1, &["aaa"]);
+        files.set("docs/other/x.md", 1, &["aaa invoice", "a"]);
+        files.sync(&docs).unwrap();
+        let words = ["invoice".to_string()];
+        let within = |within: &[&str], limit| {
+            let within: Vec<String> = within.iter().map(|path| path.to_string()).collect();
+            let found = docs.search(&[1.0, 0.0], &words, limit, Some(&within));
+            let mut found: Vec<String> = found
+                .unwrap()
+                .into_iter()
+                .map(|hit| hit.passage.text)
+                .collect();
+            found.sort();
+            found
+        };
+        // The better ones elsewhere take no place, neither by meaning nor by words.
+        assert_eq!(within(&["docs/bob's_%/"], 1), ["ab"]);
+        assert_eq!(within(&["docs/bob's_%/"], 9), ["ab", "bbb"]);
+        let both = within(&["docs/bob's_%/", "docs/other/"], 9);
+        assert_eq!(both, ["a", "aaa invoice", "ab", "bbb"]);
+        assert!(within(&["docs/none/"], 9).is_empty());
+        assert!(within(&[], 9).is_empty());
     }
 
     #[test]
@@ -912,7 +964,7 @@ mod tests {
         files.sync(&docs).unwrap();
         let search = |words: &[&str]| {
             let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-            let mut found = docs.search(&[1.0, 0.0], &words, 2).unwrap();
+            let mut found = docs.search(&[1.0, 0.0], &words, 2, None).unwrap();
             found.sort_by(|a, b| b.words.total_cmp(&a.words));
             found
         };
@@ -992,7 +1044,7 @@ mod tests {
         for entry in fs::read_dir(data).unwrap() {
             fs::write(entry.unwrap().path(), "damaged").unwrap();
         }
-        let error = format!("{:#}", docs.search(&[1.0, 0.0], &[], 5).unwrap_err());
+        let error = format!("{:#}", docs.search(&[1.0, 0.0], &[], 5, None).unwrap_err());
         assert!(error.contains(&*temp.path().to_string_lossy()), "{error}");
     }
 

@@ -144,6 +144,8 @@
     //             "mcp_servers": { "sonar": { "command": "sonar-mcp" } },
     //             "shared_mcp_servers": false,
     //             "shared_docs": true,
+    //             // Of the shared documents only those in docs/reviews/:
+    //             "knowledge": ["reviews"],
     //         },
     //     },
     // },

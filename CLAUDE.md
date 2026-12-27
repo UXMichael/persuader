@@ -124,6 +124,7 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       scores for notes, documents and code
                       skills.rs: Claude's skills in persuader projects (`project_dirs`): index in the
                       system prompt, `skill` tool, `/<skill>`; never runs anything from a skill
+                      areas.rs: knowledge areas (subfolders of docs/), which `knowledge` of a profile or team agent names
                       rag.rs: semantic search (minimal RAG) over code definitions, repo docs and
                       documents (.persuader/docs/, user docs/; `/docs`); per-turn excerpts and
                       repo map boost, `semantic_search` tool; documents in LanceDB (`knowledge/` in the

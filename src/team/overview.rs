@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::{Resources, Team, TeamConfig, description};
 use crate::coders::Coder;
+use crate::context::areas::{self, Areas};
 use crate::context::rag::{Document, RagIndex, Source};
 use crate::tools::ToolServer;
 use crate::utils::model_path;
@@ -54,6 +55,7 @@ pub fn overview(config: &TeamConfig, lead: &Coder) -> Value {
         "name": config.name,
         "running": running.is_some(),
         "sharedDocuments": shared,
+        "areas": lead.rag.as_ref().map(areas),
         "agents": agents,
     })
 }
@@ -113,15 +115,25 @@ fn agent(
     about["mcpServers"] = json!(servers);
     about["sharedMcpServers"] = json!(resources.shared_mcp_servers);
     about["sharedDocs"] = json!(resources.shared_docs);
+    // `null` for all areas.
+    about["knowledge"] = json!(resources.knowledge.names());
     about["documents"] = json!(lead.rag.as_ref().map(|rag| documents(rag, id)));
     about
 }
 
 fn documents(rag: &Arc<RagIndex>, id: &str) -> Vec<Value> {
-    rag.for_agent(id, false)
+    rag.for_agent(id, Areas::none())
         .documents()
         .iter()
         .map(document)
+        .collect()
+}
+
+/// The knowledge areas of the shared documents as clients get them.
+pub fn areas(rag: &Arc<RagIndex>) -> Vec<Value> {
+    let areas = rag.areas().into_iter();
+    areas
+        .map(|(name, count)| json!({"name": name, "documents": count}))
         .collect()
 }
 
@@ -134,6 +146,7 @@ pub fn document(document: &Document) -> Value {
     json!({
         "scope": scope,
         "name": document.name,
+        "area": areas::area_of(&document.name),
         "path": model_path(&document.path),
         "bytes": document.bytes,
     })

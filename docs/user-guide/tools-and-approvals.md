@@ -97,6 +97,8 @@ leaves out is as without a profile. In the desktop app the profiles are on the p
 - `prompt` is added to the system prompt; it does not replace it.
 - `approvals` has the form of the section above and comes on top of it. `"*": "never"` with rules for
   single tools gives the profile only these tools.
+- `knowledge` names the [knowledge areas](knowledge.md#knowledge-areas) in which the profile finds your
+  documents.
 - Only the mode `ask` makes sure that a profile edits nothing. The rules about `edit_file` and
   `write_file` do not cover edits the model writes in its answer.
 - A project config can add profiles and name the one to start with, but like everywhere it can only

@@ -15,7 +15,8 @@
 //! }
 //! ```
 //!
-//! A profile bundles a model, a chat mode, instructions and rules about tools.
+//! A profile bundles a model, a chat mode, instructions, rules about tools and the
+//! areas of the documents that belong to its work (`knowledge`).
 //! The user picks one for a chat (`/profile`, the ACP option `profile`), and
 //! what it leaves out is as without a profile. The model can ask a profile with
 //! `subagent` through the tool `team_ask` (see [`crate::team`]).
@@ -32,6 +33,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::coders::Coder;
+use crate::context::areas::Areas;
 use crate::llm::models::ModelSettings;
 use crate::tools::approvals::Approvals;
 
@@ -66,6 +68,7 @@ struct Entry {
     mode: Option<Mode>,
     approvals: Option<Value>,
     subagent: Option<bool>,
+    knowledge: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -79,6 +82,8 @@ pub struct Profile {
     approvals: Vec<(Value, bool)>,
     /// Whether the model can ask this profile.
     pub subagent: bool,
+    /// The knowledge areas in which it finds the shared documents.
+    pub knowledge: Areas,
     /// The user has it in their own config, unlike one that only a project has.
     pub own: bool,
 }
@@ -136,6 +141,9 @@ impl Profiles {
             profile.prompt = set(entry.prompt).unwrap_or(std::mem::take(&mut profile.prompt));
             profile.model = set(entry.model).or(profile.model.take());
             profile.mode = entry.mode.or(profile.mode);
+            if let Some(areas) = entry.knowledge {
+                profile.knowledge = Areas::new(areas, &format!("profiles.{name}.knowledge"))?;
+            }
             match entry.subagent {
                 // It would let the model use what the profile allows.
                 Some(true) if profile.own && !trusted && !profile.subagent => {
@@ -256,7 +264,26 @@ pub fn setup(coder: &mut Coder, all: &Arc<Profiles>, base: &Base<'_>) -> Result<
         base_rules: Arc::clone(base.rules),
     };
     coder.profile_prompt = prompt_of(coder.profiles.profile());
+    apply_knowledge(coder);
     Ok(())
+}
+
+/// Lets the semantic search of `coder` find the documents in the areas of its profile. Call it
+/// when either has changed.
+pub fn apply_knowledge(coder: &mut Coder) {
+    let Some(rag) = &coder.rag else {
+        return;
+    };
+    let areas = coder
+        .profiles
+        .profile()
+        .map(|it| it.knowledge.clone())
+        .unwrap_or_default();
+    coder.rag = Some(rag.with_profile(&areas));
+    if let Some(name) = coder.profiles.name() {
+        let whose = format!("the profile `{name}`");
+        crate::team::warn_missing_areas(coder, &areas, &whose);
+    }
 }
 
 fn prompt_of(profile: Option<&Profile>) -> String {
@@ -310,6 +337,7 @@ pub fn choose(coder: &mut Coder, name: &str) -> Result<()> {
     coder.profile_prompt = prompt;
     coder.tools.approvals = rules;
     coder.profiles.name = name;
+    apply_knowledge(coder);
     Ok(())
 }
 
@@ -402,6 +430,47 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_searches_its_areas() {
+        use crate::context::rag::{Filter, RagIndex};
+        let temp = tempfile::tempdir().unwrap();
+        for path in ["docs/sap/a.md", "docs/sales/b.md", "docs/c.md"] {
+            let path = temp.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "Invoice.").unwrap();
+        }
+        let mut all = profiles(&[
+            (
+                json!({"sap": {"knowledge": ["sales"]}, "lost": {"knowledge": ["legal"]}, "any": {}}),
+                true,
+            ),
+            (json!({"sap": {"knowledge": ["sap"]}}), false),
+        ]);
+        all.start_with(&[("sap".to_string(), true)]).unwrap();
+        let mut coder = started(all, json!({}));
+        let docs = Some(temp.path().join("docs"));
+        let index = RagIndex::new(temp.path().to_path_buf(), docs, None, None);
+        coder.rag = Some(Arc::new(index));
+        apply_knowledge(&mut coder);
+        let found = |coder: &Coder| {
+            let rag = coder.rag.as_ref().unwrap();
+            rag.search("invoice", Filter::Docs, 9).hits.len()
+        };
+        assert_eq!(found(&coder), 1);
+        assert!(coder.notices.is_empty(), "{:?}", coder.notices);
+        choose(&mut coder, "any").unwrap();
+        assert_eq!(found(&coder), 3);
+        choose(&mut coder, "lost").unwrap();
+        assert_eq!(found(&coder), 0);
+        assert!(
+            coder.notices[0].contains("`legal` of the profile `lost`"),
+            "{:?}",
+            coder.notices
+        );
+        choose(&mut coder, NONE).unwrap();
+        assert_eq!(found(&coder), 3);
+    }
+
+    #[test]
     fn a_project_extends_profiles_but_cannot_loosen_them() {
         let mut all = profiles(&[(
             json!({"own": {"prompt": "Mine.", "model": "opus", "approvals": {"tools": {"edit_file": "always"}}}}),
@@ -479,6 +548,7 @@ mod tests {
             json!({"none": {}}),
             json!({"a": {"mode": "chat"}}),
             json!({"a": {"promt": "x"}}),
+            json!({"a": {"knowledge": ["../x"]}}),
             json!({"a": {"approvals": {"tools": {"run_command": "always"}}}}),
         ] {
             assert!(Profiles::default().add(&section, true).is_err(), "{section}");
