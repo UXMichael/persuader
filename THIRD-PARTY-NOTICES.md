@@ -1,7 +1,18 @@
 # Third-party notices
 
 persuader is licensed under the [Apache License, Version 2.0](LICENSE). It contains code and text
-adapted from the project below, which stays under its own license.
+adapted from the projects below, which stay under their own licenses.
+
+## aider
+
+- Source: <https://github.com/aider-AI/aider>
+- License: Apache License, Version 2.0, the same text as in [LICENSE](LICENSE). aider has no `NOTICE` file.
+- Used in: persuader is a Rust port of aider. Most of the prompts in `src/prompts/` and `src/prompts/examples/`
+  for the edit formats, ask and architect mode, files in the chat, shell commands, commit messages and summaries
+  are taken from aider, many of them word for word. They are compiled into the program.
+- Changes: aider's Python code was rewritten in Rust. The prompts were moved from Python strings into text files,
+  and some of them were shortened, extended or reworded. The prompts for tools, memory, skills, teams and boards
+  are persuader's own.
 
 ## ABAP remote filesystem
 
