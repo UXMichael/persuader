@@ -8,22 +8,11 @@
 //! `~/.persuader/models` (`PERSUADER_STATE_DIR`). Without the `embeddings`
 //! cargo feature, or when the model cannot be loaded (offline, unknown
 //! name), the search falls back to keyword matching.
-//!
-//! Vectors are cached per memory directory in [`CACHE_FILE`], keyed by note
-//! name and a hash of its text, together with the model id: a changed note is
-//! embedded again, a different model rebuilds the cache. A few hundred notes
-//! need no vector database; a linear cosine scan takes microseconds.
 
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::fs;
-use std::path::Path;
 #[cfg(feature = "embeddings")]
 use std::path::PathBuf;
 
-/// Vector cache in each memory directory (ignored by Git, see [`save_cache`]).
-pub const CACHE_FILE: &str = ".embeddings.json";
 /// Default model: multilingual (German and English notes), quantized, about
 /// 120 MB.
 pub const DEFAULT_MODEL: &str = "ParaphraseMLMiniLML12V2Q";
@@ -34,6 +23,14 @@ pub trait Embedder: Send + Sync {
     /// Identifies model and version; stored with cached vectors.
     fn id(&self) -> &str;
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>>;
+}
+
+/// The vector of a single text.
+pub fn embed_one(embedder: &dyn Embedder, text: &str) -> Result<Vec<f32>> {
+    embedder
+        .embed(&[text.to_string()])?
+        .pop()
+        .context("the embedding model returned no vector")
 }
 
 pub use persuader_config::state_dir;
@@ -118,13 +115,8 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     dot / (norm_a.sqrt() * norm_b.sqrt())
 }
 
-/// Stable 64-bit FNV-1a hash of a note's text (the std hasher may change
-/// between Rust versions, which would invalidate every cache).
-pub fn text_hash(text: &str) -> String {
-    format!("{:016x}", hash64(text))
-}
-
-/// The FNV-1a hash behind [`text_hash`].
+/// Stable 64-bit FNV-1a hash (the std hasher may change between Rust versions,
+/// which would invalidate every cache and the names of the databases).
 pub fn hash64(text: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.bytes() {
@@ -132,56 +124,6 @@ pub fn hash64(text: &str) -> u64 {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash
-}
-
-/// Cached vectors of one memory directory: note name -> (hash, vector).
-pub type Cache = HashMap<String, (String, Vec<f32>)>;
-
-/// Loads the cache of `dir`; empty when missing, unreadable or made with
-/// another model.
-pub fn load_cache(dir: &Path, model_id: &str) -> Cache {
-    let Ok(text) = fs::read_to_string(dir.join(CACHE_FILE)) else {
-        return Cache::new();
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        return Cache::new();
-    };
-    if value["model"].as_str() != Some(model_id) {
-        return Cache::new();
-    }
-    let Some(notes) = value["notes"].as_object() else {
-        return Cache::new();
-    };
-    notes
-        .iter()
-        .filter_map(|(name, entry)| {
-            let hash = entry["hash"].as_str()?.to_string();
-            let vector = entry["vector"]
-                .as_array()?
-                .iter()
-                .map(|x| x.as_f64().map(|x| x as f32))
-                .collect::<Option<Vec<f32>>>()?;
-            Some((name.clone(), (hash, vector)))
-        })
-        .collect()
-}
-
-/// Writes the cache of `dir`, plus a `.gitignore` for it: vectors are derived
-/// data and differ per model, while the notes may be committed.
-pub fn save_cache(dir: &Path, model_id: &str, cache: &Cache) -> Result<()> {
-    let notes: serde_json::Map<String, Value> = cache
-        .iter()
-        .map(|(name, (hash, vector))| (name.clone(), json!({"hash": hash, "vector": vector})))
-        .collect();
-    let text = json!({"model": model_id, "notes": notes}).to_string();
-    fs::write(dir.join(CACHE_FILE), text)
-        .with_context(|| format!("could not write {}", dir.join(CACHE_FILE).display()))?;
-    let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
-        fs::write(&ignore, format!("{CACHE_FILE}\n"))
-            .with_context(|| format!("could not write {}", ignore.display()))?;
-    }
-    Ok(())
 }
 
 /// Lowercase words of at least two characters.
@@ -220,22 +162,8 @@ mod tests {
         assert_eq!(cosine(&[1.0, 0.0], &[0.0, 1.0]), 0.0);
         assert_eq!(cosine(&[1.0], &[1.0, 2.0]), 0.0);
         assert_eq!(cosine(&[0.0, 0.0], &[1.0, 2.0]), 0.0);
-        assert_eq!(text_hash(""), "cbf29ce484222325");
-        assert_ne!(text_hash("a"), text_hash("b"));
-    }
-
-    #[test]
-    fn caches_round_trip_and_are_dropped_for_another_model() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut cache = Cache::new();
-        cache.insert("style".into(), ("abc".into(), vec![0.5, -1.0]));
-        save_cache(temp.path(), "model-a", &cache).unwrap();
-        assert_eq!(load_cache(temp.path(), "model-a"), cache);
-        assert!(load_cache(temp.path(), "model-b").is_empty());
-        assert_eq!(
-            fs::read_to_string(temp.path().join(".gitignore")).unwrap(),
-            ".embeddings.json\n"
-        );
+        assert_eq!(hash64(""), 0xcbf2_9ce4_8422_2325);
+        assert_ne!(hash64("a"), hash64("b"));
     }
 
     #[test]

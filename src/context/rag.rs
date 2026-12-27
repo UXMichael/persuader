@@ -555,11 +555,7 @@ impl RagIndex {
         let Some(embedder) = self.embedder.as_ref().filter(|_| !query.trim().is_empty()) else {
             return Ok(None);
         };
-        let vector = embedder
-            .embed(&[query.to_string()])?
-            .pop()
-            .context("the embedding model returned no vector")?;
-        Ok(Some(vector))
+        embeddings::embed_one(embedder.as_ref(), query).map(Some)
     }
 
     #[cfg(not(feature = "lancedb"))]

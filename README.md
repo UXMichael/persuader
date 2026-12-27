@@ -894,8 +894,12 @@ Unit tests go into `#[cfg(test)] mod tests` in the same file; filesystem tests u
   multilingual and about 120 MB to download. `"memory-embedding-model"` takes any fastembed text model name,
   for example `AllMiniLML6V2` (English, 90 MB) or `BGESmallENV15Q`; `none` ranks by keywords. The
   search also falls back to keywords when the model cannot be loaded (offline) and says so.
-- Vectors are cached in `.embeddings.json` in each memory directory (with a `.gitignore`, so it is
-  not committed); only new or changed notes are embedded again, another model rebuilds the cache.
+- The vectors are kept in embedded [LanceDB](https://lancedb.com) databases in
+  `~/.persuader/knowledge/`, one for your notes and one per project, not in the memory directories. Only
+  new or changed notes are embedded again. The notes stay the original: you can delete the databases at
+  any time, and the next search builds them again. The text of a deleted note leaves them with the
+  next search, and the disk when a note changes more than an hour later. The `.embeddings.json` of older
+  versions is deleted with the next search.
 - Building without the default `embeddings` cargo feature (`cargo build --no-default-features
   --features lang-rust,...`) leaves out ONNX Runtime; the search then always uses keywords.
 
@@ -1088,7 +1092,7 @@ all. The semantic search (a minimal RAG) fills that gap with the local embedding
   search builds it again. The text of a deleted document leaves the search at once, but stays on
   the disk until a document changes more than an hour later.
 - Building without the default `lancedb` cargo feature makes the program much smaller and the build
-  faster. Documents are then read again after every start.
+  faster. Documents are then read again after every start, and memory notes are embedded again.
 - Without an embedding model (`"memory-embedding-model": "none"`, offline, or a build without the
   `embeddings` feature) the search ranks by keywords, and excerpts are only added for close
   matches. PDF support is the `pdf` cargo feature (on by default).

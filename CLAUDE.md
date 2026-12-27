@@ -27,8 +27,8 @@ code and documents semantically (RAG) and has a team mode with several agents, w
   i.e. `~/.cargo/registry/src/*/liter-llm-<version>/schemas/providers.json` for the version in
   `Cargo.lock` (online: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json). Check it before claiming a
   provider is (un)supported; don't add per-provider options that liter-llm already handles.
-- Cargo features: `lancedb` (documents in a database, crate `persuader-knowledge`; takes about 10 minutes to
-  build from scratch, without it `src/context/rag.rs` keeps them in memory; test both), `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
+- Cargo features: `lancedb` (documents and memory notes in a database, crate `persuader-knowledge`; takes about 10 minutes to
+  build from scratch, without it `src/context/rag.rs` and `memory.rs` keep them in memory; test both), `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
   it both rank by keywords), `pdf` (PDF documents in the search) and `lang-*` (tree-sitter grammars
   for the repo map). All are on by default.
 - The author develops on Windows (RustRover) and runs local models (LM Studio, Lemonade). Keep paths
@@ -117,8 +117,9 @@ src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, 
 src/context/          OffloadStore: large tool output offloaded to files (mod.rs); trim.rs drops
                       <think> and old edit blocks before history.rs summarizes the history;
                       memory.rs: notes across sessions (.persuader/memory/, user memory/);
-                      embeddings.rs: fastembed model (feature `embeddings`, default on) + vector
-                      cache for memory_search; unit tests use a fake `Embedder`, never the model
+                      their vectors in LanceDB (`knowledge/` in the state dir)
+                      embeddings.rs: fastembed model (feature `embeddings`, default on); unit tests use
+                      a fake `Embedder`, never the model
                       skills.rs: Claude's skills in persuader projects (`project_dirs`): index in the
                       system prompt, `skill` tool, `/<skill>`; never runs anything from a skill
                       rag.rs: semantic search (minimal RAG) over code definitions, repo docs and

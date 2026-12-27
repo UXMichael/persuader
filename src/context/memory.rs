@@ -24,12 +24,21 @@
 //! across languages), `memory_search` ranks them by the similarity of local
 //! embeddings ([`crate::context::embeddings`]), or by keywords when no
 //! embedding model is available.
+//!
+//! The vectors are in the knowledge database (`persuader-knowledge`, cargo
+//! feature `lancedb`) in the state directory, one for each memory directory.
+//! The files stay the original: the database follows them before each search
+//! and can be deleted at any time. Without it the vectors are kept in memory,
+//! so the notes are embedded once per session.
 
 use crate::context::embeddings::{self, Embedder};
 use anyhow::{Context, Result, anyhow, bail};
+#[cfg(feature = "lancedb")]
+use persuader_knowledge::{Collection, Passage, Reader, Source, Stamp};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Built-in tool that reads a note.
 pub const READ_TOOL: &str = "memory_read";
@@ -48,6 +57,8 @@ const MAX_INDEX_ENTRIES: usize = 200;
 const MAX_DESCRIPTION_CHARS: usize = 150;
 /// Longest note body, in characters; notes are meant to be short.
 const MAX_BODY_CHARS: usize = 8_000;
+/// Vectors that versions before 0.13 kept in each memory directory.
+const OLD_CACHE_FILE: &str = ".embeddings.json";
 
 /// Where a note is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,8 +107,20 @@ pub struct SearchResult {
     pub hits: Vec<SearchHit>,
     /// Ranked by embeddings (false: by keywords).
     pub semantic: bool,
-    /// Why the embedding search was not used, if it failed.
+    /// Why the embedding search or the database was not used, if it failed.
     pub warning: Option<String>,
+}
+
+impl SearchResult {
+    /// What to tell the user or the model about [`Self::warning`].
+    pub fn notice(&self) -> Option<String> {
+        let warning = self.warning.as_ref()?;
+        Some(if self.semantic {
+            format!("Memory search works without its database: {warning}")
+        } else {
+            format!("Embedding search unavailable, ranked by keywords: {warning}")
+        })
+    }
 }
 
 /// The project and user memory directories. A directory is created when the
@@ -107,6 +130,14 @@ pub struct MemoryStore {
     project: Option<PathBuf>,
     user: Option<PathBuf>,
     embedder: Option<Arc<dyn Embedder>>,
+    /// Contains one database for each memory directory; `None` keeps the
+    /// vectors in memory.
+    #[cfg(feature = "lancedb")]
+    databases: Option<PathBuf>,
+    /// Vectors by hash of the embedded text, used without a database. Locked
+    /// during a search, so that agents that search at the same time do not
+    /// embed the same notes.
+    vectors: Arc<Mutex<HashMap<u64, Vec<f32>>>>,
 }
 
 impl std::fmt::Debug for MemoryStore {
@@ -127,8 +158,15 @@ impl MemoryStore {
         Self {
             project,
             user,
-            embedder: None,
+            ..Self::default()
         }
+    }
+
+    /// Keeps the vectors of the notes in databases in `dir`.
+    #[cfg(feature = "lancedb")]
+    pub fn with_databases(mut self, dir: PathBuf) -> Self {
+        self.databases = Some(dir);
+        self
     }
 
     /// Ranks [`Self::search`] results with `embedder` instead of keywords.
@@ -148,10 +186,15 @@ impl MemoryStore {
         let user = crate::cli::config::default_config_path()
             .ok()
             .and_then(|config| config.parent().map(|dir| dir.join("memory")));
-        Self::new(
+        let store = Self::new(
             Some(persuader_config::project_path(root, PROJECT_DIR)),
             user,
-        )
+        );
+        #[cfg(feature = "lancedb")]
+        if let Some(dir) = embeddings::state_dir() {
+            return store.with_databases(dir.join("knowledge"));
+        }
+        store
     }
 
     fn dir(&self, scope: Scope) -> Option<&Path> {
@@ -291,27 +334,27 @@ impl MemoryStore {
     /// The `limit` notes that best match `query`. Blocking: the first call
     /// loads the embedding model, new or changed notes are embedded.
     pub fn search(&self, query: &str, limit: usize) -> SearchResult {
-        let notes = self.notes();
-        if notes.is_empty() || query.trim().is_empty() {
+        if query.trim().is_empty() {
             return SearchResult::default();
         }
-        let texts: Vec<String> = notes.iter().map(note_text).collect();
+        let notes = self.notes();
         let mut warning = None;
-        if let Some(embedder) = &self.embedder {
-            match self.semantic_scores(embedder.as_ref(), query, &notes, &texts) {
-                Ok(scores) => {
+        if let Some(embedder) = self.embedder.as_deref() {
+            match self.semantic_scores(embedder, query, &notes) {
+                Ok((scores, no_database)) => {
+                    self.remove_old_caches();
                     return SearchResult {
                         hits: rank(notes, scores, limit, f32::MIN),
                         semantic: true,
-                        warning: None,
+                        warning: no_database.map(|error| format!("{error:#}")),
                     };
                 }
                 Err(error) => warning = Some(format!("{error:#}")),
             }
         }
-        let scores = texts
+        let scores = notes
             .iter()
-            .map(|text| embeddings::keyword_score(query, text))
+            .map(|note| embeddings::keyword_score(query, &note_text(note)))
             .collect();
         SearchResult {
             hits: rank(notes, scores, limit, 0.0),
@@ -320,84 +363,134 @@ impl MemoryStore {
         }
     }
 
-    /// Cosine similarity of every note to `query`, using and updating the
-    /// vector caches of the memory directories.
+    /// Cosine similarity of every note to `query`, and why the database could
+    /// not be used if it failed.
     fn semantic_scores(
         &self,
         embedder: &dyn Embedder,
         query: &str,
         notes: &[Note],
-        texts: &[String],
-    ) -> Result<Vec<f32>> {
-        let model = embedder.id().to_string();
-        let mut caches: Vec<(Scope, embeddings::Cache)> = [Scope::Project, Scope::User]
-            .into_iter()
-            .map(|scope| {
-                let cache = self
-                    .dir(scope)
-                    .map(|dir| embeddings::load_cache(dir, &model))
-                    .unwrap_or_default();
-                (scope, cache)
-            })
-            .collect();
-        let hashes: Vec<String> = texts
-            .iter()
-            .map(|text| embeddings::text_hash(text))
-            .collect();
-        let cached = |caches: &[(Scope, embeddings::Cache)], index: usize| {
-            let note = &notes[index];
-            caches
-                .iter()
-                .find(|(scope, _)| *scope == note.scope)
-                .and_then(|(_, cache)| cache.get(&note.name))
-                .filter(|(hash, _)| *hash == hashes[index])
-                .map(|(_, vector)| vector.clone())
+    ) -> Result<(Vec<f32>, Option<anyhow::Error>)> {
+        let mut vectors = self.vectors.lock().unwrap_or_else(|p| p.into_inner());
+        // Loads no model when there is nothing to find.
+        let query = if notes.is_empty() {
+            Vec::new()
+        } else {
+            embeddings::embed_one(embedder, query)?
         };
-        let missing: Vec<usize> = (0..notes.len())
-            .filter(|index| cached(&caches, *index).is_none())
-            .collect();
-        let mut batch: Vec<String> = missing.iter().map(|index| texts[*index].clone()).collect();
-        batch.push(query.to_string());
-        let mut vectors = embedder.embed(&batch)?;
-        let query_vector = vectors
-            .pop()
-            .context("the embedding model returned no vector")?;
-        if vectors.len() != missing.len() {
-            bail!(
-                "the embedding model returned {} vectors for {} texts",
-                vectors.len(),
-                missing.len()
-            );
-        }
-        let mut fresh: Vec<Option<Vec<f32>>> = vec![None; notes.len()];
-        for (index, vector) in missing.iter().zip(vectors) {
-            fresh[*index] = Some(vector);
-        }
+        let no_database = match self.database_scores(embedder, &query, notes) {
+            Ok(Some(scores)) => return Ok((scores, None)),
+            Ok(None) => None,
+            Err(error) => Some(error),
+        };
+        let mut current = HashMap::new();
         let mut scores = Vec::with_capacity(notes.len());
-        let mut current: Vec<(Scope, embeddings::Cache)> = caches
-            .iter()
-            .map(|(scope, _)| (*scope, embeddings::Cache::new()))
-            .collect();
-        for (index, note) in notes.iter().enumerate() {
-            let vector = match fresh[index].take() {
+        for note in notes {
+            let text = note_text(note);
+            let hash = embeddings::hash64(&text);
+            let vector = match vectors.remove(&hash).or_else(|| current.remove(&hash)) {
                 Some(vector) => vector,
-                None => cached(&caches, index).unwrap_or_default(),
+                None => embeddings::embed_one(embedder, &text)?,
             };
-            scores.push(embeddings::cosine(&query_vector, &vector));
-            if let Some((_, cache)) = current.iter_mut().find(|(scope, _)| *scope == note.scope) {
-                cache.insert(note.name.clone(), (hashes[index].clone(), vector));
+            scores.push(embeddings::cosine(&query, &vector));
+            current.insert(hash, vector);
+        }
+        *vectors = current;
+        Ok((scores, no_database))
+    }
+
+    #[cfg(not(feature = "lancedb"))]
+    fn database_scores(&self, _: &dyn Embedder, _: &[f32], _: &[Note]) -> Result<Option<Vec<f32>>> {
+        Ok(None)
+    }
+
+    /// The scores from the databases, after these have followed changes of the
+    /// files; also without notes, so that deleted ones are forgotten. `None`
+    /// when there are no databases.
+    #[cfg(feature = "lancedb")]
+    fn database_scores(
+        &self,
+        embedder: &dyn Embedder,
+        query: &[f32],
+        notes: &[Note],
+    ) -> Result<Option<Vec<f32>>> {
+        let Some(databases) = &self.databases else {
+            return Ok(None);
+        };
+        let mut scores = vec![0.0; notes.len()];
+        for scope in [Scope::Project, Scope::User] {
+            let Some(dir) = self.dir(scope) else {
+                continue;
+            };
+            let key = embeddings::hash64(&dir.to_string_lossy());
+            let collection = Collection::new(
+                databases.join(format!("memory-{}-{key:016x}", scope.name())),
+                "notes",
+                embedder.id(),
+            )?;
+            let mut reader = NoteReader {
+                embedder,
+                notes: HashMap::new(),
+            };
+            let mut sources = Vec::new();
+            for (index, note) in notes.iter().enumerate() {
+                if note.scope != scope {
+                    continue;
+                }
+                let Ok(metadata) = fs::metadata(&note.path) else {
+                    continue;
+                };
+                sources.push(Source {
+                    path: note.name.clone(),
+                    stamp: Stamp::new(metadata.modified().ok(), metadata.len()),
+                });
+                reader.notes.insert(note.name.clone(), (index, note));
+            }
+            if collection.sync(&sources, &mut reader)?.passages == 0 {
+                continue;
+            }
+            for found in collection.search(query, sources.len())? {
+                if let Some((index, _)) = reader.notes.get(&found.path) {
+                    scores[*index] = found.score;
+                }
             }
         }
-        // Save only what changed (new, edited or removed notes); a cache that
-        // cannot be written costs only time on the next search.
-        for ((scope, old), (_, new)) in caches.iter_mut().zip(&current) {
-            if old != new
-                && let Some(dir) = self.dir(*scope).filter(|dir| dir.is_dir())
-            {
-                let _ = embeddings::save_cache(dir, &model, new);
-            }
+        Ok(Some(scores))
+    }
+
+    /// Deletes the vectors that older versions kept beside the notes. Their
+    /// `.gitignore` stays, because it may be committed.
+    fn remove_old_caches(&self) {
+        for dir in [&self.project, &self.user].into_iter().flatten() {
+            let _ = fs::remove_file(dir.join(OLD_CACHE_FILE));
         }
-        Ok(scores)
+    }
+}
+
+/// Reads notes for the database, each as one passage.
+#[cfg(feature = "lancedb")]
+struct NoteReader<'a> {
+    embedder: &'a dyn Embedder,
+    /// By name, with the position in the list of all notes.
+    notes: HashMap<String, (usize, &'a Note)>,
+}
+
+#[cfg(feature = "lancedb")]
+impl Reader for NoteReader<'_> {
+    fn read(&mut self, name: &str) -> Vec<Passage> {
+        let Some((_, note)) = self.notes.get(name) else {
+            return Vec::new();
+        };
+        vec![Passage {
+            line: 0,
+            title: note.description.clone(),
+            text: note_text(note),
+        }]
+    }
+
+    fn embed(&mut self, _: &str, passages: &[Passage]) -> Result<Vec<Vec<f32>>> {
+        let texts: Vec<String> = passages.iter().map(|p| p.text.clone()).collect();
+        self.embedder.embed(&texts)
     }
 }
 
@@ -608,64 +701,138 @@ mod tests {
         }
     }
 
-    #[test]
-    fn search_ranks_by_embeddings_and_caches_the_vectors() {
-        let temp = tempfile::tempdir().unwrap();
-        let embedder = Arc::new(TopicEmbedder {
-            calls: Default::default(),
-        });
-        let store = store(&temp).with_embedder(embedder.clone());
-        store
-            .write(
+    fn write_topics(store: &MemoryStore) {
+        for (scope, name, description, body) in [
+            (
                 Scope::Project,
                 "tests",
                 "Where tests go",
-                "Tests next to the code",
-            )
-            .unwrap();
-        store
-            .write(
-                Scope::Project,
-                "release",
-                "How to deploy",
-                "Deploy with make",
-            )
-            .unwrap();
-        store
-            .write(Scope::User, "language", "Answer in German", "German")
-            .unwrap();
+                "Next to the code",
+            ),
+            (Scope::Project, "release", "How to deploy", "Deploy: make"),
+            (Scope::User, "language", "Answer in German", "German"),
+        ] {
+            store.write(scope, name, description, body).unwrap();
+        }
+    }
 
+    fn topics() -> Arc<TopicEmbedder> {
+        Arc::new(TopicEmbedder {
+            calls: Default::default(),
+        })
+    }
+
+    /// Texts embedded since the last call.
+    fn embedded(embedder: &TopicEmbedder) -> usize {
+        embedder.calls.lock().unwrap().drain(..).sum()
+    }
+
+    /// Searches, changes and removes notes; each text is embedded once.
+    fn follows_the_notes(store: &MemoryStore, embedder: &TopicEmbedder) {
+        write_topics(store);
         let result = store.search("deploy steps", 2);
-        assert!(result.semantic && result.warning.is_none());
+        assert!(result.semantic);
+        assert_eq!(result.warning, None);
         assert_eq!(result.hits[0].note.name, "release");
         assert_eq!(result.hits.len(), 2);
-        // Three notes plus the query, then only the query: vectors are cached.
-        store.search("tests", 1);
-        assert_eq!(*embedder.calls.lock().unwrap(), vec![4, 1]);
-        assert!(
-            temp.path()
-                .join("project")
-                .join(embeddings::CACHE_FILE)
-                .is_file()
+        // Three notes and the query, then only the query, also in a clone.
+        assert_eq!(embedded(embedder), 4);
+        assert_eq!(
+            store.clone().search("german", 1).hits[0].note.name,
+            "language"
         );
-        assert!(
-            temp.path()
-                .join("user")
-                .join(embeddings::CACHE_FILE)
-                .is_file()
-        );
-        // A changed note is embedded again; the cache file is not a note.
+        assert_eq!(embedded(embedder), 1);
         store
-            .write(
-                Scope::Project,
-                "tests",
-                "Where tests go",
-                "Tests in tests.rs",
-            )
+            .write(Scope::Project, "tests", "Where to deploy", "Deploy deploy")
             .unwrap();
-        assert_eq!(store.search("tests", 1).hits[0].note.name, "tests");
-        assert_eq!(embedder.calls.lock().unwrap()[2], 2);
-        assert_eq!(store.notes().len(), 3);
+        // Now it is mostly about something else.
+        assert!(store.search("test", 3).hits[0].score < 0.5);
+        assert_eq!(embedded(embedder), 2);
+        store.remove("release", None).unwrap();
+        let hits = store.search("deploy", 5).hits;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].note.name, "tests");
+        assert_eq!(embedded(embedder), 1);
+    }
+
+    #[test]
+    fn search_ranks_by_embeddings_without_a_database() {
+        let temp = tempfile::tempdir().unwrap();
+        let embedder = topics();
+        let store = store(&temp).with_embedder(embedder.clone());
+        follows_the_notes(&store, &embedder);
+    }
+
+    #[test]
+    fn notes_with_the_same_text_are_both_found() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = store(&temp).with_embedder(topics());
+        for scope in [Scope::Project, Scope::User] {
+            store.write(scope, "tests", "Tests", "Same").unwrap();
+        }
+        for _ in 0..2 {
+            let hits = store.search("test", 5).hits;
+            assert_eq!(hits.len(), 2);
+            assert!(hits.iter().all(|hit| hit.score > 0.9), "{hits:?}");
+        }
+    }
+
+    #[test]
+    fn the_cache_of_older_versions_is_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = store(&temp).with_embedder(topics());
+        write_topics(&store);
+        let dir = temp.path().join("project");
+        fs::write(dir.join(OLD_CACHE_FILE), "{}").unwrap();
+        fs::write(dir.join(".gitignore"), ".embeddings.json\n").unwrap();
+        store.search("test", 1);
+        assert!(!dir.join(OLD_CACHE_FILE).exists());
+        assert!(dir.join(".gitignore").exists());
+    }
+
+    #[cfg(feature = "lancedb")]
+    #[test]
+    fn the_database_follows_the_notes_and_outlives_the_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let databases = temp.path().join("knowledge");
+        let open = |embedder: Arc<TopicEmbedder>| {
+            store(&temp)
+                .with_embedder(embedder)
+                .with_databases(databases.clone())
+        };
+        let embedder = topics();
+        // Nothing to search: neither a model is loaded nor a database created.
+        assert!(open(embedder.clone()).search("test", 5).hits.is_empty());
+        assert_eq!(embedded(&embedder), 0);
+        assert!(!databases.exists());
+
+        follows_the_notes(&open(embedder.clone()), &embedder);
+        let store = open(topics());
+        assert_eq!(store.search("german", 1).hits[0].note.name, "language");
+        assert_eq!(fs::read_dir(&databases).unwrap().count(), 2);
+
+        // The last note is forgotten, too.
+        store.remove("tests", None).unwrap();
+        store.remove("language", None).unwrap();
+        assert!(store.search("german", 5).hits.is_empty());
+        for entry in fs::read_dir(&databases).unwrap() {
+            let collection = Collection::new(entry.unwrap().path(), "notes", "topics").unwrap();
+            assert!(collection.search(&[1.0; 3], 5).unwrap().is_empty());
+        }
+    }
+
+    #[cfg(feature = "lancedb")]
+    #[test]
+    fn search_works_when_the_database_fails() {
+        let temp = tempfile::tempdir().unwrap();
+        let blocked = temp.path().join("knowledge");
+        fs::write(&blocked, "a file, not a directory").unwrap();
+        let store = store(&temp).with_embedder(topics()).with_databases(blocked);
+        write_topics(&store);
+        let result = store.search("deploy", 1);
+        assert!(result.semantic);
+        assert_eq!(result.hits[0].note.name, "release");
+        assert!(result.notice().unwrap().contains("without its database"));
     }
 
     #[test]

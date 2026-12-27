@@ -71,8 +71,8 @@ default = ["embeddings", "lancedb", "pdf", "lang-c", "lang-cpp", "lang-go", "lan
 # Semantic memory and code/document search with a local embedding model; without it both rank
 # by keywords.
 embeddings = ["dep:fastembed"]
-# Documents of the semantic search in an embedded database; without it their text stays in memory and
-# their vectors in a file per project.
+# Documents of the semantic search and memory notes in an embedded database; without it the text of the
+# documents stays in memory and their vectors in a file per project, those of the notes in memory.
 lancedb = ["dep:persuader-knowledge"]
 # PDF documents in the semantic search (`/docs add manual.pdf`).
 pdf = ["dep:pdf-extract"]
