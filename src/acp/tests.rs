@@ -1488,7 +1488,7 @@ async fn an_extension_is_used_after_the_user_has_allowed_it() {
     )
     .unwrap();
     fs::write(dir.join("commands/go.md"), "Go to $ARGUMENTS.").unwrap();
-    let backend = Arc::new(MockBackend::new(["Hi", "Gone"]));
+    let backend = Arc::new(MockBackend::new(["Hi", "Gone", "1", "2", "3", "4"]));
     let mut factory = TestSessions::new(Some(Arc::clone(&backend)));
     factory.auto_approve = true;
     factory.project_choices = Some(temp.path().join("state"));
@@ -1517,6 +1517,42 @@ async fn an_extension_is_used_after_the_user_has_allowed_it() {
         assert!(text.contains("MCP server `kit-db` unavailable"), "{text}");
         let options = second.updates_of("config_option_update");
         assert!(options.last().unwrap().to_string().contains("dba"));
+
+        // The same session asks again when the files change, and only then.
+        client
+            .request(5, "session/prompt", prompt(&session, "Hello"))
+            .await;
+        assert!(
+            client
+                .exchange(5, None)
+                .await
+                .permission_requests
+                .is_empty()
+        );
+        fs::write(dir.join("commands/stay.md"), "Stay.").unwrap();
+        client
+            .request(6, "session/prompt", prompt(&session, "Hello"))
+            .await;
+        let changed = client.exchange(6, Some("allow_once")).await;
+        assert_eq!(changed.permission_requests.len(), 1);
+        assert!(commands(&changed).contains("\"stay\""));
+        client
+            .request(7, "session/prompt", prompt(&session, "Hello"))
+            .await;
+        assert!(
+            client
+                .exchange(7, None)
+                .await
+                .permission_requests
+                .is_empty()
+        );
+
+        // Removed elsewhere, for example in the app.
+        fs::remove_dir_all(&dir).unwrap();
+        client
+            .request(8, "session/prompt", prompt(&session, "Hello"))
+            .await;
+        assert!(!commands(&client.exchange(8, None).await).contains("\"go\""));
     })
     .await;
     let requests = backend.requests.lock().unwrap();

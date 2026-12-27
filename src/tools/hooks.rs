@@ -30,7 +30,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
@@ -46,10 +46,11 @@ const MAX_OUTPUT: u64 = 32 << 20;
 /// Longest text about changed arguments or errors, in characters.
 const MAX_TEXT: usize = 500;
 
-/// The hooks of a session, in the order they run.
-#[derive(Clone, Default)]
+/// The hooks of a session, in the order they run. All its agents share them, and
+/// [`Self::replace`] changes them for all.
+#[derive(Default)]
 pub struct Hooks {
-    list: Vec<Entry>,
+    list: RwLock<Vec<Entry>>,
 }
 
 #[derive(Clone)]
@@ -89,8 +90,21 @@ struct Answer {
 }
 
 impl Hooks {
+    fn list(&self) -> RwLockReadGuard<'_, Vec<Entry>> {
+        self.list.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.list.is_empty()
+        self.list().is_empty()
+    }
+
+    /// Uses the hooks of `new` instead.
+    pub fn replace(&self, new: Hooks) {
+        let new = new
+            .list
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        *self.list.write().unwrap_or_else(PoisonError::into_inner) = new;
     }
 
     /// Adds the hooks of an allowed `extension` for the project in `root` and
@@ -143,7 +157,8 @@ impl Hooks {
                     hook.tools.join(", ")
                 ));
             }
-            self.list.push(Entry {
+            let list = self.list.get_mut().unwrap_or_else(PoisonError::into_inner);
+            list.push(Entry {
                 extension: Arc::clone(&shared),
                 event,
                 hook,
@@ -153,16 +168,18 @@ impl Hooks {
         warnings
     }
 
-    fn matching(&self, event: Event, tool: &str) -> impl Iterator<Item = &Entry> {
-        self.list.iter().filter(move |entry| {
+    fn matching(&self, event: Event, tool: &str) -> Vec<Entry> {
+        let list = self.list();
+        let matching = list.iter().filter(|entry| {
             entry.event == event && entry.hook.tools.iter().any(|pattern| glob(pattern, tool))
-        })
+        });
+        matching.cloned().collect()
     }
 
     /// Lets the hooks see `call` of `tool` (its name in the rules) before it runs.
     pub async fn before(&self, tool: &str, call: &ToolCallRequest) -> Checked {
         let mut checked = Checked::unchanged(call);
-        if self.matching(Event::BeforeTool, tool).next().is_none() {
+        if self.matching(Event::BeforeTool, tool).is_empty() {
             return checked;
         }
         let arguments = match arguments(&call.arguments) {
@@ -286,7 +303,7 @@ impl Entry {
         // Reads all files.
         if !tokio::task::spawn_blocking(move || extension.is_unchanged()).await? {
             bail!(
-                "its files have changed since the user allowed them; the user has to look at them again in a new session"
+                "its files have changed since the user allowed them; the user is asked about them with their next message"
             );
         }
         let hook = &self.hook;

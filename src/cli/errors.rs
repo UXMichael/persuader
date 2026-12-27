@@ -61,7 +61,12 @@ fn context_window_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> St
     } else {
         lines.push("- Use /drop to remove unneeded files from the chat".to_string());
     }
-    if coder.tools.mcp.is_some() {
+    if coder
+        .tools
+        .mcp
+        .as_ref()
+        .is_some_and(|tools| !tools.tool_specs().is_empty())
+    {
         lines.push(
             "- Ask for smaller MCP tool results or disable MCP servers with many tools (\"mcp\": false)"
                 .to_string(),

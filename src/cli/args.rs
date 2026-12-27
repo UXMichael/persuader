@@ -243,6 +243,9 @@ pub struct Args {
     /// The extensions for the working directory, with the user's choices.
     #[arg(skip)]
     pub installed_extensions: Extensions,
+    /// The names of those `profiles` that come from extensions.
+    #[arg(skip)]
+    pub extension_profiles: Vec<String>,
     /// What `model` and `chat_mode` are without that profile, if it sets them.
     #[arg(skip)]
     pub base_model: Option<String>,
@@ -383,9 +386,8 @@ impl Args {
             }
         }
         for extension in self.installed_extensions.active() {
-            for note in crate::extensions::add_profiles(&mut profiles, extension) {
-                eprintln!("Warning: {note}");
-            }
+            // Each session reports the notes when it takes over the extensions.
+            crate::extensions::add_profiles(&mut profiles, extension, &mut self.extension_profiles);
         }
         let explicit = |id: &str| crate::cli::config::has_explicit_value(matches, id);
         if explicit("agent_profile") {

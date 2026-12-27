@@ -75,6 +75,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 
@@ -622,6 +623,14 @@ impl TeamLink {
         }
     }
 
+    /// Calls `look` with each member.
+    #[cfg(test)]
+    pub fn each_member(&self, mut look: impl FnMut(&Coder)) {
+        for member in self.team().iter().flat_map(|team| &team.members) {
+            look(&member.coder.try_lock().unwrap());
+        }
+    }
+
     /// Lets the members forget what they were asked, for work that has nothing to do
     /// with it.
     pub fn reset(&self) {
@@ -854,26 +863,43 @@ fn announce(coder: &Coder, text: &str) {
 /// The part of the team's external tools that one agent has.
 struct SharedTools {
     tools: Arc<dyn ToolExecutor>,
-    /// Servers of other agents, or the shared ones.
-    hidden_servers: HashSet<String>,
-    /// Their tools, by the name the model would know them by.
-    hidden: HashSet<String>,
+    /// `None` sees all of them.
+    view: Option<View>,
+}
+
+/// Which servers an agent sees. Servers of extensions come and go while it works, so
+/// this is a rule and no list of what is connected.
+struct View {
+    /// The agents' own servers that are connected.
+    own_servers: Arc<HashSet<String>>,
+    /// Those of this agent.
+    mine: HashSet<String>,
+    /// Whether it sees the servers that belong to no agent.
+    shared: bool,
+}
+
+impl View {
+    fn sees(&self, server: &str) -> bool {
+        if self.own_servers.contains(server) {
+            self.mine.contains(server)
+        } else {
+            self.shared
+        }
+    }
 }
 
 impl SharedTools {
-    fn new(tools: Arc<dyn ToolExecutor>, hidden_servers: HashSet<String>) -> Self {
-        let hidden = tools
-            .servers()
-            .into_iter()
-            .filter(|server| hidden_servers.contains(&server.name))
+    /// The tools of the servers it does not see, by the name the model would know them by.
+    fn hidden(&self) -> HashSet<String> {
+        let Some(view) = &self.view else {
+            return HashSet::new();
+        };
+        let servers = self.tools.servers().into_iter();
+        servers
+            .filter(|server| !view.sees(&server.name))
             .flat_map(|server| server.tools)
             .map(|tool| tool.exposed)
-            .collect();
-        Self {
-            tools,
-            hidden_servers,
-            hidden,
-        }
+            .collect()
     }
 }
 
@@ -881,26 +907,27 @@ impl SharedTools {
 impl ToolExecutor for SharedTools {
     fn tool_specs(&self) -> Vec<ToolSpec> {
         let mut specs = self.tools.tool_specs();
-        specs.retain(|spec| !self.hidden.contains(&spec.name));
+        let hidden = self.hidden();
+        specs.retain(|spec| !hidden.contains(&spec.name));
         specs
     }
 
     fn display_name(&self, exposed_name: &str) -> Option<String> {
-        if self.hidden.contains(exposed_name) {
+        if self.hidden().contains(exposed_name) {
             return None;
         }
         self.tools.display_name(exposed_name)
     }
 
     async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String> {
-        if self.hidden.contains(exposed_name) {
+        if self.hidden().contains(exposed_name) {
             bail!("unknown tool `{exposed_name}`");
         }
         self.tools.call(exposed_name, args_json).await
     }
 
     fn describe(&self) -> String {
-        if self.hidden_servers.is_empty() {
+        if self.view.is_none() {
             self.tools.describe()
         } else {
             mcp::describe_servers(&self.servers())
@@ -909,8 +936,16 @@ impl ToolExecutor for SharedTools {
 
     fn servers(&self) -> Vec<ToolServer> {
         let mut servers = self.tools.servers();
-        servers.retain(|server| !self.hidden_servers.contains(&server.name));
+        servers.retain(|server| {
+            self.view
+                .as_ref()
+                .is_none_or(|view| view.sees(&server.name))
+        });
         servers
+    }
+
+    fn mcp_manager(&self) -> Option<&mcp::McpManager> {
+        self.tools.mcp_manager()
     }
 
     /// Shuts the tools down once the last agent lets go of them.
@@ -1021,59 +1056,49 @@ fn shorten(text: &str) -> String {
 
 /// The external tools, the approver and the hooks of the lead, shared with the members.
 struct Shared {
-    tools: Option<Arc<dyn ToolExecutor>>,
+    tools: Arc<dyn ToolExecutor>,
     approver: Arc<dyn ToolApprover>,
     /// A guard must not end where another agent does the work.
     hooks: Arc<Hooks>,
     /// The semantic search that belongs to no agent.
     rag: Option<Arc<RagIndex>>,
     /// The agents' own servers that are connected.
-    own_servers: HashSet<String>,
+    own_servers: Arc<HashSet<String>>,
     /// Where the members speak; `None` in the terminal.
     voices: Option<Arc<Voices>>,
 }
 
 impl Shared {
     /// Makes those of `lead` shareable. `own_servers` are the connected servers that
-    /// belong to agents.
-    fn take(lead: &mut Coder, own_servers: HashSet<String>) -> Self {
+    /// belong to agents, `timeout` is for servers that are added later.
+    fn take(lead: &mut Coder, own_servers: HashSet<String>, timeout: Duration) -> Self {
+        // An extension may bring the first server when the members are there already.
+        let tools = lead.tools.mcp.take();
+        let tools = tools.unwrap_or_else(|| Box::new(mcp::McpManager::new(timeout)));
         let approver = std::mem::replace(&mut lead.tools.approver, Box::new(DenyTools));
         let shared = Self {
-            tools: lead.tools.mcp.take().map(Arc::from),
+            tools: Arc::from(tools),
             approver: Arc::from(approver),
             hooks: Arc::clone(&lead.tools.hooks),
             rag: lead.rag.clone(),
-            own_servers,
+            own_servers: Arc::new(own_servers),
             voices: lead.observer.clone().map(Voices::new),
         };
         shared.give(lead, None);
         shared
     }
 
-    /// The servers an agent does not see.
-    fn hidden_servers(&self, resources: Option<&Resources>) -> HashSet<String> {
-        let (Some(resources), Some(tools)) = (resources, &self.tools) else {
-            return HashSet::new();
-        };
-        let sees = |name: &String| {
-            if self.own_servers.contains(name) {
-                resources.mcp_servers.contains_key(name)
-            } else {
-                resources.shared_mcp_servers
-            }
-        };
-        let names = tools.servers().into_iter().map(|server| server.name);
-        names.filter(|name| !sees(name)).collect()
-    }
-
     /// Gives the agent `coder` its part. `agent`: its [`TeamConfig::agent_id`] and
     /// resources; without them it gets everything.
     fn give(&self, coder: &mut Coder, agent: Option<(&str, &Resources)>) {
-        let hidden = self.hidden_servers(agent.map(|(_, resources)| resources));
-        coder.tools.mcp = self
-            .tools
-            .clone()
-            .map(|tools| Box::new(SharedTools::new(tools, hidden)) as Box<dyn ToolExecutor>);
+        coder.tools.mcp = Some(Box::new(SharedTools {
+            tools: Arc::clone(&self.tools),
+            view: agent.map(|(_, resources)| View {
+                own_servers: Arc::clone(&self.own_servers),
+                mine: resources.mcp_servers.keys().cloned().collect(),
+                shared: resources.shared_mcp_servers,
+            }),
+        }));
         coder.rag = match (&self.rag, agent) {
             (Some(rag), Some((id, resources))) => {
                 Some(Arc::new(rag.for_agent(id, resources.shared_docs)))
@@ -1131,7 +1156,7 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
     if !all.iter().any(|(_, profile)| profile.subagent) {
         return;
     }
-    let shared = Shared::take(main, HashSet::new());
+    let shared = Shared::take(main, HashSet::new(), crate::mcp_timeout(defaults.args));
     let mut members = Vec::new();
     for (name, profile) in all.iter().filter(|(_, profile)| profile.subagent) {
         let settings = match &profile.model {
@@ -1174,6 +1199,17 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
         })),
         agent: MAIN_AGENT.to_string(),
     });
+}
+
+/// Sets the subagents of `main` up again after its agent profiles have changed. They
+/// begin with an empty history. A team stays as it is.
+pub fn renew_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
+    let team = main.tools.team.as_ref().and_then(TeamLink::team);
+    if team.is_some_and(|team| team.members.iter().any(|member| member.profile.is_none())) {
+        return;
+    }
+    main.tools.team = None;
+    setup_subagents(main, defaults);
 }
 
 /// Starts the MCP servers of the agents next to those of `lead` and returns the names
@@ -1246,7 +1282,7 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
     }
 
     let own_servers = connect_own_servers(lead, config, defaults).await;
-    let shared = Shared::take(lead, own_servers);
+    let shared = Shared::take(lead, own_servers, crate::mcp_timeout(defaults.args));
     let lead_id = config.agent_id(&config.lead_name);
     shared.give(lead, Some((&lead_id, &config.lead.resources)));
     let mut members = Vec::new();

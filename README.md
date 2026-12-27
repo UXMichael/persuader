@@ -980,7 +980,7 @@ my-kit/
 ```
 
 - **Nothing works before you allow it.** persuader shows what a new extension contains and asks: in the
-  terminal when it starts, in editors and the desktop app with the first message. `--yes-always` and brave
+  terminal when it starts, in editors and the desktop app with the next message. `--yes-always` and brave
   mode do not answer this question, and without a terminal only extensions you have allowed are used. The
   answer holds for exactly these files: when one of them changes, persuader asks again. The choices are in
   `~/.persuader/extension-choices.json`, outside of the project.
@@ -989,8 +989,11 @@ my-kit/
   `protected-paths` keeps files from being changed, `redact-secrets` hides keys in results), and
   `/extensions install [--project] <source>` installs one from the catalog, a folder or a Git repository
   (`https://example.com/tools.git#folder/in/it`). Then `/extensions enable <name>` allows it, `disable`
-  switches it off, `show` tells what it contains and `remove` deletes it. Changes apply to new sessions. The
-  desktop app has a page for all of this.
+  switches it off, `show` tells what it contains and `remove` deletes it. The desktop app has a page for this.
+- **`/extensions update <name>`** gets it again from where it was installed from, or from another source that you
+  name after it. The new version does nothing until you allow it.
+- **No restart needed.** Running sessions take over changes with your next message, also those that were made
+  in another session or in the desktop app. Only the prompts of an extension are read when persuader starts.
 - **Tool calls still ask.** Allowing an extension starts its servers, it does not approve their tools. The
   servers are named `<extension>-<server>`, which is also the name for rules in `approvals`
   (`"my-kit-db/*": "always"`). Its profiles can only make your rules stricter.
@@ -1046,7 +1049,8 @@ Exit code 2 blocks as well, with the error output as the reason.
 - `after_tool` also runs when the call was declined or failed. Files in the chat, the repository map and
   commands you run yourself do not pass through hooks.
 - The files of the extension are compared before every run. When they have changed since you allowed it, the
-  hook does not run and its calls are blocked until you have looked at them in a new session.
+  hook does not run and its calls are blocked until you have looked at them, which persuader asks for
+  with your next message. `/extensions disable <name>` lets go of an extension whose folder is gone.
 - When a hook changes files itself, `/undo` does not know about it.
 
 ## Semantic search and documents
@@ -1116,7 +1120,7 @@ search as a tool only.
 | `/map`, `/map-refresh`        | Print the repository map                                            |
 | `/mcp [reset]`                | List connected MCP servers and their tools; `reset` forgets the choices about `.mcp.json` |
 | `/skills`                     | List the skills of the project, your personal ones and those of extensions|
-| `/extensions [command]`       | List, install, allow, switch off or remove [extensions](#extensions)|
+| `/extensions [command]`       | List, install, update, allow, switch off or remove [extensions](#extensions)|
 | `/<skill> [arguments]`        | Use a skill                                                         |
 | `/brave [on\|off]`            | Toggle brave mode (tool calls run without confirmation)             |
 | `/lsp`                        | Show the installed and running language servers                     |

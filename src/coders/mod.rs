@@ -289,6 +289,8 @@ pub struct Coder {
     pub profile_prompt: String,
     /// The agent profiles and the one in use.
     pub profiles: crate::profiles::Active,
+    /// What the session has from extensions.
+    pub extensions: crate::extensions::Loaded,
     /// The edits of this session that can be undone.
     pub undo_log: undo::UndoLog,
     /// The steps of the current task (`update_todos`); `None` for team members,
@@ -402,6 +404,7 @@ impl Coder {
             team_prompt: String::new(),
             profile_prompt: String::new(),
             profiles: crate::profiles::Active::default(),
+            extensions: crate::extensions::Loaded::default(),
             undo_log: undo::UndoLog::default(),
             tool_edits: ToolEdits::default(),
             claims: Claims::default(),
