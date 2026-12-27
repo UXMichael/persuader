@@ -28,10 +28,14 @@
 //!
 //! Chunks of the repository are cached per file (modification time and size), their vectors per
 //! chunk text in one cache file per project, and compared one by one. Documents take the same way
-//! when there is no database: without the feature, or when it fails. Without an embedding model
-//! the search ranks by keywords.
+//! when there is no database: without the feature, or when it fails.
+//!
+//! Hits are ranked by the similarity of the vectors together with the words they share with the
+//! query ([`crate::context::keywords`]), so that names and numbers are found, too. Without an
+//! embedding model only words count.
 
 use crate::context::embeddings::{self, Embedder};
+use crate::context::keywords;
 use crate::repo::map;
 use crate::utils::{estimate_tokens, model_path};
 use anyhow::{Context, Result, bail};
@@ -531,7 +535,7 @@ impl RagIndex {
         };
         let stored = match &query_vector {
             Some(vector) if filter != Filter::Code => {
-                self.search_database(vector, limit, documents)
+                self.search_database(query, vector, limit, documents)
             }
             _ => Ok(None),
         };
@@ -559,7 +563,13 @@ impl RagIndex {
     }
 
     #[cfg(not(feature = "lancedb"))]
-    fn search_database(&self, _: &[f32], _: usize, _: bool) -> Result<Option<SearchResult>> {
+    fn search_database(
+        &self,
+        _: &str,
+        _: &[f32],
+        _: usize,
+        _: bool,
+    ) -> Result<Option<SearchResult>> {
         Ok(None)
     }
 
@@ -568,7 +578,8 @@ impl RagIndex {
     #[cfg(feature = "lancedb")]
     fn search_database(
         &self,
-        query: &[f32],
+        query: &str,
+        vector: &[f32],
         limit: usize,
         documents: bool,
     ) -> Result<Option<SearchResult>> {
@@ -582,6 +593,7 @@ impl RagIndex {
         let Some(embedder) = self.embedder.as_deref().filter(|_| documents) else {
             return Ok(Some(result));
         };
+        let words = keywords::words(query);
         let all = self.documents();
         for (source, kind) in [(Source::ProjectDoc, "project"), (Source::UserDoc, "global")] {
             // The agents' documents are in the database of the shared directory.
@@ -627,9 +639,9 @@ impl RagIndex {
             if synced.passages == 0 {
                 continue;
             }
-            for found in collection.search(query, limit)? {
+            for found in collection.search(vector, &words, limit)? {
                 result.hits.push(Hit {
-                    score: found.score,
+                    score: keywords::blend(found.similarity, found.words, synced.passages),
                     chunk: Chunk {
                         source,
                         path: found.path,
@@ -671,7 +683,7 @@ impl RagIndex {
         }
         if let (Some(embedder), Some(vector)) = (&self.embedder, &query_vector) {
             let embedder = embedder.as_ref();
-            match self.semantic_scores(&mut state, embedder, vector, &chunks, filter) {
+            match self.semantic_scores(&mut state, embedder, (query, vector), &chunks, filter) {
                 Ok((scores, embedded)) => {
                     result.hits = rank(&chunks, scores, limit, f32::MIN, documents);
                     result.semantic = true;
@@ -819,7 +831,7 @@ impl RagIndex {
         &self,
         state: &mut State,
         embedder: &dyn Embedder,
-        query_vector: &[f32],
+        (query, query_vector): (&str, &[f32]),
         chunks: &[&Chunk],
         filter: Filter,
     ) -> Result<(Vec<f32>, usize)> {
@@ -852,13 +864,16 @@ impl RagIndex {
                 state.vectors.insert(hashes[*index], vector);
             }
         }
+        let words = keywords::words(query);
+        let words = keywords::scores(&words, texts.iter().map(String::as_str));
         let scores = hashes
             .iter()
-            .map(|hash| {
-                state
-                    .vectors
-                    .get(hash)
-                    .map_or(0.0, |vector| embeddings::cosine(query_vector, vector))
+            .zip(words)
+            .map(|(hash, words)| {
+                let vector = state.vectors.get(hash);
+                let similarity =
+                    vector.map_or(0.0, |vector| embeddings::cosine(query_vector, vector));
+                keywords::blend(similarity, words, chunks.len())
             })
             .collect();
         if !missing.is_empty() {
@@ -1745,5 +1760,30 @@ mod tests {
         assert_eq!(Filter::parse("Docs"), Some(Filter::Docs));
         assert_eq!(Filter::parse("code"), Some(Filter::Code));
         assert_eq!(Filter::parse("tests"), None);
+    }
+
+    /// The question means nothing to the model, only its words tell the passages apart.
+    #[test]
+    fn exact_names_are_found_whatever_they_mean() {
+        let project = Project::new();
+        for number in 0..20 {
+            let text = format!("# Part {number}\n\nEvery invoice has a number.\n");
+            project.write(&format!(".persuader/docs/part-{number}.md"), &text);
+        }
+        project.write(
+            ".persuader/docs/errors.md",
+            "# Errors\n\nORA-01555: the login lasted too long.\n",
+        );
+        let index = project.index().with_embedder(TopicEmbedder::new("topics"));
+        let query = "what does ora-01555 mean?";
+        let (context, result) = index.turn_context(query, 1000);
+        assert!(result.semantic);
+        assert_eq!(result.warning, None);
+        assert!(context.excerpts.contains("lasted too long"), "{result:?}");
+        let hits = index.search("01555", Filter::Docs, 3).hits;
+        assert_eq!(hits[0].chunk.path, ".persuader/docs/errors.md");
+        // Without shared words the meaning decides, on the same scale as before.
+        let hits = index.search("invoices", Filter::Docs, 3).hits;
+        assert!((hits[0].score - 1.0).abs() < 1e-5, "{hits:?}");
     }
 }
