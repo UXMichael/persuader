@@ -123,6 +123,11 @@ In the terminal, `persuader --board <board>` works on a board with its team: `/b
 name of its file in `~/.persuader/boards/<project>/`. Only one team works on a board at a time. A
 worktree uses the boards and teams of the main checkout.
 
+A board belongs to one project, and its team takes everything from there: config, prompts, skills, MCP
+servers of `.mcp.json`, extensions, notes and documents. This also holds when it works in a Git worktree, which
+has only what was committed when it was created. The page "Projects" of the app shows the boards of all
+projects; in the settings of a board you give it to another one.
+
 Several teams have a name each and look like `team`, with a `lead` and `agents`:
 
 ```jsonc
@@ -149,6 +154,9 @@ Each board is assigned to one team; the agents' own documents are in
 
 - The page **"Team"** draws the team: who leads it, and the prompt, model, MCP tools and documents of
   each agent. It also adds the documents of an agent.
+- The page **"Projects"** lists the projects you have worked with and their boards. Add a project, open or
+  close it, or remove it: that only takes it off the list, its folder and boards stay. Teams of all open
+  projects work at the same time.
 - The page **"Boards"** is where you create boards and their work items, move them between lanes and
   read the team's comments, and start a team on a board that has work.
 

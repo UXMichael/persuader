@@ -1,12 +1,11 @@
 [workspace]
-members = ["crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models", "desktop/src-tauri"]
-# Plain `cargo test`/`cargo clippy` cover the library crates, too, but not the
-# desktop app: it needs the built frontend and, on Linux, WebKitGTK.
-default-members = [".", "crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models"]
+members = ["crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-knowledge", "crates/persuader-models"]
+# Plain `cargo test`/`cargo clippy` cover the library crates, too.
+default-members = [".", "crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-knowledge", "crates/persuader-models"]
 
 [package]
 name = "Persuader"
-version = "0.10.1"
+version = "0.11.0"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -22,12 +21,6 @@ anyhow = "1"
 base64 = "0.23.1"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive", "env"] }
-# Optional GUI stack (`--gui`, feature `gui`, off by default); see src/gui/.
-crossbeam-channel = { version = "0.5", optional = true }
-eframe = { version = "0.38", optional = true }
-egui = { version = "0.38", optional = true }
-# Markdown rendering for the GUI; keep in sync with eframe's egui version.
-egui_commonmark = { version = "0.27", optional = true }
 encoding_rs = "0.8"
 futures = "0.3"
 # Local text embeddings (ONNX) for the semantic memory and code/document search; optional, see [features].
@@ -85,9 +78,6 @@ lang-javascript = ["dep:tree-sitter-javascript"]
 lang-python = ["dep:tree-sitter-python"]
 lang-rust = ["dep:tree-sitter-rust"]
 lang-typescript = ["dep:tree-sitter-typescript", "lang-javascript"]
-# Optional egui GUI (`--gui`, PERSUADER_GUI). Off by default: it pulls in the
-# graphics stack most installs never run and needs a display server.
-gui = ["dep:eframe", "dep:egui", "dep:egui_commonmark", "dep:crossbeam-channel"]
 
 [dev-dependencies]
 tempfile = "3"

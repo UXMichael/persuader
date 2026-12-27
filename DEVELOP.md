@@ -6,7 +6,7 @@ no system-wide binary. Everything below works with a plain `cargo` checkout.
 
 ## Prerequisites
 
-- A recent stable Rust toolchain. The crate uses **edition 2024**, so you need **Rust 1.89 or newer** (see `README.md`).
+- A recent stable Rust toolchain. You need **Rust 1.95 or newer**, which LanceDB requires (see `README.md`).
   There is no `rust-toolchain.toml` pin.
 - `cargo` (ships with the Rust toolchain).
 - Git is optional but recommended: the tool auto-commits edits when run inside a
@@ -73,58 +73,9 @@ Useful flags for development (all also settable via `PERSUADER_*` env vars):
 
 ## Desktop App
 
-The app in `desktop/` (Tauri 2, React) runs the CLI as a separate process, `persuader --acp`. It uses
-the `persuader` next to its own binary, else the one on the `PATH`. So build the CLI first, and again
-after every change to it. What the app can do is described in `desktop/README.md`.
-
-Prerequisites besides Rust: Node.js, [pnpm](https://pnpm.io) and the
-[system packages of Tauri](https://tauri.app/start/prerequisites/) (on Windows the C++ Build Tools;
-WebView2 is part of Windows 11).
-
-```sh
-cd desktop
-pnpm install                # once, and after changes to package.json
-pnpm tauri dev              # builds the CLI and the app and starts it; changes to desktop/src show at once
-```
-
-To try the app like a user, without the development server:
-
-```sh
-cargo build                 # the CLI: target/debug/persuader
-cd desktop
-pnpm tauri build --debug --no-bundle
-../target/debug/persuader-desktop
-```
-
-(PowerShell: `..\target\debug\persuader-desktop.exe`.) A plain `cargo build -p persuader-desktop` is not
-enough for this, that binary expects the development server.
-
-In the app: **Open project** → choose a folder → **Chat** → **Start agent**. The model comes from
-the config, the same as for the CLI (**Settings**, or `.persuader.conf.json`).
-
-Checks:
-
-```sh
-cd desktop
-pnpm typecheck && pnpm test       # frontend
-pnpm build                        # needed once before the next line
-cargo test -p persuader-desktop   # its Rust side
-cd ../packages/glut
-pnpm typecheck && pnpm test       # component library
-```
-
-### Installer
-
-```sh
-cd desktop
-pnpm bundle
-```
-
-This builds the CLI and the app in release mode (several minutes the first time) and packs both. The
-installer is in `target/release/bundle/`, on Windows `nsis/persuader desktop_<version>_x64-setup.exe`.
-It installs for the current user, without administrator rights; the app is then in the start menu as
-"persuader desktop" and is removed in the Windows settings under "Apps". It is not signed, so Windows
-may warn about it.
+The graphical app is developed in the repository [persuader-workbench](https://github.com/UXMichael/persuader-workbench). It
+includes this one as a Git submodule at a fixed commit and uses the library crates in `crates/`, the config
+schema and `persuader --acp`. A change here reaches the app when its submodule moves.
 
 ## Unit Tests
 
@@ -132,7 +83,7 @@ All tests are `#[cfg(test)]` unit tests inside the binary crate and the library
 `crates/persuader-config` (config files; `cargo test -p persuader-config` runs only
 those). They live next to the code in `#[cfg(test)] mod tests`; larger ones have a file of
 their own: `src/coders/tests.rs` (the `Coder` loop), `src/acp/tests.rs` (editors and the desktop
-app) and `src/team/tests.rs`. The desktop app is not covered, see "Desktop App".
+app) and `src/team/tests.rs`.
 Some are async (`#[tokio::test]`); the dev-dependency `tempfile` backs the
 filesystem-based tests.
 

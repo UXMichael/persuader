@@ -466,7 +466,7 @@ pub fn run_command(
             io.tool_output(&crate::repo::map::RepoMap::build(&coder.root, &paths)?.render(coder.map_tokens));
         }
         "mcp" if arguments.trim() == "reset" => {
-            let dirs = crate::claude_dirs(&coder.root).unwrap_or_default();
+            let dirs = crate::claude_dirs(&coder.options_dir).unwrap_or_default();
             let state_dir = crate::context::embeddings::state_dir().context("there is no state directory")?;
             let count = crate::mcp::project::forget_choices(&dirs, &state_dir)?;
             io.tool_output(&format!("Forgot {count} choice(s) about the servers of .mcp.json. The next session asks again."));

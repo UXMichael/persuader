@@ -11,19 +11,24 @@ programmer. The user adds files to a chat, the LLM answers with edits, persuader
 runs as an ACP agent for editors, uses language servers, keeps memory notes across sessions, searches
 code and documents semantically (RAG) and has a team mode with several agents, which also work off Kanban boards.
 
-- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.89+).
-- The root crate is binary only (**no lib target**). Workspace members: the libraries
-  `crates/persuader-boards` (Kanban boards), `crates/persuader-config` (config files), `crates/persuader-extensions` (extensions) and
-  `crates/persuader-models` (model library), and
-  `desktop/src-tauri`, the Tauri desktop app that shares them. The app is not a default member: plain `cargo build`/`test` skip it.
-- JavaScript: a pnpm workspace (`pnpm-workspace.yaml`, one lockfile in the root) of `desktop` and
-  `packages/glut`, the component library `@uxmichael/glut` that other applications can use, too.
+- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.95+, required by LanceDB).
+- The root crate is binary only (**no lib target**). Workspace members are the libraries
+  `crates/persuader-boards` (Kanban boards), `crates/persuader-config` (config files), `crates/persuader-extensions` (extensions),
+  `crates/persuader-knowledge` (vector database) and
+  `crates/persuader-models` (model library).
+- This repository is the agent and its command line, **without any graphical interface**. The desktop app and its
+  component library Glut are in the repository [persuader-workbench](https://github.com/UXMichael/persuader-workbench). It
+  includes this one as a Git submodule at a fixed commit and uses the crates in `crates/`, the config schema,
+  `persuader --acp`, and in its tests some sources (`src/cli/commands.rs`, `src/acp/mod.rs`, `src/acp/options.rs`,
+  `src/boards.rs`, `src/extensions.rs`, `src/lsp/config.rs`). Keep their public interfaces and paths in mind.
 - LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
 - Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
   URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
   i.e. `~/.cargo/registry/src/*/liter-llm-<version>/schemas/providers.json` for the version in
   `Cargo.lock` (online: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json). Check it before claiming a
   provider is (un)supported; don't add per-provider options that liter-llm already handles.
+- The crate `persuader-knowledge` embeds LanceDB (its feature `lancedb`, on by default), which takes about 10
+  minutes to build from scratch. `--no-default-features` leaves it out.
 - Cargo features: `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
   it both rank by keywords), `pdf` (PDF documents in the search) and `lang-*` (tree-sitter grammars
   for the repo map). All are on by default.
@@ -38,11 +43,6 @@ cargo test                       # all unit tests of the CLI and the libraries (
 cargo test -p persuader-config   # only the config crate (seconds)
 cargo test editblock             # filter by name
 cargo clippy                     # lint
-cd desktop && pnpm install && pnpm build && pnpm test   # desktop frontend (type check, tests)
-cd packages/glut && pnpm storybook   # component library; also: pnpm typecheck, test, build-storybook
-cargo test -p persuader-desktop  # its Rust side; needs desktop/dist from `pnpm build`
-cd desktop && pnpm tauri dev     # run the desktop app
-cd desktop && pnpm bundle        # installer of the desktop app with the CLI inside
 cargo fmt                        # format
 cargo run -- -m "say hi" --dry-run true --no-git true   # one-shot smoke test
 cargo live-test                  # live tests against local LLMs + IntelliJ MCP (alias in .cargo/config.toml)
@@ -79,41 +79,15 @@ crates/persuader-extensions/
                       extensions as packages: lib.rs (manifest `extension.json`, the user's choice bound to a
                       fingerprint of all files), install.rs (from catalog, folder, Git), catalog.rs and
                       catalog/ (those that come with persuader; list new files in catalog.rs)
+crates/persuader-knowledge/
+                      knowledge database on LanceDB: passages of files and their vectors, kept in step with the
+                      files, usable by several processes; `Collection::sync` and `search`
 crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
                       download/cache/lookup), alias.rs (model aliases),
                       price.rs (what a request costs), usage.rs (log of all
                       requests and its overview)
-desktop/              desktop app (Tauri 2, React, TypeScript 7.1, Vite; see desktop/README.md).
-                      src/: config.ts (schema, diff), validation.ts (Zod schema built from the
-                      JSON Schema, rules across keys), fields.tsx (form generated from
-                      the schema), model.tsx + providers.ts (provider and model of an `llm` object),
-                      sections.ts (pages by topic), App.tsx; agent.tsx (agent state), chat.ts
-                      (events -> conversation), usage.tsx (tokens, costs, context), UsageView.tsx
-                      (page "Usage"), review.tsx (comments on changes), TerminalPanel.tsx,
-                      ChatView.tsx (model output is untrusted: no raw HTML, no images, links only in the
-                      browser),
-                      ModelsView.tsx + library.tsx (page "Models", model of a chat), settings.tsx (the
-                      app's own settings), i18n.ts + locales/ (languages, texts by area), testing.ts (stand-in for the tests);
-                      Setup.tsx (is the folder a project? stepper that creates its config);
-                      SidePanel.tsx (tabs: files in the chat, undo, chats), tasks.tsx (tasks that run at the same
-                      time, each with an agent, on request in a Git worktree), KnowledgeView.tsx (notes, documents),
-                      TeamView.tsx (page "Team": who has which prompt, MCP tools and documents),
-                      boards.ts (reads the boards, starts a team when it has work), BoardsView.tsx (page "Boards"),
-                      markdown.tsx (untrusted Markdown),
-                      ExtensionsView.tsx (page "Extensions": installed ones, catalog);
-                      src-tauri/: config.rs (read and change config files), llm.rs (providers and model lists
-                      from liter-llm, for settings and library), library.rs (`models.json` and the models of
-                      all sources), settings.rs (`gui.json`), worktrees.rs (creates, merges
-                      and removes the tasks' worktrees with `git`), terminal.rs (a shell per task),
-                      review.rs (words the comments), boards.rs (Kanban boards), usage.rs (usage overview), agent.rs (runs a
-                      `persuader --acp` per task, ACP client). Plan: docs/gui-implementation-plan.md. Everything beyond the config is meant to go
-                      through `persuader --acp`, never around it
-packages/glut/        component library of the design system "Glut" (React, `@uxmichael/glut`), also for
-                      other applications: components and their stories (Storybook), styles copied from
-                      the design system; must not depend on persuader. The desktop app uses its
-                      source; use its components there, not `g-` classes. See packages/glut/README.md
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
                       their own Coder, editor approval, `CoderObserver` updates; files.rs: extension
@@ -244,11 +218,12 @@ DEVELOP.md            longer build/run/debug guide for humans
   matching top-level config key works through `config_to_args` in `src/cli/config.rs`, document it in
   `config/persuader.conf.json`, `config/persuader.conf.schema.json` (property with `description`)
   and the options table in `README.md`. The schema tests fail when an option has no schema entry.
-  The desktop app shows it under "Other" unless `desktop/src/sections.ts` puts it on a page.
+  The desktop app shows it by itself once its submodule has moved.
 - **Config checks at startup** (`TeamConfig::parse`, `parse_mcp_config`, `apply_config`, ...): what a
   JSON Schema can express goes into `config/persuader.conf.schema.json` (`pattern` with
-  `patternErrorMessage`), rules across keys into `rules` in `desktop/src/validation.ts`, so that the
-  settings show the mistake at its field before persuader refuses the config.
+  `patternErrorMessage`), so that editors and the settings
+  of the app show the mistake at its field. Rules across keys belong into the app, too (`desktop/src/validation.ts` in
+  persuader-workbench).
 - **Integrated MCP servers** (`sap_adt`) have their own config sections; keys map to
   `--<section>` (`enabled`) and `--<section>-<key>` in `config_to_args`. Secrets such as
   `sap_adt.password` come only from the environment.
@@ -257,12 +232,12 @@ DEVELOP.md            longer build/run/debug guide for humans
 - **Config precedence:** CLI > env vars > project `.persuader.conf.json` (cwd beats git root, or
   `--config`) > user default config. The `llm` object is liter-llm's `LlmConfig` 1:1; don't
   invent keys there.
-- **App settings:** only what the terminal has no use for goes into `gui.json`
-  (`desktop/src-tauri/src/settings.rs`); everything about the agent stays in the shared config files
-  and `models.json`. `models.json` never holds an API key, only the name of its environment variable.
-- **Texts of the desktop app:** never in the code, but in `desktop/src/locales/en/` and `de/` (see "Languages" in
-  `desktop/README.md`). A changed description in the config schema, slash command, ACP mode, answer or
-  extension of the catalog also needs its German text in `locales/de/sources/`; `desktop/src/i18n.test.tsx` checks it.
+- **What a session reads from the project** (config, prompts, skills, notes, ...) comes from `Args::options_dir` or
+  `Coder::options_dir`, not from the working directory: the team of a board has the options of the project, not of
+  its worktree.
+- **For the desktop app:** `models.json` never holds an API key, only the name of its environment variable. A
+  changed description in the config schema, slash command, ACP mode, answer or extension of the catalog needs its
+  German text in persuader-workbench when the submodule moves there; its tests show what is missing.
 - **New model alias/settings:** `crates/persuader-models/src/alias.rs`, `src/llm/models.rs` and the model table in `README.md`.
 - **New slash command:** `src/cli/commands.rs`: the handler and an entry in `COMMANDS` (`/help`,
   completion, ACP), and the README command table. Handlers in `run_command` also run in ACP mode;
@@ -299,8 +274,6 @@ DEVELOP.md            longer build/run/debug guide for humans
 - Hooks of extensions (`src/tools/hooks.rs`) can only stop or change a call: they run before the rules and the
   question. A hook that fails blocks, and its files are compared before every run. Every way to call a tool or
   to write an edit of the model must pass them, also in subagents.
-- Removing a worktree (`desktop/src-tauri/src/worktrees.rs`) must never lose uncommitted work without the
-  user's confirmation: it needs the token of the state the user has seen.
 - Agents of a team run at the same time. Never edit a file or commit around `Coder::claim` and
   `Workspace::lock_repo`, and never wait (for a model, the user, another agent) while holding a lock.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;

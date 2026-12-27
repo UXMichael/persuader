@@ -278,7 +278,7 @@ impl SessionFactory for AgentSetup {
 
     fn extensions(&self, cwd: &Path) -> Extensions {
         if self.args.extensions {
-            crate::extensions::load(cwd)
+            crate::extensions::load(&self.args.options_dir(cwd))
         } else {
             Extensions::default()
         }

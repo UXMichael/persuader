@@ -6,7 +6,7 @@ You chat with an LLM about the files you add to the session. The tool applies th
 returns to your files and, when run inside a git repository, commits each change automatically so
 you can review or undo it.
 
-> Status: version 0.8.0. A working core, not full parity with upstream aider: there are no images,
+> Status: version 0.11.0. A working core, not full parity with upstream aider: there are no images,
 > voice, web scraping or browser UI. On top of aider's chat-and-edit loop persuader adds MCP tools,
 > language servers, memory, editor integration and a team mode.
 
@@ -32,6 +32,8 @@ What it does:
 - **Team mode**: a [team lead coordinates several agents](#team-mode), each with its own role and
   model.
 - **Editors**: runs as an [ACP agent](#editor-integration-acp) in JetBrains IDEs, Zed and VS Code.
+- **Desktop app**: [persuader workbench](https://github.com/UXMichael/persuader-workbench), a repository of its own, is the graphical app. It
+  contains persuader; this repository is the agent and its command line.
 
 ## Installing release builds
 
@@ -74,7 +76,7 @@ exists". A version with a suffix such as `0.8.1-beta.1` is published as a prerel
 
 ## Building
 
-You need a recent stable Rust toolchain (edition 2024, so Rust 1.89 or newer). Git is optional but
+You need a recent stable Rust toolchain (Rust 1.95 or newer). Git is optional but
 recommended.
 
 ```sh
@@ -276,7 +278,7 @@ chat histories; there is no separate weak model, so persuader needs only one mod
 ### Model library: provider profiles, own models and prices
 
 `models.json` next to the user config holds what the terminal and the
-[desktop app](desktop/README.md) share about models. The app's page "Models" edits it, or you do; it is
+[desktop app](https://github.com/UXMichael/persuader-workbench) share about models. The app's page "Models" edits it, or you do; it is
 JSON with comments:
 
 ```jsonc
@@ -307,7 +309,7 @@ JSON with comments:
 ### Tokens and costs
 
 After each answer persuader shows the tokens and the estimated costs of the answer and the session, the
-[desktop app](desktop/README.md) below the answer and below the message field. Counted are all requests:
+[desktop app](https://github.com/UXMichael/persuader-workbench) below the answer and below the message field. Counted are all requests:
 also commit messages, summaries of the history and the members of a team.
 
 - The prices come from the model library, else from the model metadata below, including those for cached
@@ -1186,7 +1188,7 @@ How it behaves:
   with `_persuader/undo/next` and `run` (see `src/acp/undo.rs`). Memory notes and documents are managed
   with `_persuader/memory/*` and `_persuader/docs/*` (see `src/acp/knowledge.rs`);
   `_persuader/team/get` describes the team with prompts, servers and documents, with `team` one of `teams`. The
-  [desktop app](desktop/README.md) uses them.
+  [desktop app](https://github.com/UXMichael/persuader-workbench) uses them.
 - Sessions are stored in `~/.persuader/sessions/` (`PERSUADER_STATE_DIR`), so editors that support it
   can list, continue and delete them. A continued session has its messages, mode and files again, but
   not its undo steps, "Always allow" decisions or the team members' memory of it. The files hold the
@@ -1314,7 +1316,7 @@ fewer tools to choose from, and its search finds what belongs to its role:
 
 On a Kanban board you collect work for a team, and the team works it off by itself. A project can have
 several boards and the config several teams; each board is assigned to one team. The boards are on the page
-"Boards" of the [desktop app](desktop/README.md), where you create them and their work items.
+"Boards" of the [desktop app](https://github.com/UXMichael/persuader-workbench), where you create them and their work items.
 
 | Lane             | What it means                                                                   |
 |------------------|---------------------------------------------------------------------------------|
@@ -1335,6 +1337,11 @@ several boards and the config several teams; each board is assigned to one team.
 - One item is one turn with a fresh context. The team works like in [team mode](#team-mode), which
   does not have to be on: it edits, commits and asks before tool calls by the same rules.
   The board is no way around an approval; to let a team work without you, set [rules](#approvals).
+
+A board belongs to one project, and its team takes everything from there: config, prompts, skills, MCP
+servers of `.mcp.json`, extensions, notes and documents. This also holds when it works in a Git worktree, which
+has only what was committed when it was created. The page "Projects" of the app shows the boards of all
+projects; in the settings of a board you give it to another one.
 
 More teams have a name each and look like `team`, with a `lead` and `agents`:
 
@@ -1411,7 +1418,6 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--brave <BOOL>`                           | `PERSUADER_BRAVE`                           | `false`                        |
 | `-m, --message <TEXT>`                     | `PERSUADER_MESSAGE`                         | –                              |
 | `--acp` (also `-acp`)                      | `PERSUADER_ACP`                             | `false` (ACP agent on stdio)   |
-| `--gui`                                    | `PERSUADER_GUI`                             | `false` (needs `--features gui`) |
 | `--read <FILE>` (repeatable)               | –                                           | –                              |
 | `--input-history-file <PATH>`              | `PERSUADER_INPUT_HISTORY_FILE`              | `~/.persuader.input.history`   |
 | `--chat-history-file <PATH>`               | `PERSUADER_CHAT_HISTORY_FILE`               | `.persuader.chat.history.md`   |
@@ -1491,8 +1497,6 @@ to be committed if you want to share the notes.
 ## Project layout
 
 ```
-desktop/           desktop app (Tauri, React), in development, see desktop/README.md
-packages/glut/     React components of the app, usable elsewhere, see packages/glut/README.md
 crates/persuader-config/  config files, shared with other frontends
   src/lib.rs       locations, loading and merging (also legacy TOML)
   src/jsonc.rs     JSON with comments and trailing commas
@@ -1506,9 +1510,6 @@ src/
   main.rs          entry point: startup wiring, interactive loop, follow-ups
   acp/             Agent Client Protocol mode (`--acp`) for editors
     rpc.rs         newline-delimited JSON-RPC transport on stdin/stdout
-  gui/             egui GUI mode (`--gui`), behind the optional `gui` cargo feature
-    state.rs       GUI event stream and shared state
-    observer.rs    session events pushed into the GUI channel
   cli/             terminal front end
     args.rs        command-line options (clap)
     config.rs      merged config to options, liter-llm `llm` table, precedence

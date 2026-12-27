@@ -195,6 +195,8 @@ pub trait CoderObserver: Send + Sync {
 
 pub struct Coder {
     pub root: PathBuf,
+    /// Where the options of the project are, see [`crate::cli::args::Args::options_dir`].
+    pub options_dir: PathBuf,
     pub model: ModelSettings,
     pub chat_mode: String,
     pub files: Vec<PathBuf>,
@@ -341,6 +343,7 @@ impl Coder {
         repo: Option<GitRepo>,
     ) -> Self {
         Self {
+            options_dir: root.clone(),
             root,
             model,
             chat_mode: "code".to_string(),

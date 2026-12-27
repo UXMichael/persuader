@@ -212,7 +212,7 @@ pub fn command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) -> Result
         .split_once(char::is_whitespace)
         .unwrap_or((arguments.trim(), ""));
     let rest = rest.trim();
-    let mut all = load(&coder.root);
+    let mut all = load(&coder.options_dir);
     match (action, rest) {
         ("", _) => list(&all, io),
         ("catalog", "") => {
@@ -233,10 +233,12 @@ pub fn command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) -> Result
                 }
                 _ => (rest, Scope::User),
             };
-            let root = coder.repo.as_ref().map_or(&coder.root, |repo| &repo.root);
+            let root = crate::repo::GitRepo::discover(&coder.options_dir)
+                .filter(|_| coder.repo.is_some())
+                .map_or_else(|| coder.options_dir.clone(), |repo| repo.root);
             let target = match scope {
                 Scope::User => persuader_extensions::user_dir()?,
-                Scope::Project => persuader_extensions::project_dir(root),
+                Scope::Project => persuader_extensions::project_dir(&root),
             };
             let extension = persuader_extensions::install(source, &coder.root, &target, scope)?;
             io.tool_output(&visible(&extension.describe()));
