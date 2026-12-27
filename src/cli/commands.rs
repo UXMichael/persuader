@@ -84,6 +84,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     command("remember", "[--user] <text>", "Save a memory note"),
     command("forget", "<name>", "Delete a memory note"),
     command("docs", "[add|remove|search]", "List, add, remove or search documents"),
+    terminal("servers", "[login|logout]", "List your persuader-servers, sign in to one or forget it"),
     terminal("brave", "[on|off]", "Run tool calls without confirmation"),
     command("help", "", "List the commands"),
     terminal("exit", "", "End persuader"),
@@ -281,6 +282,7 @@ pub fn handle_command(
             io.tool_output(&String::from_utf8_lossy(&output.stdout));
             if !output.status.success() { io.tool_error(&String::from_utf8_lossy(&output.stderr)); }
         }
+        "servers" => crate::servers::command(arguments, io)?,
         "brave" => {
             let enabled = match arguments.trim().to_ascii_lowercase().as_str() {
                 "" => !brave.load(Ordering::Relaxed),
