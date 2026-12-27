@@ -1,0 +1,8 @@
+{
+  "name": "redact-wasm",
+  "version": "0.1.0",
+  "description": "Replaces keys in the results of tools before the model sees them. An example of a hook without access to files and network.",
+  "hooks": {
+    "after_tool": [{ "wasm": "redact.wasm" }]
+  }
+}
