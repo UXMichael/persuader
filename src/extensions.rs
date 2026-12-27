@@ -23,6 +23,7 @@ use crate::cli::commands::{CommandOutput, parse_command};
 use crate::coders::Coder;
 use crate::context::skills::SkillStore;
 use crate::mcp::{self, McpServerConfig, parse_mcp_config};
+use crate::servers;
 use crate::profiles::{self, Profile, Profiles};
 use crate::tools::hooks::Hooks;
 use crate::utils::visible;
@@ -387,7 +388,7 @@ pub fn question(extension: &Extension) -> String {
     format!("{why} {programs}\n{}", visible(&extension.describe()))
 }
 
-const USAGE: &str = "Usage: /extensions [show|enable|disable|update|remove <name>] | update <name> <source> | catalog | install [--project] <name in the catalog, folder or Git address>";
+const USAGE: &str = "Usage: /extensions [show|enable|disable|update|remove <name>] | update <name> <source> | catalog | offered | install [--project] <name in the catalog, folder, Git address or address of a server>";
 
 /// Whether `input` is the command `/extensions`. Sessions do not ask about new
 /// extensions before it, because it may be the answer, and call [`sync`] after it.
@@ -417,6 +418,7 @@ pub fn command(arguments: &str, coder: &mut Coder, io: &dyn CommandOutput) -> Re
             });
             io.tool_output(&lines.collect::<Vec<_>>().join("\n"));
         }
+        ("offered", "") => servers::show_offered(&all, io)?,
         ("install", rest) if !rest.is_empty() => {
             let (source, scope) = match rest.strip_prefix("--project") {
                 Some(source) if source.starts_with(char::is_whitespace) => {
@@ -431,7 +433,7 @@ pub fn command(arguments: &str, coder: &mut Coder, io: &dyn CommandOutput) -> Re
                 Scope::User => persuader_extensions::user_dir()?,
                 Scope::Project => persuader_extensions::project_dir(&root),
             };
-            let extension = all.install(source, &coder.root, &target, scope)?;
+            let extension = all.install(source, &coder.root, &target, scope, &servers::load)?;
             io.tool_output(&visible(&extension.describe()));
             io.tool_output(&format!(
                 "Installed, but it does nothing until you allow it: /extensions enable {}",
@@ -444,7 +446,7 @@ pub fn command(arguments: &str, coder: &mut Coder, io: &dyn CommandOutput) -> Re
             let extension = all
                 .find(name)
                 .with_context(|| format!("there is no extension `{name}`"))?;
-            match all.update(extension, source, &coder.root)? {
+            match all.update(extension, source, &coder.root, &servers::load)? {
                 None => io.tool_output(&format!("{name} is up to date.")),
                 Some(new) => {
                     io.tool_output(&visible(&new.describe()));

@@ -995,7 +995,7 @@ my-kit/
   tests, release notes, a browser with Playwright, documentation with Context7, and two with hooks:
   `protected-paths` keeps files from being changed, `redact-secrets` hides keys in results), and
   `/extensions install [--project] <source>` installs one from the catalog, a folder or a Git repository
-  (`https://example.com/tools.git#folder/in/it`). Then `/extensions enable <name>` allows it, `disable`
+  (`https://example.com/tools.git#folder/in/it`), or from a [persuader-server](#persuader-servers). Then `/extensions enable <name>` allows it, `disable`
   switches it off, `show` tells what it contains and `remove` deletes it. The desktop app has a page for this.
 - **`/extensions update <name>`** gets it again from where it was installed from, or from another source that you
   name after it. The new version does nothing until you allow it.
@@ -1015,6 +1015,18 @@ my-kit/
 - Extensions of other programs, such as aider-desk, do not work here.
 
 `"extensions": false` turns all of them off.
+
+### persuader-servers
+
+A [persuader-server](https://github.com/UXMichael/persuader-server) offers extensions to its users.
+`/servers login <address>` signs in through the browser, `/servers` lists your servers and `/servers logout <address>`
+forgets one. The desktop app uses the same servers. The tokens are in the keychain of the system; where there is
+none, as often under WSL, they are in `~/.persuader/servers.json`, which only you can read.
+
+`/extensions offered` lists what the servers offer you, with the command that installs it, and says where the server
+has another version than the one you have. The source of such an extension is `persuader+<address>#<name>`, for
+example `persuader+https://config.example.com/#my-kit`. What comes from a server does nothing until you
+allow it, like any other extension, and nothing is installed or updated without a command of yours.
 
 ### Hooks
 
@@ -1152,6 +1164,7 @@ search as a tool only.
 | `/mcp [reset]`                | List connected MCP servers and their tools; `reset` forgets the choices about `.mcp.json` |
 | `/skills`                     | List the skills of the project, your personal ones and those of extensions|
 | `/extensions [command]`       | List, install, update, allow, switch off or remove [extensions](#extensions)|
+| `/servers [login\|logout]`    | List your [persuader-servers](#persuader-servers), sign in to one or forget it |
 | `/<skill> [arguments]`        | Use a skill                                                         |
 | `/brave [on\|off]`            | Toggle brave mode (tool calls run without confirmation)             |
 | `/lsp`                        | Show the installed and running language servers                     |

@@ -1,6 +1,6 @@
-//! Installs extensions from the catalog, a folder or a Git repository, updates
-//! and removes them. Installing only copies files: nothing of an extension runs or
-//! has any effect before the user allows it.
+//! Installs extensions from the catalog, a folder, a Git repository or a
+//! persuader-server, updates and removes them. Installing only copies files: nothing
+//! of an extension runs or has any effect before the user allows it.
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::fs;
@@ -15,19 +15,45 @@ use crate::{
 /// Where each extension was installed from, next to the choices.
 const SOURCES_FILE: &str = "extension-sources.json";
 
+/// How the address of an extension on a persuader-server begins:
+/// `persuader+https://config.example.com/#kit`.
+const SERVER: &str = "persuader+";
+
+/// The source of the extension `name` that the server at `url` offers.
+pub fn server_source(url: &str, name: &str) -> String {
+    format!("{SERVER}{url}#{name}")
+}
+
+/// Loads the files of an extension from a persuader-server: its address, the name of
+/// the extension and the folder to create. This crate knows no servers and no
+/// tokens, so the program that uses it does that.
+pub type Load<'a> = &'a dyn Fn(&str, &str, &Path) -> Result<()>;
+
 /// Installs the extension `source` into `target`, the folder of all extensions
 /// of a `scope`, and returns it. `source` is a name in the catalog, a folder,
 /// or the address of a Git repository, on request with a folder in it
 /// (`https://example.com/tools.git#extensions/kit`). A relative folder is one of
 /// `base`.
 pub fn install(source: &str, base: &Path, target: &Path, scope: Scope) -> Result<Extension> {
+    install_with(source, base, target, scope, &|_, _, _| {
+        bail!("this program cannot install from a persuader-server")
+    })
+}
+
+fn install_with(
+    source: &str,
+    base: &Path,
+    target: &Path,
+    scope: Scope,
+    load: Load,
+) -> Result<Extension> {
     let source = source.trim();
     if source.is_empty() {
         bail!("name an extension of the catalog, a folder or the address of a Git repository");
     }
     fs::create_dir_all(target).with_context(|| format!("could not create {}", target.display()))?;
     let staging = Staging::new(target)?;
-    let extension = fetch(source, base, &staging, scope)?;
+    let extension = fetch(source, base, &staging, scope, load)?;
     let destination = target.join(extension.name());
     if destination.exists() {
         bail!(
@@ -47,7 +73,13 @@ fn move_folder(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Copies the extension `source` into `staging` and reads it there.
-fn fetch(source: &str, base: &Path, staging: &Staging, scope: Scope) -> Result<Extension> {
+fn fetch(
+    source: &str,
+    base: &Path,
+    staging: &Staging,
+    scope: Scope,
+    load: Load,
+) -> Result<Extension> {
     let folder = staging.0.join("extension");
     if let Some(files) = catalog::files(source) {
         for (path, text) in files {
@@ -57,6 +89,16 @@ fn fetch(source: &str, base: &Path, staging: &Staging, scope: Scope) -> Result<E
             }
             fs::write(&path, text).with_context(|| format!("could not write {}", path.display()))?;
         }
+    } else if let Some(address) = source.strip_prefix(SERVER) {
+        let (server, name) = address
+            .split_once('#')
+            .with_context(|| format!("`{source}` names no extension; add #<name>"))?;
+        load(server, name, &folder)?;
+        let extension = Extension::read(&folder, scope)?;
+        if extension.name() != name {
+            bail!("the server sent another extension, `{}`", extension.name());
+        }
+        return Ok(extension);
     } else if is_address(source) {
         let (address, inside) = source.split_once('#').unwrap_or((source, ""));
         let clone = staging.0.join("clone");
@@ -78,16 +120,17 @@ fn fetch(source: &str, base: &Path, staging: &Staging, scope: Scope) -> Result<E
 }
 
 impl Extensions {
-    /// Like [`install`], and remembers where the extension came from for
-    /// [`Self::update`].
+    /// Like [`install`], also from a persuader-server with `load`, and remembers where
+    /// the extension came from for [`Self::update`].
     pub fn install(
         &self,
         source: &str,
         base: &Path,
         target: &Path,
         scope: Scope,
+        load: Load,
     ) -> Result<Extension> {
-        let extension = install(source, base, target, scope)?;
+        let extension = install_with(source, base, target, scope, load)?;
         self.remember(&extension, source, base)?;
         Ok(extension)
     }
@@ -100,6 +143,7 @@ impl Extensions {
         extension: &Extension,
         source: Option<&str>,
         base: &Path,
+        load: Load,
     ) -> Result<Option<Extension>> {
         let name = extension.name();
         let source = match source {
@@ -113,7 +157,7 @@ impl Extensions {
             .parent()
             .context("the extension has no folder")?;
         let staging = Staging::new(target)?;
-        let new = fetch(&source, base, &staging, extension.scope)?;
+        let new = fetch(&source, base, &staging, extension.scope, load)?;
         if new.name() != name {
             bail!("`{source}` is another extension, `{}`", new.name());
         }
@@ -140,7 +184,8 @@ impl Extensions {
         Some(self.choices.as_deref()?.with_file_name(SOURCES_FILE))
     }
 
-    fn source_of(&self, extension: &Extension) -> Option<String> {
+    /// Where `extension` was installed from, if that is known.
+    pub fn source_of(&self, extension: &Extension) -> Option<String> {
         let sources = read_choices(&self.sources()?);
         Some(sources.get(&key_of(&extension.dir))?.as_str()?.to_string())
     }
@@ -181,7 +226,7 @@ pub fn remove(all: &Extensions, extension: &Extension) -> Result<()> {
 }
 
 fn is_address(source: &str) -> bool {
-    ["https://", "ssh://", "file://", "git@"]
+    [SERVER, "https://", "ssh://", "file://", "git@"]
         .iter()
         .any(|start| source.starts_with(start))
 }
@@ -300,6 +345,48 @@ mod tests {
     use super::*;
     use crate::{Choice, State};
 
+    fn no_server(_: &str, _: &str, _: &Path) -> Result<()> {
+        bail!("no server")
+    }
+
+    #[test]
+    fn a_server_brings_the_extension_and_its_updates() {
+        let temp = tempfile::tempdir().unwrap();
+        let (target, state) = (temp.path().join("extensions"), temp.path().join("state"));
+        let read = || Extensions::read(&[(target.clone(), Scope::User)], Some(&state));
+        // The server offers `kit` in this version, whatever name it is asked for.
+        let version = std::cell::Cell::new("1.0.0");
+        let load = |server: &str, _: &str, folder: &Path| {
+            assert_eq!(server, "https://config.example.com/");
+            fs::create_dir(folder)?;
+            let manifest = format!(r#"{{"name": "kit", "version": "{}"}}"#, version.get());
+            Ok(fs::write(folder.join(MANIFEST), manifest)?)
+        };
+        let source = server_source("https://config.example.com/", "kit");
+        let base = Path::new("elsewhere");
+
+        let kit = read().install(&source, base, &target, Scope::User, &load).unwrap();
+        assert_eq!((kit.state, read().source_of(&kit)), (State::New, Some(source)));
+        read().decide(&kit, Choice::Allow).unwrap();
+        assert_eq!(read().update(&kit, None, base, &load).unwrap(), None);
+        version.set("1.1.0");
+        assert!(read().update(&kit, None, base, &no_server).is_err());
+        assert!(kit.is_unchanged());
+        let new = read().update(&kit, None, base, &load).unwrap().unwrap();
+        assert_eq!(new.manifest.version, "1.1.0");
+        assert_eq!(read().find("kit").unwrap().state, State::Changed);
+
+        remove(&read(), &new).unwrap();
+        for (source, expected) in [
+            ("persuader+https://config.example.com/#other", "another extension"),
+            ("persuader+https://config.example.com/", "names no extension"),
+        ] {
+            let error = read().install(source, base, &target, Scope::User, &load).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+    }
+
     #[test]
     fn installed_removed_and_forgotten() {
         let temp = tempfile::tempdir().unwrap();
@@ -339,7 +426,7 @@ mod tests {
         let read = || Extensions::read(&[(target.clone(), Scope::User)], Some(&state));
         let update = |source: Option<&str>| {
             let all = read();
-            all.update(all.find("kit").unwrap(), source, Path::new("elsewhere"))
+            all.update(all.find("kit").unwrap(), source, Path::new("elsewhere"), &no_server)
         };
 
         // Installed without a note where it came from.

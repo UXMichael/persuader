@@ -12,6 +12,7 @@ mod mcp;
 mod profiles;
 mod prompts;
 mod repo;
+mod servers;
 mod team;
 mod tools;
 mod utils;

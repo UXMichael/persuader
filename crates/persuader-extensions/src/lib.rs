@@ -27,7 +27,7 @@ mod install;
 
 pub use hooks::{Event, Hook, Hooks};
 pub use catalog::catalog;
-pub use install::{install, remove};
+pub use install::{Load, install, remove, server_source};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};

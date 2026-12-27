@@ -76,7 +76,7 @@ crates/persuader-config/
                       worktrees use config, notes and documents of the main checkout)
 crates/persuader-extensions/
                       extensions as packages: lib.rs (manifest `extension.json`, the user's choice bound to a
-                      fingerprint of all files), install.rs (from catalog, folder, Git; updates), catalog.rs and
+                      fingerprint of all files), install.rs (from catalog, folder, Git, server; updates), catalog.rs and
                       catalog/ (those that come with persuader; list new files in catalog.rs)
 crates/persuader-knowledge/
                       knowledge database on LanceDB: passages of files and their vectors, kept in step with the
@@ -174,6 +174,8 @@ src/profiles.rs       agent profiles (config `profiles`, `agent-profile`): model
 src/extensions.rs     what an allowed extension adds to a session (servers, skills, commands, profiles,
                       hooks) and how running sessions follow changes (`has_news`, `sync`), `/extensions`; its
                       prompts are read in main.rs
+src/servers.rs        persuader-servers of the user (`/servers`) and the extensions they offer; the requests, sign-in and
+                      tokens are in the crate `persuader-client` of the repository persuader-server (pinned Git dependency)
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/utils.rs          small helpers (token estimate, fences, paths)
