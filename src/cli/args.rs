@@ -74,11 +74,6 @@ pub struct Args {
     /// editors such as Zed, JetBrains IDEs or VS Code. `-acp` works as well.
     #[arg(long, env = "PERSUADER_ACP", action = ArgAction::SetTrue)]
     pub acp: bool,
-    /// Show the session in an egui GUI window (experimental, requires the
-    /// optional `gui` cargo feature; without it persuader prints a build hint
-    /// and keeps working on the terminal).
-    #[arg(long, env = "PERSUADER_GUI", action = ArgAction::SetTrue)]
-    pub gui: bool,
     #[arg(long, short, env = "PERSUADER_MESSAGE")]
     pub message: Option<String>,
     #[arg(value_name = "FILE")]
@@ -351,7 +346,7 @@ impl Args {
             if self.acp {
                 continue;
             }
-            if self.gui || !std::io::stdin().is_terminal() {
+            if !std::io::stdin().is_terminal() {
                 eprintln!(
                     "Warning: the extension `{name}` is not used: allow it with `/extensions enable {name}` or start persuader in a terminal."
                 );
@@ -516,14 +511,6 @@ mod tests {
             assert_eq!(args.profiles.start(), Some(name).filter(|it| *it != "none"));
         }
         assert!(start(&["--agent-profile", "x"]).is_err());
-    }
-
-    #[test]
-    fn gui_flag_defaults_off_and_enables_with_the_flag() {
-        let args = Args::try_parse_from(["persuader"]).unwrap();
-        assert!(!args.gui, "the gui option needs the --gui flag or PERSUADER_GUI");
-        let args = Args::try_parse_from(["persuader", "--gui"]).unwrap();
-        assert!(args.gui);
     }
 
     #[test]

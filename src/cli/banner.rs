@@ -1,6 +1,6 @@
 //! The logo as ASCII art, shown when the interactive terminal starts: a
 //! sledgehammer forging hot iron on an anvil, the same motif as the desktop
-//! app's icon (`desktop/app-icon.svg`).
+//! app's icon (`desktop/app-icon.svg` in the repository persuader-workbench).
 //!
 //! Plain ASCII, because older Windows consoles lack the fonts for box drawing
 //! and block characters.

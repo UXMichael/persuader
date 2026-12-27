@@ -104,7 +104,7 @@ use:
 
 ## The desktop app
 
-The [desktop app](../README.md) is an ACP client like your editor: everything beyond the config
+The [desktop app](https://github.com/UXMichael/persuader-workbench) is an ACP client like your editor: everything beyond the config
 files goes through `persuader --acp`, never around it. That is why its chat, undo, files, notes,
 documents and team pages behave exactly like an editor session.
 

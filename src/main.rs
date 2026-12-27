@@ -4,7 +4,6 @@ mod cli;
 mod coders;
 mod context;
 mod extensions;
-mod gui;
 #[cfg(test)]
 mod live_tests;
 mod llm;
@@ -420,7 +419,7 @@ async fn run() -> Result<()> {
         .is_ok_and(|(_, config)| config.api_key.is_some());
     // Only the interactive terminal greets with the logo: one-shot output is
     // often piped, and in ACP mode stdout belongs to the protocol.
-    if !args.acp && !args.gui && args.message.is_none() && args.pretty {
+    if !args.acp && args.message.is_none() && args.pretty {
         cli::banner::show();
     }
     // ACP editors start the agent in the background; the check would only add
@@ -471,19 +470,6 @@ async fn run() -> Result<()> {
             eprintln!("Warning: {warning}");
         }
         return acp::serve_stdio(acp::AgentSetup {
-            args,
-            settings,
-            llm_config,
-            api_key_configured,
-            team,
-        })
-        .await;
-    }
-    if args.gui {
-        // The GUI owns the display; stdout stays free for its own output. It
-        // builds its Coder through the same AgentSetup the ACP branch uses, so
-        // MCP, LSP, memory and team wiring stay identical across frontends.
-        return gui::handle_dispatch(acp::AgentSetup {
             args,
             settings,
             llm_config,

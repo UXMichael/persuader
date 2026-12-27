@@ -414,21 +414,12 @@ unknown_key = 1
     }
 
     #[test]
-    fn gui_boolean_maps_to_the_flag_and_an_explicit_cli_value_wins() {
-        let config: Value = toml::from_str("gui = true\n").unwrap();
+    fn the_removed_gui_option_in_old_configs_is_ignored() {
+        let config = serde_json::json!({ "gui": true, "stream": true });
         let matches = Args::command().try_get_matches_from(["persuader"]).unwrap();
         let (tokens, unknown) = config_to_args(&config, &matches);
-        assert!(unknown.is_empty(), "unexpected unknown keys: {unknown:?}");
-        assert!(tokens.contains(&"--gui".to_string()));
-
-        // An explicit --gui on the command line wins: config_to_args skips
-        // the key entirely (the CLI flag stays in argv instead).
-        let raw = [OsString::from("persuader"), OsString::from("--gui")];
-        let matches = Args::command()
-            .try_get_matches_from(raw.iter().cloned())
-            .unwrap();
-        let (tokens, _) = config_to_args(&config, &matches);
-        assert!(!tokens.contains(&"--gui".to_string()), "the CLI value wins");
+        assert_eq!(unknown, ["gui"]);
+        assert!(!tokens.contains(&"--gui".to_string()));
     }
 
     #[test]

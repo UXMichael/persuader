@@ -12,6 +12,9 @@ change. It also runs MCP tools, including an integrated SAP ADT server and the h
   `src/mcp/tableau/` (its own Cargo package, not a module of the root crate).
 - LLM calls go through `liter-llm` 3; MCP through `rmcp`, pinned to `=3.16.0` in **both** crates.
   Bump the pin in both `Cargo.toml` files together.
+- The desktop app is a repository of its own, [persuader-workbench](https://github.com/UXMichael/persuader-workbench). It
+  includes this one as a Git submodule and uses the crates in `crates/`, the config schema and
+  `persuader --acp`. No graphical interface here.
 - Supported LLM providers live in liter-llm's registry (`schemas/providers.json` in the crate
   source). Check it before claiming a provider is (un)supported.
 
@@ -41,7 +44,6 @@ cargo live-test                  # alias in .cargo/config.toml; live tests, see 
 ```
 crates/persuader-boards/  Kanban boards of the projects: lanes, rules, files
 crates/persuader-config/  config files: paths, loading/merging, JSONC, comment-preserving edits
-desktop/           desktop app (Tauri 2, React, TypeScript, Vite), settings and chat
 src/main.rs        startup: args/config, MCP connect, REPL loop, one-shot mode, --acp dispatch
 src/acp/           ACP agent mode (--acp): JSON-RPC on stdio, sessions with their own Coder
 src/cli/           args.rs (clap; every flag has a PERSUADER_* env var), config.rs
