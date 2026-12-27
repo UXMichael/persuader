@@ -568,8 +568,9 @@ fn profile_command(arguments: &str, coder: &mut Coder, io: &dyn CommandOutput) -
 /// `/docs`: lists, adds, removes and searches the documents of the semantic
 /// search (project: `.persuader/docs/`, global: `docs/` next to the user config).
 /// `--agent <name>` means the documents of one agent of the team, `<team>.<name>` for a
-/// team of `teams`.
+/// team of `teams`, `--area <name>` those in one knowledge area.
 fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
+    use crate::context::areas::{self, Areas};
     use crate::context::rag::{Filter, Source, supported_formats};
     let Some(rag) = &coder.rag else {
         io.tool_warning("The semantic search is disabled (--rag false).");
@@ -579,7 +580,7 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
         .trim()
         .split_once(char::is_whitespace)
         .unwrap_or((arguments.trim(), ""));
-    let (mut global, mut agent, mut rest) = (false, None, rest.trim());
+    let (mut global, mut agent, mut area, mut rest) = (false, None, None, rest.trim());
     while let Some((option, after)) = rest
         .split_once(char::is_whitespace)
         .or((!rest.is_empty()).then_some((rest, "")))
@@ -597,14 +598,29 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
                 }
                 (agent, rest) = (Some(name), after.trim());
             }
+            "--area" => {
+                let after = after.trim();
+                // A folder may have spaces in its name.
+                let (name, after) = after
+                    .strip_prefix('"')
+                    .and_then(|quoted| quoted.split_once('"'))
+                    .or_else(|| after.split_once(char::is_whitespace))
+                    .unwrap_or((after, ""));
+                if let Err(error) = areas::check_area(name, "--area") {
+                    io.tool_warning(&format!("{error:#}"));
+                    return;
+                }
+                (area, rest) = (Some(name), after.trim());
+            }
             _ => break,
         }
     }
     // The chat's agent may lead a team and have documents of its own.
     let rag = &match agent {
-        Some(name) => std::sync::Arc::new(rag.for_agent(name, false)),
+        Some(name) => std::sync::Arc::new(rag.for_agent(name, Areas::none())),
         None => rag.shared_index().clone(),
     };
+    let covered = area.map_or(Areas::All, |area| Areas::Only(vec![area.to_string()]));
     let source = if global {
         Source::UserDoc
     } else {
@@ -623,7 +639,7 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
                 let documents: Vec<_> = rag
                     .documents()
                     .into_iter()
-                    .filter(|document| document.source == source)
+                    .filter(|document| document.source == source && covered.cover(&document.name))
                     .collect();
                 if documents.is_empty() {
                     io.tool_output("  (none)");
@@ -636,14 +652,25 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
                     ));
                 }
             }
+            if area.is_none() {
+                let documents = rag.documents();
+                let names = documents.iter().map(|document| document.name.as_str());
+                let areas: Vec<String> = areas::overview(names)
+                    .into_iter()
+                    .map(|(name, count)| format!("{name} ({count})"))
+                    .collect();
+                if !areas.is_empty() {
+                    io.tool_output(&format!("Knowledge areas: {}", areas.join(", ")));
+                }
+            }
             io.tool_output(&format!(
-                "Add documents with /docs add [--global] [--agent <name>] <file or folder> ({}).",
+                "Add documents with /docs add [--global] [--agent <name>] [--area <name>] <file or folder> ({}).",
                 supported_formats()
             ));
         }
         "add" => {
             if rest.is_empty() {
-                io.tool_warning("Usage: /docs add [--global] [--agent <name>] <file or folder> ...");
+                io.tool_warning("Usage: /docs add [--global] [--agent <name>] [--area <name>] <file or folder> ...");
                 return;
             }
             // A path with spaces works when it is the only argument.
@@ -656,7 +683,7 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
                     .collect()
             };
             for path in paths {
-                match rag.add_documents(source, &path) {
+                match rag.add_documents(source, area, &path) {
                     Ok(copied) => io.tool_output(&format!(
                         "Added {} {}(s) from {}; they are indexed with the next message.",
                         copied.len(),
@@ -669,21 +696,38 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
         }
         "remove" | "rm" => {
             if rest.is_empty() {
-                io.tool_warning("Usage: /docs remove [--global] [--agent <name>] <name> (see /docs)");
+                io.tool_warning("Usage: /docs remove [--global] [--agent <name>] [--area <name>] <name> (see /docs)");
                 return;
             }
-            match rag.remove_document(rest, global.then_some(source)) {
+            // Its name begins with the area.
+            let name = match area {
+                Some(area) => rag
+                    .documents()
+                    .into_iter()
+                    .map(|document| document.name)
+                    .find(|name| {
+                        covered.cover(name)
+                            && areas::area_of(name)
+                                .is_some_and(|folder| name[folder.len() + 1..] == *rest)
+                    })
+                    .unwrap_or_else(|| format!("{area}/{rest}")),
+                None => rest.to_string(),
+            };
+            match rag.remove_document(&name, global.then_some(source)) {
                 Ok(path) => io.tool_output(&format!("Deleted {}.", path.display())),
                 Err(error) => io.tool_warning(&format!("{error:#}")),
             }
         }
         "search" => {
             if rest.is_empty() {
-                io.tool_warning("Usage: /docs search <query>");
+                io.tool_warning("Usage: /docs search [--area <name>] <query>");
                 return;
             }
             rag.set_files(coder.repo_files());
-            let result = rag.search(rest, Filter::All, 10);
+            let result = match area {
+                Some(_) => rag.search_in(rest, Filter::Docs, 10, &covered),
+                None => rag.search(rest, Filter::All, 10),
+            };
             io.tool_output(&match (result.semantic, rag.embedder_id()) {
                 (true, Some(model)) => format!("Ranked by {model} ({} chunks):", result.chunks),
                 _ => format!("Ranked by keywords ({} chunks):", result.chunks),
@@ -809,6 +853,28 @@ mod tests {
         assert!(run("list --agent dba").contains("a file.md"));
         assert!(run("add --agent ../x a file.md").contains("agent names may only contain"));
         assert!(run("remove --global --agent dba a file.md").starts_with("Deleted"));
+
+        assert!(run("add --area \"My area\" a file.md").starts_with("Added 1"));
+        assert!(run("add --area sap a file.md").starts_with("Added 1"));
+        assert!(root.join("p/docs/My area/a file.md").exists());
+        let list = run("");
+        assert!(
+            list.contains("Knowledge areas: My area (1), sap (1)"),
+            "{list}"
+        );
+        let list = run("list --area SAP");
+        assert!(
+            list.contains("sap/a file.md") && !list.contains("My area"),
+            "{list}"
+        );
+        let found = run("search --area sap text");
+        assert!(
+            found.contains("sap/a file.md") && !found.contains("My area"),
+            "{found}"
+        );
+        assert!(run("add --area ../x a file.md").contains("is no knowledge area"));
+        assert!(run("remove --area SAP a file.md").starts_with("Deleted"));
+        assert!(root.join("p/docs/My area/a file.md").exists());
     }
 
     #[test]

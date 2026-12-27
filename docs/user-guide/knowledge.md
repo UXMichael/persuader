@@ -74,6 +74,28 @@ repository; later only new or changed text is embedded. Vectors are cached per p
 `"rag-context-tokens": 0` keeps it as a tool only. In [team mode](teams-and-boards.md) an agent can
 have documents of its own (`--agent <name>`).
 
+### Knowledge areas
+
+The subfolders of `docs/` are knowledge areas. `.persuader/docs/sap/` and `docs/sap/` next to the user
+config together are the area `sap`. An agent whose work needs only a part of the documents names its areas
+with `knowledge`, in an [agent profile](tools-and-approvals.md#agent-profiles) or for an agent of a [team](teams-and-boards.md):
+
+```jsonc
+"profiles": {
+    "abap": { "prompt": "You develop in ABAP.", "knowledge": ["sap"] },
+    "sales": { "prompt": "You write offers.", "knowledge": ["sales", "legal"] }
+}
+```
+
+- `/docs add [--global] --area sap <path>` copies documents into an area and creates it if needed; you can also
+  copy them there yourself. `/docs` lists the areas, `/docs search --area sap <query>` searches only there.
+- With `knowledge` the agent gets neither excerpts nor search results from other areas, or from documents that
+  are directly in `docs/`. Without it everything is searched, with an empty list no shared document.
+- The code and documentation of the repository are always searched, as are a team agent's own documents.
+- When the lead of a team also has a profile with `knowledge`, it finds what is in the areas of both.
+- persuader says so when an area has no documents, for example because its name is misspelled.
+- Areas keep the search on topic. They do not protect documents: an agent can still read files with its tools.
+
 ## Claude skills
 
 A skill is a folder with a `SKILL.md` (YAML front matter and Markdown) and optional supporting

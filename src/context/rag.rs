@@ -16,6 +16,9 @@
 //! `team/<agent>/docs/` next to the shared directories. Its index searches these and passes the
 //! rest on to the shared index, so that the code is embedded only once.
 //!
+//! The subfolders of the documents directories are knowledge areas ([`crate::context::areas`]). An
+//! agent that names its areas finds the shared documents only there.
+//!
 //! Every user turn is searched once ([`crate::coders::Coder`]): code hits personalize the repo map
 //! (their files and names rank higher), document hits are added as excerpts within a token
 //! budget. Small local models get the relevant context without having to call a tool; stronger
@@ -34,6 +37,7 @@
 //! query ([`crate::context::keywords`]), so that names and numbers are found, too. Without an
 //! embedding model only words count.
 
+use crate::context::areas::{self, Areas};
 use crate::context::embeddings::{self, Embedder};
 use crate::context::keywords;
 use crate::repo::map;
@@ -249,8 +253,10 @@ struct State {
 /// The shared index below that of an agent.
 struct Shared {
     index: Arc<RagIndex>,
-    /// Whether the agent also finds the shared documents.
-    docs: bool,
+    /// The shared documents the agent finds.
+    docs: Areas,
+    /// The areas of the agent profile, which limit them further.
+    profile: Areas,
 }
 
 /// Where the documents are in the database.
@@ -355,9 +361,9 @@ impl RagIndex {
     }
 
     /// The index of the team agent `name` (checked by [`crate::team::check_agent_id`]): its own
-    /// documents, the code and docs of the repository and, with `shared_docs`, the documents
-    /// that all agents share.
-    pub fn for_agent(self: &Arc<Self>, name: &str, shared_docs: bool) -> Self {
+    /// documents, the code and docs of the repository and, of the documents that all agents
+    /// share, those in `shared_docs`.
+    pub fn for_agent(self: &Arc<Self>, name: &str, shared_docs: Areas) -> Self {
         let shared = self.shared_index();
         let own = |dir: &Option<PathBuf>| {
             let parent = dir.as_ref()?.parent()?;
@@ -389,8 +395,67 @@ impl RagIndex {
         index.shared = Some(Shared {
             index: Arc::clone(shared),
             docs: shared_docs,
+            profile: Areas::All,
         });
         index
+    }
+
+    /// This index for a chat whose agent profile searches only `areas` of the shared documents.
+    /// It takes the place of the areas of the profile before.
+    pub fn with_profile(self: &Arc<Self>, areas: &Areas) -> Arc<Self> {
+        let current = self
+            .shared
+            .as_ref()
+            .map_or(&Areas::All, |shared| &shared.profile);
+        if current == areas {
+            return Arc::clone(self);
+        }
+        let has_docs = self.project_docs.is_some() || self.user_docs.is_some();
+        let (docs, own) = match &self.shared {
+            Some(shared) if has_docs => (shared.docs.clone(), true),
+            // It was made here for the profile before.
+            Some(shared) if *areas == Areas::All => return Arc::clone(&shared.index),
+            _ => (Areas::All, false),
+        };
+        let own_dir = |dir: &Option<PathBuf>| dir.clone().filter(|_| own);
+        let mut index = Self::new(
+            self.root.clone(),
+            own_dir(&self.project_docs),
+            own_dir(&self.user_docs),
+            self.cache_file.clone().filter(|_| own),
+        );
+        index.shown_dirs = self.shown_dirs.clone();
+        index.embedder = self.embedder.clone();
+        #[cfg(feature = "lancedb")]
+        {
+            index.database = self.database.clone().filter(|_| own);
+        }
+        index.shared = Some(Shared {
+            index: Arc::clone(self.shared_index()),
+            docs,
+            profile: areas.clone(),
+        });
+        Arc::new(index)
+    }
+
+    /// The knowledge areas of the documents that all agents share, with their number of
+    /// documents.
+    pub fn areas(self: &Arc<Self>) -> Vec<(String, usize)> {
+        let documents = self.shared_index().documents();
+        areas::overview(documents.iter().map(|document| document.name.as_str()))
+    }
+
+    /// Those of `areas` that have no documents, for example because of a typing mistake.
+    pub fn missing(self: &Arc<Self>, areas: &Areas) -> Vec<String> {
+        let Some(names) = areas.names().filter(|names| !names.is_empty()) else {
+            return Vec::new();
+        };
+        let documents = self.shared_index().documents();
+        let empty = |name: &&String| {
+            let area = Areas::Only(vec![name.to_string()]);
+            !documents.iter().any(|document| area.cover(&document.name))
+        };
+        names.iter().filter(empty).cloned().collect()
     }
 
     /// The index all agents share: this one unless it belongs to an agent.
@@ -439,12 +504,35 @@ impl RagIndex {
         documents
     }
 
-    /// Copies `file` (or the documents in a directory) into the documents directory of `source`
-    /// and returns the copied paths.
-    pub fn add_documents(&self, source: Source, file: &Path) -> Result<Vec<PathBuf>> {
-        let dir = self
+    /// Copies `file` (or the documents in a directory) into the documents directory of `source`,
+    /// or into its knowledge area `area`, and returns the copied paths.
+    pub fn add_documents(
+        &self,
+        source: Source,
+        area: Option<&str>,
+        file: &Path,
+    ) -> Result<Vec<PathBuf>> {
+        let mut dir = self
             .docs_dir(source)
-            .with_context(|| format!("there is no {} directory", source.name()))?;
+            .with_context(|| format!("there is no {} directory", source.name()))?
+            .to_path_buf();
+        if let Some(area) = area {
+            areas::check_area(area, "area")?;
+            // The folder may be there with other case.
+            let documents = self.documents();
+            let known = areas::overview(
+                documents
+                    .iter()
+                    .filter(|document| document.source == source)
+                    .map(|document| document.name.as_str()),
+            );
+            let wanted = Areas::Only(vec![area.to_string()]);
+            let folder = known
+                .into_iter()
+                .map(|(name, _)| name)
+                .find(|name| wanted.cover(&format!("{name}/")));
+            dir.push(folder.as_deref().unwrap_or(area));
+        }
         let mut copied = Vec::new();
         if file.is_dir() {
             let base = file.file_name().map(PathBuf::from).unwrap_or_default();
@@ -510,32 +598,46 @@ impl RagIndex {
     /// The `limit` chunks that best match `query`. Blocking: reads changed files, loads the
     /// embedding model on first use and embeds new text.
     pub fn search(&self, query: &str, filter: Filter, limit: usize) -> SearchResult {
-        let Some(shared) = &self.shared else {
-            return self.search_own(query, filter, limit, true);
-        };
-        let rest = shared.index.search_own(query, filter, limit, shared.docs);
-        if filter == Filter::Code {
-            return rest;
-        }
-        merge(self.search_own(query, filter, limit, true), rest, limit)
+        self.search_in(query, filter, limit, &Areas::All)
     }
 
-    /// Searches without the shared index. Without `documents` those of the documents
-    /// directories are no hits; they stay in the index, which others use, too.
+    /// Like [`Self::search`], with only the documents in `areas`.
+    pub fn search_in(
+        &self,
+        query: &str,
+        filter: Filter,
+        limit: usize,
+        areas: &Areas,
+    ) -> SearchResult {
+        let Some(shared) = &self.shared else {
+            return self.search_own(query, filter, limit, areas);
+        };
+        let found = areas.and(&shared.docs).and(&shared.profile);
+        let rest = shared.index.search_own(query, filter, limit, &found);
+        if filter == Filter::Code || (self.project_docs.is_none() && self.user_docs.is_none()) {
+            return rest;
+        }
+        merge(self.search_own(query, filter, limit, areas), rest, limit)
+    }
+
+    /// Searches without the shared index. Documents outside of `areas` are no hits; they stay in
+    /// the index, which others use, too.
     fn search_own(
         &self,
         query: &str,
         filter: Filter,
         limit: usize,
-        documents: bool,
+        areas: &Areas,
     ) -> SearchResult {
+        let within = self.within(areas);
+        let within = within.as_deref();
         let (query_vector, no_vector) = match self.query_vector(query) {
             Ok(vector) => (vector, None),
             Err(error) => (None, Some(error)),
         };
         let stored = match &query_vector {
             Some(vector) if filter != Filter::Code => {
-                self.search_database(query, vector, limit, documents)
+                self.search_database(query, vector, limit, within)
             }
             _ => Ok(None),
         };
@@ -544,7 +646,7 @@ impl RagIndex {
             Err(error) => (None, Some(error)),
         };
         let in_memory = filter != Filter::Code && stored.is_none();
-        let mut rest = self.search_memory(query, query_vector, filter, limit, documents, in_memory);
+        let mut rest = self.search_memory(query, query_vector, filter, limit, within, in_memory);
         if let Some(error) = no_vector.or(no_database) {
             rest.warning = Some(format!("{error:#}"));
         }
@@ -552,6 +654,25 @@ impl RagIndex {
             Some(stored) => merge(stored, rest, limit),
             None => rest,
         }
+    }
+
+    /// How the paths of the documents in `areas` begin, as they are shown; `None` for all.
+    fn within(&self, areas: &Areas) -> Option<Vec<String>> {
+        areas.names()?;
+        let mut within: Vec<String> = Vec::new();
+        for document in self.documents() {
+            if !areas.cover(&document.name) {
+                continue;
+            }
+            let folder = areas::area_of(&document.name).map_or(0, str::len);
+            let shown = self.shown(&document);
+            // Up to the slash after the area.
+            let start = &shown[..shown.len() - document.name.len() + folder + 1];
+            if !within.iter().any(|known| known == start) {
+                within.push(start.to_string());
+            }
+        }
+        Some(within)
     }
 
     /// The vector of `query`, `None` without an embedding model or a query.
@@ -568,20 +689,20 @@ impl RagIndex {
         _: &str,
         _: &[f32],
         _: usize,
-        _: bool,
+        _: Option<&[String]>,
     ) -> Result<Option<SearchResult>> {
         Ok(None)
     }
 
     /// Searches the documents in the database, after it has followed changes of the files. `None`
-    /// when there is no database; nothing is found without `documents`.
+    /// when there is no database; `within` as in [`Collection::search`].
     #[cfg(feature = "lancedb")]
     fn search_database(
         &self,
         query: &str,
         vector: &[f32],
         limit: usize,
-        documents: bool,
+        within: Option<&[String]>,
     ) -> Result<Option<SearchResult>> {
         let Some(database) = &self.database else {
             return Ok(None);
@@ -590,7 +711,8 @@ impl RagIndex {
             semantic: true,
             ..SearchResult::default()
         };
-        let Some(embedder) = self.embedder.as_deref().filter(|_| documents) else {
+        let nothing = within.is_some_and(<[String]>::is_empty);
+        let Some(embedder) = self.embedder.as_deref().filter(|_| !nothing) else {
             return Ok(Some(result));
         };
         let words = keywords::words(query);
@@ -639,7 +761,7 @@ impl RagIndex {
             if synced.passages == 0 {
                 continue;
             }
-            for found in collection.search(vector, &words, limit)? {
+            for found in collection.search(vector, &words, limit, within)? {
                 result.hits.push(Hit {
                     score: keywords::blend(found.similarity, found.words, synced.passages),
                     chunk: Chunk {
@@ -658,15 +780,15 @@ impl RagIndex {
         Ok(Some(result))
     }
 
-    /// Searches the files of the repository and, if `in_memory`, the documents, whose chunks are
-    /// then no hits without `documents`.
+    /// Searches the files of the repository and, if `in_memory`, the documents, of which
+    /// only those are hits whose path begins as in `within`.
     fn search_memory(
         &self,
         query: &str,
         query_vector: Option<Vec<f32>>,
         filter: Filter,
         limit: usize,
-        documents: bool,
+        within: Option<&[String]>,
         in_memory: bool,
     ) -> SearchResult {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -685,7 +807,7 @@ impl RagIndex {
             let embedder = embedder.as_ref();
             match self.semantic_scores(&mut state, embedder, (query, vector), &chunks, filter) {
                 Ok((scores, embedded)) => {
-                    result.hits = rank(&chunks, scores, limit, f32::MIN, documents);
+                    result.hits = rank(&chunks, scores, limit, f32::MIN, within);
                     result.semantic = true;
                     result.embedded = embedded;
                     return result;
@@ -697,7 +819,7 @@ impl RagIndex {
             .iter()
             .map(|chunk| embeddings::keyword_score(query, &chunk.embed_text()))
             .collect();
-        result.hits = rank(&chunks, scores, limit, 0.0, documents);
+        result.hits = rank(&chunks, scores, limit, 0.0, within);
         result
     }
 
@@ -948,20 +1070,22 @@ fn merge(first: SearchResult, second: SearchResult, limit: usize) -> SearchResul
     }
 }
 
-/// `documents`: whether chunks of the documents directories count.
+/// `within`: how the paths of the chunks that count begin in the documents directories.
 fn rank(
     chunks: &[&Chunk],
     scores: Vec<f32>,
     limit: usize,
     min: f32,
-    documents: bool,
+    within: Option<&[String]>,
 ) -> Vec<Hit> {
     let mut ranked: Vec<(usize, f32)> = scores
         .into_iter()
         .enumerate()
         .filter(|(_, score)| *score > min)
         .filter(|(index, _)| {
-            documents || !matches!(chunks[*index].source, Source::ProjectDoc | Source::UserDoc)
+            let chunk = chunks[*index];
+            !matches!(chunk.source, Source::ProjectDoc | Source::UserDoc)
+                || within.is_none_or(|within| within.iter().any(|it| chunk.path.starts_with(it)))
         })
         .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -1454,7 +1578,7 @@ mod tests {
         assert_eq!(paths(&all), set(&[".persuader/docs/billing.md"]));
 
         let own = [".persuader/team/dba/docs/tables.md", "team/dba/docs/global.md"];
-        let agent = shared.for_agent("dba", false);
+        let agent = shared.for_agent("dba", Areas::none());
         let result = agent.search("invoice", Filter::All, 9);
         assert!(result.semantic);
         // Only its two documents are new.
@@ -1462,7 +1586,7 @@ mod tests {
         assert_eq!(paths(&result), set(&own));
         assert_eq!(agent.documents().len(), 2);
 
-        let agent = Arc::new(shared.for_agent("dba", true));
+        let agent = Arc::new(shared.for_agent("dba", Areas::All));
         let result = agent.search("invoice", Filter::Docs, 9);
         assert_eq!(result.embedded, 0, "the vectors are cached");
         assert_eq!(paths(&result), set(&[&own[..], &[".persuader/docs/billing.md"]].concat()));
@@ -1472,7 +1596,7 @@ mod tests {
         assert_eq!(code.chunks, shared.search("retry", Filter::Code, 9).chunks);
 
         // Agents of an agent's index are those of the project.
-        let other = agent.for_agent("other", false);
+        let other = agent.for_agent("other", Areas::none());
         assert!(other.search("invoice", Filter::Docs, 9).hits.iter().all(|hit| hit.score <= 0.5));
         assert!(Arc::ptr_eq(agent.shared_index(), &shared));
     }
@@ -1688,6 +1812,87 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_and_a_profile_find_only_their_areas() {
+        let project = Project::new();
+        project.write(".persuader/docs/SAP/fi.md", "Invoice in SAP.\n");
+        project.write(
+            ".persuader/docs/sales/offer.md",
+            "Invoice after the offer.\n",
+        );
+        project.write("user-docs/sap/rules.md", "Invoice rules.\n");
+        project.write(".persuader/team/dba/docs/tables.md", "Invoice tables.\n");
+        let only = |names: &[&str]| Areas::Only(names.iter().map(|it| it.to_string()).collect());
+        for embedder in [Some(TopicEmbedder::new("topics-1")), None] {
+            let mut index = project.index();
+            if let Some(embedder) = embedder {
+                index = index.with_embedder(embedder);
+            }
+            let shared = Arc::new(index);
+            let found = |index: &RagIndex| -> Vec<String> {
+                let hits = index.search("invoice", Filter::Docs, 9).hits;
+                let good = hits.into_iter().filter(|hit| hit.score > 0.5);
+                let mut paths: Vec<String> = good.map(|hit| hit.chunk.path).collect();
+                paths.sort();
+                paths
+            };
+            let (fi, rules) = (".persuader/docs/SAP/fi.md", "docs/sap/rules.md");
+            let (offer, own) = (
+                ".persuader/docs/sales/offer.md",
+                ".persuader/team/dba/docs/tables.md",
+            );
+            assert_eq!(
+                shared.areas(),
+                [("sales".to_string(), 1), ("SAP".to_string(), 2)]
+            );
+            assert_eq!(shared.missing(&only(&["sap", "legal"])), ["legal"]);
+
+            let agent = Arc::new(shared.for_agent("dba", only(&["sap", "sales"])));
+            assert_eq!(found(&agent), [fi, offer, own, rules]);
+            // The profile limits what the agent finds, and what it leaves out comes back.
+            let limited = agent.with_profile(&only(&["sales", "legal"]));
+            assert_eq!(found(&limited), [offer, own]);
+            let code = limited.search("retry", Filter::Code, 9);
+            assert_eq!(code.hits[0].chunk.path, "src/net.rs");
+            assert_eq!(
+                found(&limited.with_profile(&Areas::All)),
+                [fi, offer, own, rules]
+            );
+
+            let chat = shared.with_profile(&only(&["sap"]));
+            assert_eq!(found(&chat), [fi, rules]);
+            assert!(Arc::ptr_eq(chat.shared_index(), &shared));
+            assert_eq!(found(&chat.with_profile(&only(&["sales"]))), [offer]);
+            assert!(found(&chat.with_profile(&Areas::none())).is_empty());
+            assert!(Arc::ptr_eq(&chat.with_profile(&Areas::All), &shared));
+            // A search in one area.
+            let hits = shared
+                .search_in("invoice", Filter::Docs, 1, &only(&["sales"]))
+                .hits;
+            assert_eq!(hits[0].chunk.path, offer);
+        }
+    }
+
+    #[test]
+    fn documents_are_added_to_an_area() {
+        let project = Project::new();
+        let index = project.index();
+        project.write("incoming/manual.md", "# Manual\n");
+        project.write("user-docs/SAP/old.md", "# Old\n");
+        let add = |area, path: &str| {
+            index.add_documents(Source::UserDoc, Some(area), &project.root().join(path))
+        };
+        // The area is there with other case.
+        let copied = add("sap", "incoming/manual.md").unwrap();
+        assert_eq!(copied, [project.root().join("user-docs/SAP/manual.md")]);
+        let copied = add("sales", "incoming").unwrap();
+        assert_eq!(
+            copied,
+            [project.root().join("user-docs/sales/incoming/manual.md")]
+        );
+        assert!(add("../out", "incoming/manual.md").is_err());
+    }
+
+    #[test]
     fn documents_are_added_listed_and_removed() {
         let project = Project::new();
         let index = project.index();
@@ -1697,16 +1902,21 @@ mod tests {
         project.write("incoming/.hidden.md", "hidden");
 
         let copied = index
-            .add_documents(Source::UserDoc, &project.root().join("incoming/manual.md"))
+            .add_documents(
+                Source::UserDoc,
+                None,
+                &project.root().join("incoming/manual.md"),
+            )
             .unwrap();
         assert_eq!(copied, vec![project.root().join("user-docs/manual.md")]);
         let copied = index
-            .add_documents(Source::ProjectDoc, &project.root().join("incoming"))
+            .add_documents(Source::ProjectDoc, None, &project.root().join("incoming"))
             .unwrap();
         assert_eq!(copied.len(), 2);
         let error = index
             .add_documents(
                 Source::ProjectDoc,
+                None,
                 &project.root().join("incoming/image.png"),
             )
             .unwrap_err();

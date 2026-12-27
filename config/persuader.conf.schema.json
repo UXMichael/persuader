@@ -588,6 +588,17 @@
       "default": true
     },
 
+    "knowledge": {
+      "description": "Knowledge areas: finds of the shared documents only those in these subfolders of docs/, for example [\"sap\"] for .persuader/docs/sap/ and docs/sap/. Without it all documents are searched, with an empty list none. The files of the repository are always searched, and so are the own documents of a team agent.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\<>:\"|?*]([^/\\\\<>:\"|?*]*[^\\s./\\\\<>:\"|?*])?$",
+        "patternErrorMessage": "Must be the name of a subfolder of docs/, without a path."
+      },
+      "examples": [["sap", "sales"]]
+    },
+
     "team_name": {
       "description": "Letters, digits, _ and -. The name default stands for the team in team.",
       "type": "string",
@@ -639,7 +650,8 @@
         },
         "mcp_servers": { "$ref": "#/$defs/agent_mcp_servers" },
         "shared_mcp_servers": { "$ref": "#/$defs/agent_shared_mcp_servers" },
-        "shared_docs": { "$ref": "#/$defs/agent_shared_docs" }
+        "shared_docs": { "$ref": "#/$defs/agent_shared_docs" },
+        "knowledge": { "$ref": "#/$defs/knowledge" }
       }
     },
 
@@ -719,6 +731,7 @@
           "type": "boolean",
           "default": false
         },
+        "knowledge": { "$ref": "#/$defs/knowledge" },
         "approvals": {
           "description": "Rules about tools that come on top of the approvals of the config. \"*\": \"never\" together with rules for single tools gives the profile only these.",
           "$ref": "#/$defs/approvals"
@@ -753,6 +766,7 @@
         "mcp_servers": { "$ref": "#/$defs/agent_mcp_servers" },
         "shared_mcp_servers": { "$ref": "#/$defs/agent_shared_mcp_servers" },
         "shared_docs": { "$ref": "#/$defs/agent_shared_docs" },
+        "knowledge": { "$ref": "#/$defs/knowledge" },
         "mode": {
           "description": "code (edit files, default) or ask (answer without editing).",
           "enum": ["code", "ask"],

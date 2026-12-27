@@ -339,6 +339,7 @@ fn setup_memory(args: &Args, coder: &mut Coder) {
             index = index.with_embedder(embedder.clone());
         }
         coder.rag = Some(std::sync::Arc::new(index));
+        profiles::apply_knowledge(coder);
         coder.rag_context_tokens = args.rag_context_tokens;
     }
     if args.project_instructions {

@@ -1143,6 +1143,21 @@ async fn notes_and_documents_can_be_managed() {
         let documents = documents["result"]["documents"].as_array().unwrap();
         assert_eq!(documents.len(), 1);
         assert_eq!(documents[0]["name"], "import/sub/guide.md");
+        assert_eq!(documents[0]["area"], "import");
+
+        let add = json!({"scope": "project", "area": "sap", "paths": ["import/sub"]});
+        assert_eq!(call("docs/add", add).await["result"]["added"], 1);
+        let listed = call("docs/list", json!({})).await;
+        let areas = json!([{"name": "import", "documents": 1}, {"name": "sap", "documents": 1}]);
+        assert_eq!(listed["result"]["areas"], areas);
+        let found = call("docs/search", json!({"query": "guide", "area": "sap"})).await;
+        for excerpt in found["result"]["excerpts"].as_array().unwrap() {
+            let location = excerpt["location"].as_str().unwrap();
+            assert!(location.contains("docs/sap/"), "{location}");
+        }
+        let outside = json!({"scope": "project", "area": "..", "paths": ["import/sub"]});
+        let refused = call("docs/add", outside).await;
+        assert_eq!(refused["error"]["code"], rpc::INVALID_PARAMS);
     })
     .await;
 }

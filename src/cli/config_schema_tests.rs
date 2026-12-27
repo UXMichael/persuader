@@ -299,6 +299,7 @@ fn a_profile_that_matches_the_schema_can_be_read() {
             "model": "opus",
             "mode": "ask",
             "subagent": true,
+            "knowledge": ["sap", "Öl & Gas"],
             "approvals": { "tools": { "*": "never", "read_file": "always" }, "allow_commands": ["git diff *"] },
         }},
     });
@@ -307,6 +308,20 @@ fn a_profile_that_matches_the_schema_can_be_read() {
     assert_eq!(known, config["profiles"]["reviewer"].as_object().unwrap().len());
     let mut profiles = crate::profiles::Profiles::default();
     assert!(profiles.add(&config["profiles"], true).unwrap().is_empty());
+}
+
+#[test]
+fn the_schema_and_the_program_refuse_the_same_knowledge_areas() {
+    use crate::context::areas::check_area;
+    let schema = schema();
+    let pattern = schema["$defs"]["knowledge"]["items"]["pattern"].as_str().unwrap();
+    let pattern = regex::Regex::new(pattern).unwrap();
+    for name in [
+        "sap", "v1.2", "a", "Öl & Gas", "", " ", ".", "..", "a/b", "a\\b", "C:", "a.", " a",
+    ] {
+        let valid = check_area(name, "knowledge").is_ok();
+        assert_eq!(pattern.is_match(name), valid, "`{name}`");
+    }
 }
 
 #[test]

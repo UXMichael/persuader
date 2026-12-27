@@ -20,7 +20,8 @@
 //! Each agent, the lead too, can have MCP servers of its own (`mcp_servers`) and
 //! documents of its own (`team/<agent>/docs/`, see [`RagIndex::for_agent`]). By
 //! default it uses them next to those that all share; `shared_mcp_servers` and
-//! `shared_docs` switch that off. All servers run in one [`McpManager`]
+//! `shared_docs` switch that off, and `knowledge` names the areas in which it finds shared
+//! documents ([`crate::context::areas`]). All servers run in one [`McpManager`]
 //! and every agent sees its part of them ([`SharedTools`]). A server name stands for
 //! one definition in the whole team, because the user's rules and "Always allow"
 //! go by the name.
@@ -65,7 +66,7 @@ mod overview;
 mod tests;
 mod voices;
 
-pub use overview::{document, overview};
+pub use overview::{areas, document, overview};
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
@@ -82,6 +83,7 @@ use tokio::task::JoinSet;
 use crate::cli::args::Args;
 use crate::cli::console::ConsoleObserver;
 use crate::coders::{Coder, CoderObserver};
+use crate::context::areas::Areas;
 use crate::context::rag::RagIndex;
 use crate::llm::models::ModelSettings;
 use crate::llm::{LlmBackend, ProviderBackend, ToolSpec};
@@ -116,6 +118,19 @@ pub struct Resources {
     pub shared_mcp_servers: bool,
     /// Whether it also finds the documents that belong to no agent.
     pub shared_docs: bool,
+    /// The knowledge areas in which it finds them.
+    pub knowledge: Areas,
+}
+
+impl Resources {
+    /// The shared documents the agent finds.
+    fn areas(&self) -> Areas {
+        if self.shared_docs {
+            self.knowledge.clone()
+        } else {
+            Areas::none()
+        }
+    }
 }
 
 /// The team lead in the config (`team.lead`).
@@ -159,13 +174,14 @@ pub struct TeamConfig {
 }
 
 /// The keys that the lead and the members have.
-const AGENT_KEYS: [&str; 6] = [
+const AGENT_KEYS: [&str; 7] = [
     "prompt",
     "model",
     "llm",
     "mcp_servers",
     "shared_mcp_servers",
     "shared_docs",
+    "knowledge",
 ];
 
 /// The keys of one agent object: string values, the `llm` object, and an
@@ -223,6 +239,10 @@ impl<'a> AgentEntry<'a> {
                 .with_context(|| format!("invalid `{}.mcp_servers`", self.key))?,
             shared_mcp_servers: self.flag("shared_mcp_servers")?,
             shared_docs: self.flag("shared_docs")?,
+            knowledge: Areas::parse(
+                self.object.get("knowledge"),
+                &format!("{}.knowledge", self.key),
+            )?,
         })
     }
 
@@ -1101,10 +1121,12 @@ impl Shared {
         }));
         coder.rag = match (&self.rag, agent) {
             (Some(rag), Some((id, resources))) => {
-                Some(Arc::new(rag.for_agent(id, resources.shared_docs)))
+                Some(Arc::new(rag.for_agent(id, resources.areas())))
             }
             (rag, _) => rag.clone(),
         };
+        // The one of the chat; members have none.
+        crate::profiles::apply_knowledge(coder);
         coder.tools.approver = Box::new(SharedApprover(Arc::clone(&self.approver)));
         coder.tools.hooks = Arc::clone(&self.hooks);
     }
@@ -1149,6 +1171,19 @@ impl Shared {
     }
 }
 
+/// Tells the user which of `areas` that `whose` names have no documents.
+pub fn warn_missing_areas(coder: &mut Coder, areas: &Areas, whose: &str) {
+    let missing = coder.rag.as_ref().map(|rag| rag.missing(areas));
+    for area in missing.unwrap_or_default() {
+        let notice = format!(
+            "The knowledge area `{area}` of {whose} has no documents. Areas are the subfolders of docs/ (see /docs)."
+        );
+        if !coder.notices.contains(&notice) {
+            coder.notices.push(notice);
+        }
+    }
+}
+
 /// Lets `main` ask the agent profiles with `subagent`. Like [`setup`], call it
 /// once `main` is fully set up.
 pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
@@ -1173,6 +1208,8 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
         let backend = (defaults.backend)(name, defaults.llm.clone());
         let mut coder = shared.member(main, name, settings, backend, defaults.args, None);
         coder.profiles.base_rules = Arc::clone(&main.profiles.base_rules);
+        // Not those of the profile of the chat.
+        coder.rag = coder.rag.map(|rag| rag.with_profile(&profile.knowledge));
         coder.profile_prompt = SUBAGENT
             .text()
             .replace("{name}", name)
@@ -1285,6 +1322,14 @@ pub async fn setup(lead: &mut Coder, config: &TeamConfig, defaults: &Defaults<'_
     let shared = Shared::take(lead, own_servers, crate::mcp_timeout(defaults.args));
     let lead_id = config.agent_id(&config.lead_name);
     shared.give(lead, Some((&lead_id, &config.lead.resources)));
+    let resources = std::iter::once((&config.lead_name, &config.lead.resources));
+    let members = config
+        .agents
+        .iter()
+        .map(|(name, agent)| (name, &agent.resources));
+    for (name, resources) in resources.chain(members) {
+        warn_missing_areas(lead, &resources.areas(), &format!("the agent `{name}`"));
+    }
     let mut members = Vec::new();
     for (name, agent) in &config.agents {
         let (settings, llm) = agent_model(

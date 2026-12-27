@@ -462,7 +462,7 @@ impl MemoryStore {
             if passages == 0 {
                 continue;
             }
-            for found in collection.search(query, words, sources.len())? {
+            for found in collection.search(query, words, sources.len(), None)? {
                 if let Some((index, _)) = reader.notes.get(&found.path) {
                     scores[*index] = keywords::blend(found.similarity, found.words, passages);
                 }
@@ -860,7 +860,12 @@ mod tests {
         assert!(store.search("german", 5).hits.is_empty());
         for entry in fs::read_dir(&databases).unwrap() {
             let collection = Collection::new(entry.unwrap().path(), "notes", "topics").unwrap();
-            assert!(collection.search(&[1.0; 3], &[], 5).unwrap().is_empty());
+            assert!(
+                collection
+                    .search(&[1.0; 3], &[], 5, None)
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
 

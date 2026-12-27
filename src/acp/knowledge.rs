@@ -14,6 +14,10 @@
 //! - `docs/add` (`scope`, `paths`): copies files or folders
 //! - `docs/delete` (`scope`, `name`)
 //!
+//! `docs/list` also names the knowledge areas ([`crate::context::areas`]) of the shared
+//! documents. With `area`, `docs/add` copies into this area and `docs/search` finds only the
+//! documents in it.
+//!
 //! With `agent`, `docs/list`, `docs/add` and `docs/delete` mean the documents that only
 //! this agent of the team has: its `id` in `team/get`.
 //!
@@ -25,9 +29,10 @@ use std::sync::Arc;
 
 use super::rpc::{METHOD_NOT_FOUND, RpcError};
 use crate::coders::Coder;
+use crate::context::areas::{self, Areas};
 use crate::context::memory::{self, MemoryStore, Note, Scope};
 use crate::context::rag::{Filter, RagIndex, Source, supported_formats};
-use crate::team::{check_agent_id, document};
+use crate::team::{self, check_agent_id, document};
 use crate::utils::{model_path, resolve_path};
 
 const PREFIX: &str = "_persuader/";
@@ -54,7 +59,7 @@ pub async fn handle(coder: &Coder, method: &str, params: &Value) -> Result<Value
                         // The name becomes a part of the path.
                         check_agent_id(agent, "agent")
                             .map_err(|error| RpcError::invalid_params(format!("{error:#}")))?;
-                        Arc::new(rag.for_agent(agent, false))
+                        Arc::new(rag.for_agent(agent, Areas::none()))
                     }
                     None => Arc::clone(rag.shared_index()),
                 };
@@ -136,18 +141,29 @@ async fn documents(
             Scope::User => Source::UserDoc,
         })
     };
+    let area = params.get("area").and_then(Value::as_str);
+    if let Some(area) = area {
+        areas::check_area(area, "area")
+            .map_err(|error| RpcError::invalid_params(format!("{error:#}")))?;
+    }
     match action {
         "list" => {
             let documents: Vec<Value> = rag.documents().iter().map(document).collect();
-            Ok(json!({"documents": documents, "formats": supported_formats()}))
+            Ok(json!({
+                "documents": documents,
+                "areas": team::areas(rag),
+                "formats": supported_formats(),
+            }))
         }
         "search" => {
             rag.set_files(coder.repo_files());
             let (rag, query) = (Arc::clone(rag), text(params, "query")?.to_string());
-            let result =
-                tokio::task::spawn_blocking(move || rag.search(&query, Filter::Docs, MAX_RESULTS))
-                    .await
-                    .map_err(failed)?;
+            let areas = area.map_or(Areas::All, |area| Areas::Only(vec![area.to_string()]));
+            let result = tokio::task::spawn_blocking(move || {
+                rag.search_in(&query, Filter::Docs, MAX_RESULTS, &areas)
+            })
+            .await
+            .map_err(failed)?;
             let excerpts: Vec<Value> = result
                 .hits
                 .iter()
@@ -173,7 +189,10 @@ async fn documents(
             let mut added = 0;
             for path in paths {
                 let path = resolve_path(&coder.root, path);
-                added += rag.add_documents(source, &path).map_err(failed)?.len();
+                added += rag
+                    .add_documents(source, area, &path)
+                    .map_err(failed)?
+                    .len();
             }
             Ok(json!({"added": added}))
         }
