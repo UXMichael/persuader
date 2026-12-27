@@ -8,6 +8,9 @@
 //!
 //! Placeholders such as `{fence[0]}`, `{final_reminders}` or `{platform}` are replaced when the
 //! prompt is used. They must be kept in custom prompts for the feature they belong to to work.
+//!
+//! Many of the prompts are taken from aider, partly changed. aider is under the Apache License 2.0, see
+//! `THIRD-PARTY-NOTICES.md`.
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashMap;
