@@ -11,9 +11,10 @@ programmer. The user adds files to a chat, the LLM answers with edits, persuader
 runs as an ACP agent for editors, uses language servers, keeps memory notes across sessions, searches
 code and documents semantically (RAG) and has a team mode with several agents, which also work off Kanban boards.
 
-- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.89+).
+- Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.95+, required by LanceDB).
 - The root crate is binary only (**no lib target**). Workspace members are the libraries
-  `crates/persuader-boards` (Kanban boards), `crates/persuader-config` (config files), `crates/persuader-extensions` (extensions) and
+  `crates/persuader-boards` (Kanban boards), `crates/persuader-config` (config files), `crates/persuader-extensions` (extensions),
+  `crates/persuader-knowledge` (vector database) and
   `crates/persuader-models` (model library).
 - This repository is the agent and its command line, **without any graphical interface**. The desktop app and its
   component library Glut are in the repository [persuader-workbench](https://github.com/UXMichael/persuader-workbench). It
@@ -26,6 +27,8 @@ code and documents semantically (RAG) and has a team mode with several agents, w
   i.e. `~/.cargo/registry/src/*/liter-llm-<version>/schemas/providers.json` for the version in
   `Cargo.lock` (online: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json). Check it before claiming a
   provider is (un)supported; don't add per-provider options that liter-llm already handles.
+- The crate `persuader-knowledge` embeds LanceDB (its feature `lancedb`, on by default), which takes about 10
+  minutes to build from scratch. `--no-default-features` leaves it out.
 - Cargo features: `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
   it both rank by keywords), `pdf` (PDF documents in the search) and `lang-*` (tree-sitter grammars
   for the repo map). All are on by default.
@@ -76,6 +79,9 @@ crates/persuader-extensions/
                       extensions as packages: lib.rs (manifest `extension.json`, the user's choice bound to a
                       fingerprint of all files), install.rs (from catalog, folder, Git), catalog.rs and
                       catalog/ (those that come with persuader; list new files in catalog.rs)
+crates/persuader-knowledge/
+                      knowledge database on LanceDB: passages of files and their vectors, kept in step with the
+                      files, usable by several processes; `Collection::sync` and `search`
 crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata

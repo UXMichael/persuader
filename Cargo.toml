@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models"]
+members = ["crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-knowledge", "crates/persuader-models"]
 # Plain `cargo test`/`cargo clippy` cover the library crates, too.
-default-members = [".", "crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-models"]
+default-members = [".", "crates/persuader-boards", "crates/persuader-config", "crates/persuader-extensions", "crates/persuader-knowledge", "crates/persuader-models"]
 
 [package]
 name = "Persuader"

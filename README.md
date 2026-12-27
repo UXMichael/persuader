@@ -76,7 +76,7 @@ exists". A version with a suffix such as `0.8.1-beta.1` is published as a prerel
 
 ## Building
 
-You need a recent stable Rust toolchain (edition 2024, so Rust 1.89 or newer). Git is optional but
+You need a recent stable Rust toolchain (Rust 1.95 or newer). Git is optional but
 recommended.
 
 ```sh
