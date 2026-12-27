@@ -36,7 +36,7 @@ for each platform are attached to every [GitHub release](https://github.com/UXMi
 
 ### Build from source
 
-You need a recent stable Rust toolchain (edition 2024, so Rust 1.89 or newer):
+You need a recent stable Rust toolchain (Rust 1.95 or newer):
 
 ```sh
 cargo install --path .

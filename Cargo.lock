@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Persuader"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -23,6 +23,7 @@ dependencies = [
  "persuader-boards",
  "persuader-config",
  "persuader-extensions",
+ "persuader-knowledge",
  "persuader-models",
  "regex",
  "reqwest 0.13.5",

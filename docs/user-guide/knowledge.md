@@ -67,7 +67,7 @@ The semantic search closes that gap with the same embedding model:
 
 The first message in a project embeds everything, which takes a while on the CPU for a large
 repository; later only new or changed text is embedded. Vectors are cached per project in
-`~/.persuader/rag/`, not in the repository. `"rag": false` turns the search off,
+`~/.persuader/rag/` and, for your documents, `~/.persuader/knowledge/`, not in the repository. `"rag": false` turns the search off,
 `"rag-context-tokens": 0` keeps it as a tool only. In [team mode](teams-and-boards.md) an agent can
 have documents of its own (`--agent <name>`).
 

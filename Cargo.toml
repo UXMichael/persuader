@@ -5,7 +5,7 @@ default-members = [".", "crates/persuader-boards", "crates/persuader-config", "c
 
 [package]
 name = "Persuader"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -38,6 +38,8 @@ open = "5"
 persuader-boards = { path = "crates/persuader-boards" }
 persuader-config = { path = "crates/persuader-config" }
 persuader-extensions = { path = "crates/persuader-extensions" }
+# Database of the documents (LanceDB); optional, see [features].
+persuader-knowledge = { path = "crates/persuader-knowledge", optional = true }
 persuader-models = { path = "crates/persuader-models" }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "rustls", "stream"] }
@@ -45,7 +47,9 @@ rmcp = { version = "=3.17.0", default-features = false, features = ["auth", "cli
 roxmltree = "0.21"
 rustyline = "19"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# LanceDB switches `preserve_order` on for the whole program; named here so that entries of an object
+# have the same order, that of the file, without it, too.
+serde_json = { version = "1", features = ["preserve_order"] }
 similar = "3"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 toml = "1"
@@ -63,10 +67,13 @@ url = "2"
 which = "8"
 
 [features]
-default = ["embeddings", "pdf", "lang-c", "lang-cpp", "lang-go", "lang-java", "lang-javascript", "lang-python", "lang-rust", "lang-typescript"]
+default = ["embeddings", "lancedb", "pdf", "lang-c", "lang-cpp", "lang-go", "lang-java", "lang-javascript", "lang-python", "lang-rust", "lang-typescript"]
 # Semantic memory and code/document search with a local embedding model; without it both rank
 # by keywords.
 embeddings = ["dep:fastembed"]
+# Documents of the semantic search in an embedded database; without it their text stays in memory and
+# their vectors in a file per project.
+lancedb = ["dep:persuader-knowledge"]
 # PDF documents in the semantic search (`/docs add manual.pdf`).
 pdf = ["dep:pdf-extract"]
 # Grammars used by the repository map; files in other languages use a regex fallback.

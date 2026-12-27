@@ -27,9 +27,8 @@ code and documents semantically (RAG) and has a team mode with several agents, w
   i.e. `~/.cargo/registry/src/*/liter-llm-<version>/schemas/providers.json` for the version in
   `Cargo.lock` (online: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json). Check it before claiming a
   provider is (un)supported; don't add per-provider options that liter-llm already handles.
-- The crate `persuader-knowledge` embeds LanceDB (its feature `lancedb`, on by default), which takes about 10
-  minutes to build from scratch. `--no-default-features` leaves it out.
-- Cargo features: `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
+- Cargo features: `lancedb` (documents in a database, crate `persuader-knowledge`; takes about 10 minutes to
+  build from scratch, without it `src/context/rag.rs` keeps them in memory; test both), `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
   it both rank by keywords), `pdf` (PDF documents in the search) and `lang-*` (tree-sitter grammars
   for the repo map). All are on by default.
 - The author develops on Windows (RustRover) and runs local models (LM Studio, Lemonade). Keep paths
@@ -124,7 +123,8 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       system prompt, `skill` tool, `/<skill>`; never runs anything from a skill
                       rag.rs: semantic search (minimal RAG) over code definitions, repo docs and
                       documents (.persuader/docs/, user docs/; `/docs`); per-turn excerpts and
-                      repo map boost, `semantic_search` tool; vectors in the state dir
+                      repo map boost, `semantic_search` tool; documents in LanceDB (`knowledge/` in the
+                      state dir), vectors of the repository in `rag/` there
 src/team/             team mode (`--team`, config `team`): TeamConfig parsing, member Coders sharing
                       the lead's MCP tools/approver/hooks/observer, the `team_ask` tool (no approval);
                       members asked in one answer work at the same time (`TeamLink::ask`,

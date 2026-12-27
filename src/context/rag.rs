@@ -21,15 +21,22 @@
 //! budget. Small local models get the relevant context without having to call a tool; stronger
 //! models can search further with the built-in [`SEARCH_TOOL`].
 //!
-//! Chunks are cached per file (modification time and size), vectors per chunk text in one cache
-//! file per project in the state directory, so only new or changed text is embedded. A linear
-//! cosine scan is fast enough for tens of thousands of chunks; no vector database is needed.
-//! Without an embedding model the search ranks by keywords.
+//! The documents are in the knowledge database (`persuader-knowledge`, cargo feature `lancedb`), one
+//! for the global documents and one per project, in the state directory. It holds their text and
+//! vectors, so that a document is read and embedded once: not after every start, and not for every
+//! project. The files stay the original, and the database follows them before each search.
+//!
+//! Chunks of the repository are cached per file (modification time and size), their vectors per
+//! chunk text in one cache file per project, and compared one by one. Documents take the same way
+//! when there is no database: without the feature, or when it fails. Without an embedding model
+//! the search ranks by keywords.
 
 use crate::context::embeddings::{self, Embedder};
 use crate::repo::map;
 use crate::utils::{estimate_tokens, model_path};
 use anyhow::{Context, Result, bail};
+#[cfg(feature = "lancedb")]
+use persuader_knowledge::{Collection, Passage};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
@@ -144,7 +151,7 @@ pub struct Chunk {
 impl Chunk {
     /// The text that is embedded.
     fn embed_text(&self) -> String {
-        format!("{} | {}\n{}", self.path, self.title, self.text)
+        embed_text(&self.path, &self.title, &self.text)
     }
 
     /// `path:line` (just the path without a line).
@@ -155,6 +162,10 @@ impl Chunk {
             self.path.clone()
         }
     }
+}
+
+fn embed_text(path: &str, title: &str, text: &str) -> String {
+    format!("{path} | {title}\n{text}")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,7 +179,7 @@ pub struct SearchResult {
     pub hits: Vec<Hit>,
     /// Ranked by embeddings (false: by keywords).
     pub semantic: bool,
-    /// Why the embedding search was not used, if it failed.
+    /// Why the embedding search or the database was not used, if it failed.
     pub warning: Option<String>,
     /// Chunks that were embedded for this search (new or changed text).
     pub embedded: usize,
@@ -177,6 +188,16 @@ pub struct SearchResult {
 }
 
 impl SearchResult {
+    /// What to tell the user or the model about [`Self::warning`].
+    pub fn notice(&self) -> Option<String> {
+        let warning = self.warning.as_ref()?;
+        Some(if self.semantic {
+            format!("The search works without the database of the documents: {warning}")
+        } else {
+            format!("The semantic search ranks by keywords: {warning}")
+        })
+    }
+
     /// Hits good enough to be used without the model asking for them.
     fn confident(&self) -> impl Iterator<Item = &Hit> {
         let min = if self.semantic {
@@ -228,6 +249,16 @@ struct Shared {
     docs: bool,
 }
 
+/// Where the documents are in the database.
+#[cfg(feature = "lancedb")]
+#[derive(Clone)]
+struct Database {
+    /// Contains one database for each documents directory.
+    dir: PathBuf,
+    /// `docs`, or that of an agent.
+    collection: String,
+}
+
 /// The search index of one project, or of an agent in it.
 pub struct RagIndex {
     root: PathBuf,
@@ -240,6 +271,13 @@ pub struct RagIndex {
     /// Vector cache file; `None` keeps vectors in memory only.
     cache_file: Option<PathBuf>,
     embedder: Option<Arc<dyn Embedder>>,
+    /// `None` keeps the documents in memory and their vectors in the cache file.
+    #[cfg(feature = "lancedb")]
+    database: Option<Database>,
+    /// Held while the database follows the files, so that agents that search at the same time
+    /// do not embed the same documents.
+    #[cfg(feature = "lancedb")]
+    syncing: Mutex<()>,
     state: Mutex<State>,
 }
 
@@ -270,12 +308,16 @@ impl RagIndex {
             user_docs,
             cache_file,
             embedder: None,
+            #[cfg(feature = "lancedb")]
+            database: None,
+            #[cfg(feature = "lancedb")]
+            syncing: Mutex::new(()),
             state: Mutex::new(State::default()),
         }
     }
 
     /// The index of the project at `root` (the Git root): project documents in
-    /// [`PROJECT_DOCS_DIR`], global documents next to the user config, vectors cached in the
+    /// [`PROJECT_DOCS_DIR`], global documents next to the user config, database and vectors in the
     /// state directory. `options` has the documents: `root`, unless a team works in a worktree.
     pub fn for_project(root: &Path, options: &Path) -> Self {
         let user_docs = crate::cli::config::default_config_path()
@@ -285,12 +327,27 @@ impl RagIndex {
             let key = embeddings::hash64(&root.to_string_lossy());
             dir.join("rag").join(format!("{key:016x}.bin"))
         });
-        Self::new(
+        let index = Self::new(
             root.to_path_buf(),
             Some(persuader_config::project_path(options, PROJECT_DOCS_DIR)),
             user_docs,
             cache_file,
-        )
+        );
+        #[cfg(feature = "lancedb")]
+        if let Some(dir) = embeddings::state_dir() {
+            return index.with_database(dir.join("knowledge"));
+        }
+        index
+    }
+
+    /// Keeps the documents in databases in `dir`.
+    #[cfg(feature = "lancedb")]
+    pub fn with_database(mut self, dir: PathBuf) -> Self {
+        self.database = Some(Database {
+            dir,
+            collection: "docs".to_string(),
+        });
+        self
     }
 
     /// The index of the team agent `name` (checked by [`crate::team::check_agent_id`]): its own
@@ -317,6 +374,14 @@ impl RagIndex {
             format!("{TEAM_DIR}/{name}/{USER_DOCS_DIR}"),
         ];
         index.embedder = shared.embedder.clone();
+        #[cfg(feature = "lancedb")]
+        {
+            // In the databases of the shared documents, so that these are named by them.
+            index.database = shared.database.as_ref().map(|database| Database {
+                dir: database.dir.clone(),
+                collection: format!("agent-{name}"),
+            });
+        }
         index.shared = Some(Shared {
             index: Arc::clone(shared),
             docs: shared_docs,
@@ -460,9 +525,145 @@ impl RagIndex {
         limit: usize,
         documents: bool,
     ) -> SearchResult {
+        let (query_vector, no_vector) = match self.query_vector(query) {
+            Ok(vector) => (vector, None),
+            Err(error) => (None, Some(error)),
+        };
+        let stored = match &query_vector {
+            Some(vector) if filter != Filter::Code => {
+                self.search_database(vector, limit, documents)
+            }
+            _ => Ok(None),
+        };
+        let (stored, no_database) = match stored {
+            Ok(stored) => (stored, None),
+            Err(error) => (None, Some(error)),
+        };
+        let in_memory = filter != Filter::Code && stored.is_none();
+        let mut rest = self.search_memory(query, query_vector, filter, limit, documents, in_memory);
+        if let Some(error) = no_vector.or(no_database) {
+            rest.warning = Some(format!("{error:#}"));
+        }
+        match stored {
+            Some(stored) => merge(stored, rest, limit),
+            None => rest,
+        }
+    }
+
+    /// The vector of `query`, `None` without an embedding model or a query.
+    fn query_vector(&self, query: &str) -> Result<Option<Vec<f32>>> {
+        let Some(embedder) = self.embedder.as_ref().filter(|_| !query.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let vector = embedder
+            .embed(&[query.to_string()])?
+            .pop()
+            .context("the embedding model returned no vector")?;
+        Ok(Some(vector))
+    }
+
+    #[cfg(not(feature = "lancedb"))]
+    fn search_database(&self, _: &[f32], _: usize, _: bool) -> Result<Option<SearchResult>> {
+        Ok(None)
+    }
+
+    /// Searches the documents in the database, after it has followed changes of the files. `None`
+    /// when there is no database; nothing is found without `documents`.
+    #[cfg(feature = "lancedb")]
+    fn search_database(
+        &self,
+        query: &[f32],
+        limit: usize,
+        documents: bool,
+    ) -> Result<Option<SearchResult>> {
+        let Some(database) = &self.database else {
+            return Ok(None);
+        };
+        let mut result = SearchResult {
+            semantic: true,
+            ..SearchResult::default()
+        };
+        let Some(embedder) = self.embedder.as_deref().filter(|_| documents) else {
+            return Ok(Some(result));
+        };
+        let all = self.documents();
+        for (source, kind) in [(Source::ProjectDoc, "project"), (Source::UserDoc, "global")] {
+            // The agents' documents are in the database of the shared directory.
+            let owner = self.shared.as_ref().map_or(self, |shared| &shared.index);
+            let Some(dir) = owner.docs_dir(source) else {
+                continue;
+            };
+            let key = embeddings::hash64(&dir.to_string_lossy());
+            let collection = Collection::new(
+                database.dir.join(format!("{kind}-{key:016x}")),
+                &database.collection,
+                embedder.id(),
+            )?;
+            let mut reader = DocumentReader {
+                source,
+                embedder,
+                files: HashMap::new(),
+            };
+            let mut sources = Vec::new();
+            for document in all.iter().filter(|document| document.source == source) {
+                let Ok(metadata) = fs::metadata(&document.path) else {
+                    continue;
+                };
+                if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES {
+                    continue;
+                }
+                let path = self.shown(document);
+                sources.push(persuader_knowledge::Source {
+                    path: path.clone(),
+                    stamp: persuader_knowledge::Stamp::new(
+                        metadata.modified().ok(),
+                        metadata.len(),
+                    ),
+                });
+                reader.files.insert(path, document.path.clone());
+            }
+            let synced = {
+                let _syncing = self.syncing.lock().unwrap_or_else(|p| p.into_inner());
+                collection.sync(&sources, &mut reader)?
+            };
+            result.embedded += synced.embedded;
+            result.chunks += synced.passages;
+            if synced.passages == 0 {
+                continue;
+            }
+            for found in collection.search(query, limit)? {
+                result.hits.push(Hit {
+                    score: found.score,
+                    chunk: Chunk {
+                        source,
+                        path: found.path,
+                        line: found.passage.line,
+                        title: found.passage.title,
+                        name: None,
+                        text: found.passage.text,
+                    },
+                });
+            }
+        }
+        result.hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+        result.hits.truncate(limit);
+        Ok(Some(result))
+    }
+
+    /// Searches the files of the repository and, if `in_memory`, the documents, whose chunks are
+    /// then no hits without `documents`.
+    fn search_memory(
+        &self,
+        query: &str,
+        query_vector: Option<Vec<f32>>,
+        filter: Filter,
+        limit: usize,
+        documents: bool,
+        in_memory: bool,
+    ) -> SearchResult {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let repo_files = std::mem::take(&mut state.repo_files);
-        let files = self.refresh(&mut state, &repo_files, filter);
+        let files = self.refresh(&mut state, &repo_files, filter, in_memory);
         state.repo_files = repo_files;
         let chunks: Vec<&Chunk> = files.iter().flat_map(|chunks| chunks.iter()).collect();
         let mut result = SearchResult {
@@ -472,8 +673,9 @@ impl RagIndex {
         if chunks.is_empty() || query.trim().is_empty() {
             return result;
         }
-        if let Some(embedder) = &self.embedder {
-            match self.semantic_scores(&mut state, embedder.as_ref(), query, &chunks) {
+        if let (Some(embedder), Some(vector)) = (&self.embedder, &query_vector) {
+            let embedder = embedder.as_ref();
+            match self.semantic_scores(&mut state, embedder, vector, &chunks, filter) {
                 Ok((scores, embedded)) => {
                     result.hits = rank(&chunks, scores, limit, f32::MIN, documents);
                     result.semantic = true;
@@ -489,6 +691,16 @@ impl RagIndex {
             .collect();
         result.hits = rank(&chunks, scores, limit, 0.0, documents);
         result
+    }
+
+    /// The path of a document as shown to the model.
+    fn shown(&self, document: &Document) -> String {
+        let [project, user] = &self.shown_dirs;
+        let dir = match document.source {
+            Source::ProjectDoc => project,
+            _ => user,
+        };
+        format!("{dir}/{}", document.name)
     }
 
     /// Searches for a user turn: code hits become repo map mentions, document hits excerpts of
@@ -526,12 +738,14 @@ impl RagIndex {
         (context, result)
     }
 
-    /// Chunks of all current files, read again where a file changed.
+    /// Chunks of all current files, read again where a file changed. With `documents` also those
+    /// of the documents directories.
     fn refresh(
         &self,
         state: &mut State,
         files: &[PathBuf],
         filter: Filter,
+        documents: bool,
     ) -> Vec<Arc<Vec<Chunk>>> {
         let mut sources: Vec<(PathBuf, String, Source)> = Vec::new();
         {
@@ -558,14 +772,9 @@ impl RagIndex {
                 }
             }
         }
-        if filter != Filter::Code {
+        if documents {
             for document in self.documents() {
-                let [project, user] = &self.shown_dirs;
-                let prefix = match document.source {
-                    Source::ProjectDoc => project,
-                    _ => user,
-                };
-                let shown = format!("{prefix}/{}", document.name);
+                let shown = self.shown(&document);
                 sources.push((document.path, shown, document.source));
             }
         }
@@ -609,13 +818,14 @@ impl RagIndex {
         chunks
     }
 
-    /// Cosine similarity of every chunk to `query`, embedding chunks without a cached vector.
+    /// Cosine similarity of every chunk to `query_vector`, embedding chunks without a cached vector.
     fn semantic_scores(
         &self,
         state: &mut State,
         embedder: &dyn Embedder,
-        query: &str,
+        query_vector: &[f32],
         chunks: &[&Chunk],
+        filter: Filter,
     ) -> Result<(Vec<f32>, usize)> {
         if !state.loaded {
             state.loaded = true;
@@ -646,24 +856,21 @@ impl RagIndex {
                 state.vectors.insert(hashes[*index], vector);
             }
         }
-        let query_vector = embedder
-            .embed(&[query.to_string()])?
-            .pop()
-            .context("the embedding model returned no vector")?;
         let scores = hashes
             .iter()
             .map(|hash| {
                 state
                     .vectors
                     .get(hash)
-                    .map_or(0.0, |vector| embeddings::cosine(&query_vector, vector))
+                    .map_or(0.0, |vector| embeddings::cosine(query_vector, vector))
             })
             .collect();
         if !missing.is_empty() {
             // Drop vectors of text that no longer exists, then save; a cache that cannot be
-            // written only costs time on the next start.
+            // written only costs time on the next start. Other searches see only a part of the
+            // text.
             let current: HashSet<u64> = hashes.iter().copied().collect();
-            if state.vectors.len() > current.len() {
+            if filter == Filter::All && state.vectors.len() > current.len() {
                 state.vectors.retain(|hash, _| current.contains(hash));
             }
             if let Some(file) = &self.cache_file {
@@ -671,6 +878,43 @@ impl RagIndex {
             }
         }
         Ok((scores, missing.len()))
+    }
+}
+
+/// Reads documents for the database.
+#[cfg(feature = "lancedb")]
+struct DocumentReader<'a> {
+    source: Source,
+    embedder: &'a dyn Embedder,
+    /// Files by the path that is shown for them.
+    files: HashMap<String, PathBuf>,
+}
+
+#[cfg(feature = "lancedb")]
+impl persuader_knowledge::Reader for DocumentReader<'_> {
+    fn read(&mut self, path: &str) -> Vec<Passage> {
+        let Some(file) = self.files.get(path) else {
+            return Vec::new();
+        };
+        let passage = |chunk: Chunk| Passage {
+            line: chunk.line,
+            title: chunk.title,
+            text: chunk.text,
+        };
+        let chunks = chunk_file(file, path, self.source);
+        chunks.into_iter().map(passage).collect()
+    }
+
+    fn embed(&mut self, path: &str, passages: &[Passage]) -> Result<Vec<Vec<f32>>> {
+        let texts: Vec<String> = passages
+            .iter()
+            .map(|passage| embed_text(path, &passage.title, &passage.text))
+            .collect();
+        let mut vectors = Vec::with_capacity(texts.len());
+        for batch in texts.chunks(EMBED_BATCH) {
+            vectors.extend(self.embedder.embed(batch)?);
+        }
+        Ok(vectors)
     }
 }
 
@@ -1169,6 +1413,8 @@ mod tests {
                 Some(root.join("user-docs")),
                 Some(root.join("state/rag.bin")),
             );
+            #[cfg(feature = "lancedb")]
+            let index = index.with_database(root.join("state/knowledge"));
             index.set_files(vec![
                 PathBuf::from("src/net.rs"),
                 PathBuf::from("README.md"),
@@ -1342,6 +1588,52 @@ mod tests {
             .with_embedder(other)
             .search("invoice", Filter::All, 1);
         assert_eq!(result.embedded, result.chunks);
+    }
+
+    #[test]
+    fn a_search_in_a_part_keeps_the_vectors_of_the_rest() {
+        let project = Project::new();
+        let index = project.index().with_embedder(TopicEmbedder::new("topics"));
+        index.search("retry", Filter::All, 5);
+        project.write("src/net.rs", "/// A widget, now changed.\npub fn changed() {}\n");
+        assert!(index.search("widget", Filter::Code, 5).embedded > 0);
+        assert_eq!(index.search("retry", Filter::All, 5).embedded, 0);
+    }
+
+    #[cfg(feature = "lancedb")]
+    #[test]
+    fn global_documents_are_embedded_once_for_all_projects() {
+        let (first, second) = (Project::new(), Project::new());
+        let state = tempfile::tempdir().unwrap();
+        let index = |project: &Project| {
+            let mut index = project.index().with_database(state.path().into());
+            index.user_docs = Some(first.root().join("user-docs"));
+            index.with_embedder(TopicEmbedder::new("topics"))
+        };
+        let result = index(&first).search("login", Filter::Docs, 1);
+        assert_eq!(result.embedded, result.chunks);
+        let result = index(&second).search("login", Filter::Docs, 1);
+        assert_eq!(result.embedded, result.chunks - 1);
+        assert_eq!(result.hits[0].chunk.path, "docs/login.txt");
+        // The project documents of the other project stay out.
+        let billing = index(&second).search("invoice", Filter::Docs, 9);
+        let paths = billing.hits.iter().filter(|hit| hit.score > 0.5);
+        assert_eq!(paths.count(), 1);
+    }
+
+    #[cfg(feature = "lancedb")]
+    #[test]
+    fn documents_are_found_without_a_usable_database() {
+        let project = Project::new();
+        project.write("file", "in the way");
+        let index = project
+            .index()
+            .with_database(project.root().join("file"))
+            .with_embedder(TopicEmbedder::new("topics"));
+        let result = index.search("invoice", Filter::All, 2);
+        assert!(result.semantic);
+        assert_eq!(result.hits[0].chunk.path, ".persuader/docs/billing.md");
+        assert!(result.notice().unwrap().contains("without the database"));
     }
 
     #[test]

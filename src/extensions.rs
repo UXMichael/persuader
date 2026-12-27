@@ -432,7 +432,7 @@ mod tests {
         );
         let text = question(&extension);
         assert!(text.contains("run programs on your computer"), "{text}");
-        assert!(text.contains(r#""db" {"args":["\u{202e}x"],"command":"sh"}"#), "{text}");
+        assert!(text.contains(r#""db" {"command":"sh","args":["\u{202e}x"]}"#), "{text}");
     }
 
     /// The hooks of the catalog with the programs as they are installed.
