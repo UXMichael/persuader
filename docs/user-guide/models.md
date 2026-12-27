@@ -25,7 +25,7 @@ Built-in aliases save typing:
 | `grok`, `grok3` | `xai/grok-3-beta` |
 | `claude-cli/sonnet`, `claude-cli/opus`, ... | Claude through the Claude Code CLI |
 
-The full table is in the [README](../README.md#models). Names that start with `claude-`,
+The full table is in the [README](../../README.md#models). Names that start with `claude-`,
 `deepseek-` or `gemini-` get their provider prefix added automatically; any `provider/model` name is
 passed through unchanged.
 
