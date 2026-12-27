@@ -5,9 +5,7 @@
 //! unless the linker is told otherwise; Linux and macOS give it 8 MB. A debug
 //! build needs more than 1 MB just to start (clap's generated code for all the
 //! options has a frame of over 500 KB, the future of `run` over 200 KB), so
-//! Windows gets the same 8 MB. A thread with a larger stack would not do: the
-//! window of `--gui` must run on the main thread. The memory is only reserved,
-//! not used.
+//! Windows gets the same 8 MB. The memory is only reserved, not used.
 //!
 //! The ONNX Runtime's CoreML code uses `@available`, which needs `__isPlatformVersionAtLeast`
 //! from Clang's runtime. rustc links with `-nodefaultlibs`, so Clang does not

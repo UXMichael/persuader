@@ -2,7 +2,7 @@
 
 A reference of what you can type in the chat, what you can pass to `persuader` on the command line,
 and the files it writes. Everything here also works in [editors](editor-integration.md) and the
-[desktop app](../README.md), except the commands marked as terminal-only.
+[desktop app](https://github.com/UXMichael/persuader-workbench), except the commands marked as terminal-only.
 
 ## In-chat commands
 
@@ -179,7 +179,6 @@ variable can also be set that way. The config keys behind them are described in
 |--------|---------|---------|
 | `-m, --message <TEXT>` | `PERSUADER_MESSAGE` | – (one-shot mode) |
 | `--acp` (also `-acp`) | `PERSUADER_ACP` | `false` (ACP agent on stdio) |
-| `--gui` | `PERSUADER_GUI` | `false` |
 | `--read <FILE>` (repeatable) | – | – |
 | `--input-history-file <PATH>` | `PERSUADER_INPUT_HISTORY_FILE` | `~/.persuader.input.history` |
 | `--chat-history-file <PATH>` | `PERSUADER_CHAT_HISTORY_FILE` | `.persuader.chat.history.md` |

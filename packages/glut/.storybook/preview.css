@@ -1,9 +1,0 @@
-.story {
-  padding: var(--space-5);
-  background: var(--surface-page);
-}
-
-/* The rest of the page around a single story. */
-.sb-show-main {
-  background: var(--surface-page);
-}
