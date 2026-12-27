@@ -136,19 +136,71 @@ fn setup_skills(args: &Args, coder: &mut Coder) {
     }
 }
 
-/// Gives `coder` what the allowed extensions contain. After
+/// Gives `coder` what the allowed extensions of `all` contain. After
 /// [`setup_skills`], whose skills win.
 async fn setup_extensions(
     args: &Args,
     coder: &mut Coder,
-    allowed: &[persuader_extensions::Extension],
+    all: persuader_extensions::Extensions,
     notify: &dyn Fn(&str),
 ) -> Vec<String> {
+    coder
+        .extensions
+        .profiles
+        .clone_from(&args.extension_profiles);
+    sync_extensions(args, coder, all, notify).await.warnings
+}
+
+async fn sync_extensions(
+    args: &Args,
+    coder: &mut Coder,
+    all: persuader_extensions::Extensions,
+    notify: &dyn Fn(&str),
+) -> extensions::Change {
     let connecting = extensions::Connecting {
         timeout: args.mcp.then(|| mcp_timeout(args)),
         notify,
     };
-    extensions::apply(coder, allowed, connecting).await
+    extensions::sync(coder, all, connecting).await
+}
+
+/// Takes over what has changed about the extensions since the last message in the
+/// terminal. With `ask` the user decides about new ones first.
+async fn follow_extensions(
+    coder: &mut Coder,
+    io: &InputOutput,
+    args: &Args,
+    llm: &liter_llm::LlmConfig,
+    ask: bool,
+) {
+    if !args.extensions {
+        return;
+    }
+    let ask = ask && std::io::stdin().is_terminal();
+    let mut now = extensions::load(&coder.options_dir);
+    if !extensions::has_news(coder, &mut now, ask) {
+        return;
+    }
+    for extension in now.undecided().iter().filter(|_| ask) {
+        if let Err(error) = now.decide(extension, cli::approver::ask_extension(extension)) {
+            io.tool_warning(&format!("{error:#}"));
+        }
+    }
+    let notify = |message: &str| io.tool_output(message);
+    let change = sync_extensions(args, coder, now, &notify).await;
+    for warning in &change.warnings {
+        io.tool_warning(warning);
+    }
+    if change.subagents {
+        let defaults = team::Defaults {
+            args,
+            llm,
+            probe_context_window: true,
+            backend: &crate::team::provider_backend,
+            notify: &notify,
+        };
+        team::renew_subagents(coder, &defaults);
+    }
 }
 
 /// Sets up the language servers for `coder` (they start on first use).
@@ -575,8 +627,8 @@ async fn run() -> Result<()> {
     setup_lsp(&args, &mut coder, &|warning| io.tool_warning(warning));
     setup_memory(&args, &mut coder);
     setup_skills(&args, &mut coder);
-    let allowed: Vec<_> = args.installed_extensions.active().cloned().collect();
-    for warning in setup_extensions(&args, &mut coder, &allowed, &notify).await {
+    let installed = args.installed_extensions.clone();
+    for warning in setup_extensions(&args, &mut coder, installed, &notify).await {
         io.tool_warning(&warning);
     }
     for file in &args.files {
@@ -599,8 +651,8 @@ async fn run() -> Result<()> {
     }
     show_notices(&mut coder, &io);
 
-    if let Some(message) = args.message {
-        let result = run_message(&message, &mut coder, &mut io, api_key_configured).await;
+    if let Some(message) = &args.message {
+        let result = run_message(message, &mut coder, &mut io, api_key_configured).await;
         shutdown_mcp(&mut coder).await;
         io.save_history();
         return result;
@@ -618,7 +670,12 @@ async fn run() -> Result<()> {
     } else {
         io.tool_warning("Git repository unavailable or disabled; continuing without git.");
     }
-    if let Some(mcp) = &coder.tools.mcp {
+    if let Some(mcp) = coder
+        .tools
+        .mcp
+        .as_ref()
+        .filter(|mcp| !mcp.servers().is_empty())
+    {
         io.tool_output(&format!("MCP tools available: {}", mcp.tool_specs().len()));
     }
     if let Some(skills) = &coder.skills {
@@ -627,8 +684,12 @@ async fn run() -> Result<()> {
             io.tool_output(&format!("Skills available: {count} (/skills lists them)"));
         }
     }
-    if !allowed.is_empty() {
-        let names: Vec<&str> = allowed.iter().map(|extension| extension.name()).collect();
+    let names: Vec<&str> = args
+        .installed_extensions
+        .active()
+        .map(|it| it.name())
+        .collect();
+    if !names.is_empty() {
         io.tool_output(&format!("Extensions: {}", names.join(", ")));
     }
     if let Some(lsp) = &coder.lsp {
@@ -658,7 +719,13 @@ async fn run() -> Result<()> {
         if line.is_empty() {
             continue;
         }
-        if let Some(request) = boards::Request::parse(line) {
+        // persuader's own commands need no extensions, except for the work on a board.
+        let request = boards::Request::parse(line);
+        let own = commands::parse_command(line).is_some_and(|it| commands::is_command(&it.name));
+        if !own || request.is_some() {
+            follow_extensions(&mut coder, &io, &args, &llm_config, true).await;
+        }
+        if let Some(request) = request {
             if let Err(error) = work_on_board(request, &mut coder, &io, api_key_configured).await {
                 io.tool_error(&format!("{error:#}"));
             }
@@ -678,6 +745,9 @@ async fn run() -> Result<()> {
                 Ok(true) => break,
                 Ok(false) => {}
                 Err(error) => io.tool_error(&format!("{error:#}")),
+            }
+            if extensions::is_command(line) {
+                follow_extensions(&mut coder, &io, &args, &llm_config, false).await;
             }
             continue;
         }

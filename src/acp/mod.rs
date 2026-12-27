@@ -21,8 +21,9 @@
 //! - Servers of the project's `.mcp.json` that the user has not decided about
 //!   are asked for with the first prompt, because only then the client knows
 //!   the session. The team is set up after that, as it shares the tools.
-//! - Extensions that are new or have changed are asked for with the first prompt,
-//!   too ([`crate::extensions`]).
+//! - Extensions that are new or have changed are asked for with the next prompt,
+//!   and what the user allows or switches off elsewhere applies from then on, too
+//!   ([`crate::extensions`]).
 //! - The chat modes `code`, `ask` and `architect` are offered as session
 //!   modes, the model and the mode as config options ([`options`]).
 //!   In architect mode the editor is asked whether the editor model
@@ -141,6 +142,8 @@ pub trait SessionFactory {
     fn extensions(&self, _cwd: &Path) -> Extensions {
         Extensions::default()
     }
+    /// Sets up the subagents again after the agent profiles have changed.
+    fn renew_subagents(&self, _coder: &mut Coder) {}
     /// Whether MCP servers are used at all.
     fn uses_mcp(&self) -> bool {
         true
@@ -176,6 +179,18 @@ pub trait SessionFactory {
     /// Where the usage of all requests is written down; `None` does not.
     fn usage_dir(&self) -> Option<PathBuf> {
         None
+    }
+}
+
+impl AgentSetup {
+    fn team_defaults(&self) -> crate::team::Defaults<'_> {
+        crate::team::Defaults {
+            args: &self.args,
+            llm: &self.llm_config,
+            probe_context_window: true,
+            backend: &crate::team::provider_backend,
+            notify: &|message| eprintln!("{message}"),
+        }
     }
 }
 
@@ -220,8 +235,8 @@ impl SessionFactory for AgentSetup {
         crate::setup_memory(args, &mut coder);
         crate::setup_skills(args, &mut coder);
         // Those the user has allowed before; `open_session` asks about the rest.
-        let allowed: Vec<_> = self.extensions(cwd).active().cloned().collect();
-        for warning in crate::setup_extensions(args, &mut coder, &allowed, &notify).await {
+        let installed = self.extensions(cwd);
+        for warning in crate::setup_extensions(args, &mut coder, installed, &notify).await {
             eprintln!("Warning: {warning}");
         }
         crate::setup_board(args, &mut coder, cwd, self.team.as_ref())?;
@@ -235,18 +250,16 @@ impl SessionFactory for AgentSetup {
     }
 
     async fn finish(&self, coder: &mut Coder) -> Result<()> {
-        let defaults = crate::team::Defaults {
-            args: &self.args,
-            llm: &self.llm_config,
-            probe_context_window: true,
-            backend: &crate::team::provider_backend,
-            notify: &|message| eprintln!("{message}"),
-        };
+        let defaults = self.team_defaults();
         match &self.team {
             Some(team) => crate::team::setup(coder, team, &defaults).await,
             None => crate::team::setup_subagents(coder, &defaults),
         }
         Ok(())
+    }
+
+    fn renew_subagents(&self, coder: &mut Coder) {
+        crate::team::renew_subagents(coder, &self.team_defaults());
     }
 
     fn team(&self, name: Option<&str>) -> Result<Option<(TeamConfig, bool)>> {
@@ -352,16 +365,11 @@ pub async fn serve_stdio(setup: AgentSetup) -> Result<()> {
     serve(tokio::io::stdin(), tokio::io::stdout(), &setup).await
 }
 
-/// What the user has to decide about before the first answer.
-struct Undecided {
-    servers: ProjectMcp,
-    extensions: Extensions,
-}
-
 struct Session {
     coder: Coder,
-    /// Until the first prompt, when there is something to ask: see [`complete`].
-    incomplete: Option<Undecided>,
+    /// Until the first prompt, when there is something to ask: the servers of the
+    /// project. See [`ask_undecided`].
+    incomplete: Option<ProjectMcp>,
     updates: Arc<SessionUpdates>,
     /// The model of the config, in team mode that of the lead.
     default_model: ModelSettings,
@@ -701,13 +709,10 @@ async fn open_session(
         )));
     }
     let servers = editor_mcp_servers(params.get("mcpServers").unwrap_or(&Value::Null));
-    let undecided = Undecided {
-        servers: factory.project_mcp(&cwd, &servers),
-        extensions: factory.extensions(&cwd),
-    };
-    let is_open = !undecided.servers.undecided().is_empty()
-        || !undecided.extensions.undecided().is_empty();
-    let incomplete = is_open.then_some(undecided);
+    let project = factory.project_mcp(&cwd, &servers);
+    let is_open =
+        !project.undecided().is_empty() || !factory.extensions(&cwd).undecided().is_empty();
+    let incomplete = is_open.then_some(project);
     let mut coder = factory
         .create(&cwd, servers)
         .await
@@ -759,12 +764,11 @@ async fn open_session(
     Ok(session)
 }
 
-/// Asks about new extensions and the project's MCP servers, and starts what the
-/// user allows.
+/// Asks about the project's MCP servers and starts what the user allows.
 async fn ask_undecided(session: &mut Session, factory: &dyn SessionFactory) {
     let Session {
         coder,
-        incomplete: Some(Undecided { servers: project, extensions }),
+        incomplete: Some(project),
         updates,
         ..
     } = session
@@ -777,33 +781,47 @@ async fn ask_undecided(session: &mut Session, factory: &dyn SessionFactory) {
             coder.notices.push(format!("{error:#}"));
         }
     }
-    let mut allowed = Vec::new();
-    for extension in extensions.undecided() {
-        let choice = updates.ask_extension(&extension).await;
-        match extensions.decide(&extension, choice) {
-            Ok(()) if matches!(choice, extension::Choice::AllowOnce | extension::Choice::Allow) => {
-                if !extension.prompts.is_empty() {
-                    coder.notices.push(format!(
-                        "The prompts of the extension `{}` are used after the next start of persuader.",
-                        extension.name()
-                    ));
-                }
-                allowed.push(extension);
-            }
-            Ok(()) => {}
-            Err(error) => coder.notices.push(format!("{error:#}")),
-        }
-    }
     let notify = |message: &str| updates.text(&format!("> {message}\n\n"));
     let timeout = factory.mcp_timeout();
     let warnings = project.connect(&mut coder.tools, timeout, &notify).await;
     coder.notices.extend(warnings);
+}
+
+/// Takes over what has changed about the extensions since the last prompt. With `ask`
+/// the user decides about new ones first.
+async fn follow_extensions(session: &mut Session, factory: &dyn SessionFactory, ask: bool) {
+    let Session { coder, updates, .. } = &mut *session;
+    let mut now = factory.extensions(&updates.root);
+    if !crate::extensions::has_news(coder, &mut now, ask) {
+        return;
+    }
+    for extension in now.undecided().iter().filter(|_| ask) {
+        let choice = updates.ask_extension(extension).await;
+        if let Err(error) = now.decide(extension, choice) {
+            coder.notices.push(format!("{error:#}"));
+        }
+    }
+    let notify = |message: &str| updates.text(&format!("> {message}\n\n"));
     let connecting = crate::extensions::Connecting {
-        timeout: factory.uses_mcp().then_some(timeout),
+        timeout: factory.uses_mcp().then(|| factory.mcp_timeout()),
         notify: &notify,
     };
-    let warnings = crate::extensions::apply(coder, &allowed, connecting).await;
-    coder.notices.extend(warnings);
+    let model = coder.model.name.clone();
+    let change = crate::extensions::sync(coder, now, connecting).await;
+    coder.notices.extend(change.warnings);
+    // "Always allow" was about the tools of the old version.
+    updates.forget_servers(&change.servers);
+    if coder.model.name != model {
+        // Only the factory can ask the server for the context window.
+        let model = coder.model.name.clone();
+        factory.switch_model(coder, &model).await;
+    }
+    if change.subagents {
+        factory.renew_subagents(coder);
+    }
+    // Extensions bring commands.
+    let (updates, available) = session.announcement();
+    updates.update(available);
 }
 
 /// Converts the ACP `mcpServers` list into the `[mcp_servers]` config format.
@@ -967,19 +985,31 @@ async fn prompt(
     if session.incomplete.is_some() {
         // Cancelled here, the next prompt goes on with the open questions.
         tokio::select! {
-            () = ask_undecided(session, factory) => {}
+            () = async {
+                ask_undecided(session, factory).await;
+                follow_extensions(session, factory, true).await;
+            } => {}
             () = &mut cancelled => return Ok(json!({"stopReason": "cancelled"})),
         }
         session.finish(factory).await?;
         session.incomplete = None;
-        // Extensions bring commands.
-        let (updates, available) = session.announcement();
-        updates.update(available);
+    } else if !crate::extensions::is_command(&input.text) {
+        tokio::select! {
+            () = follow_extensions(session, factory, true) => {}
+            () = &mut cancelled => return Ok(json!({"stopReason": "cancelled"})),
+        }
     }
+    let is_extensions_command = crate::extensions::is_command(&input.text);
     let outcome = tokio::select! {
         result = run_turn(session, input, factory) => Some(result),
         () = &mut cancelled => None,
     };
+    if is_extensions_command {
+        follow_extensions(session, factory, false).await;
+        for notice in session.coder.take_notices() {
+            session.updates.text(&format!("\n\n> {notice}\n"));
+        }
+    }
     let result = match outcome {
         Some(Ok(())) => Ok(json!({"stopReason": "end_turn"})),
         Some(Err(message)) => Err(RpcError::internal(message)),
@@ -1288,6 +1318,18 @@ impl SessionUpdates {
 
     /// Asks whether an extension may be used, also when tool calls need no
     /// approval.
+    /// Asks again about the tools of these MCP servers.
+    fn forget_servers(&self, servers: &[String]) {
+        let of = |tool: &str, server: &String| {
+            tool.strip_prefix(server.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        self.always_allowed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|tool| !servers.iter().any(|server| of(tool, server)));
+    }
+
     async fn ask_extension(&self, extension: &Extension) -> extension::Choice {
         let title = crate::extensions::question(extension);
         let details = crate::extensions::details(extension);

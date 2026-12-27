@@ -68,7 +68,7 @@ struct Entry {
     subagent: Option<bool>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Profile {
     description: Option<String>,
     /// Added to the system prompt.
@@ -188,6 +188,13 @@ impl Profiles {
         self.profiles
             .iter()
             .map(|(name, profile)| (name.as_str(), profile))
+    }
+
+    /// These without the profiles `names`.
+    pub fn without(&self, names: &[String]) -> Self {
+        let mut rest = self.clone();
+        rest.profiles.retain(|name, _| !names.contains(name));
+        rest
     }
 
     pub fn is_empty(&self) -> bool {

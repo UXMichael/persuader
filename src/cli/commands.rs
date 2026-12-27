@@ -73,7 +73,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     command("map-refresh", "", "Rebuild and show the repository map"),
     command("mcp", "[reset]", "List the MCP servers, or forget choices about .mcp.json"),
     command("skills", "", "List the skills; /<skill> [arguments] uses one"),
-    command("extensions", "[command]", "List, install, allow, switch off or remove extensions"),
+    command("extensions", "[command]", "List, install, update, allow, switch off or remove extensions"),
     command("lsp", "", "Show the language servers"),
     command(
         "board",

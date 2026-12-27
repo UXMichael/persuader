@@ -79,8 +79,8 @@ pub trait ToolExecutor: Send + Sync {
     fn servers(&self) -> Vec<ToolServer> {
         Vec::new()
     }
-    /// The MCP servers, if that is what this is and nobody shares it.
-    fn as_mcp_manager(&mut self) -> Option<&mut crate::mcp::McpManager> {
+    /// The MCP servers, if that is what this is.
+    fn mcp_manager(&self) -> Option<&crate::mcp::McpManager> {
         None
     }
     async fn shutdown(&mut self) {}

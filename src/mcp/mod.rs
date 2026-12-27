@@ -17,6 +17,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 const MAX_TOOL_NAME: usize = 64;
@@ -404,22 +405,62 @@ pub fn describe_servers(servers: &[ToolServer]) -> String {
 }
 
 struct ExposedTool {
-    server: usize,
+    server: Arc<str>,
     tool: String,
     spec: ToolSpec,
 }
 
 struct ConnectedServer {
-    name: String,
+    name: Arc<str>,
     client: RunningService<RoleClient, ()>,
 }
 
+/// The connected servers. The agents of a team share them, so servers can be added
+/// and removed through a shared reference.
 #[derive(Default)]
 pub struct McpManager {
-    servers: Vec<ConnectedServer>,
-    tools: Vec<ExposedTool>,
-    tool_index: HashMap<String, usize>,
+    connected: RwLock<Connected>,
     timeout: Duration,
+}
+
+/// Each name is there once ([`McpManager::add_server`]).
+#[derive(Default)]
+struct Connected {
+    servers: Vec<Arc<ConnectedServer>>,
+    tools: Vec<ExposedTool>,
+}
+
+impl Connected {
+    fn tool(&self, exposed_name: &str) -> Option<&ExposedTool> {
+        self.tools
+            .iter()
+            .find(|tool| tool.spec.name == exposed_name)
+    }
+
+    fn add_tool(&mut self, server: &Arc<str>, tool: Value) {
+        let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
+            return;
+        };
+        let taken: HashSet<String> = self.tools.iter().map(|it| it.spec.name.clone()).collect();
+        let exposed = sanitize_tool_name(server, tool_name, &taken);
+        let parameters = tool
+            .get("inputSchema")
+            .cloned()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}}));
+        self.tools.push(ExposedTool {
+            server: Arc::clone(server),
+            tool: tool_name.to_string(),
+            spec: ToolSpec {
+                name: exposed,
+                description: tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                parameters,
+            },
+        });
+    }
 }
 
 impl McpManager {
@@ -436,7 +477,7 @@ impl McpManager {
     /// browser (`notify` tells the user) and wait for the user, which the
     /// MCP timeout does not cover.
     pub async fn connect(
-        &mut self,
+        &self,
         config: BTreeMap<String, McpServerConfig>,
         notify: &dyn Fn(&str),
     ) -> Vec<(String, anyhow::Error)> {
@@ -475,54 +516,65 @@ impl McpManager {
         failures
     }
 
-    fn add_server(
-        &mut self,
-        name: &str,
-        client: RunningService<RoleClient, ()>,
-        tools: Vec<Value>,
-    ) {
-        let index = self.servers.len();
-        self.servers.push(ConnectedServer {
-            name: name.to_string(),
+    /// A server replaces one of the same name.
+    fn add_server(&self, name: &str, client: RunningService<RoleClient, ()>, tools: Vec<Value>) {
+        let name: Arc<str> = name.into();
+        let mut connected = self.write();
+        connected.servers.retain(|server| server.name != name);
+        connected.tools.retain(|tool| tool.server != name);
+        connected.servers.push(Arc::new(ConnectedServer {
+            name: Arc::clone(&name),
             client,
-        });
+        }));
         for tool in tools {
-            self.add_tool(index, tool);
+            connected.add_tool(&name, tool);
         }
     }
 
-    pub fn has_server(&self, name: &str) -> bool {
-        self.servers.iter().any(|server| server.name == name)
+    /// Stops the servers `names` and takes their tools away.
+    pub async fn disconnect(&self, names: &[String]) {
+        let gone = |name: &str| names.iter().any(|it| it == name);
+        let servers: Vec<_> = {
+            let mut connected = self.write();
+            connected.tools.retain(|tool| !gone(&tool.server));
+            connected
+                .servers
+                .extract_if(.., |server| gone(&server.name))
+                .collect()
+        };
+        stop(servers).await;
     }
 
-    fn add_tool(&mut self, server: usize, tool: Value) {
-        let Some(tool_name) = tool.get("name").and_then(Value::as_str) else {
-            return;
-        };
-        let taken: HashSet<String> = self.tool_index.keys().cloned().collect();
-        let exposed = sanitize_tool_name(&self.servers[server].name, tool_name, &taken);
-        let parameters = tool
-            .get("inputSchema")
-            .cloned()
-            .filter(Value::is_object)
-            .unwrap_or_else(|| serde_json::json!({"type": "object", "properties": {}}));
-        self.tool_index.insert(exposed.clone(), self.tools.len());
-        self.tools.push(ExposedTool {
-            server,
-            tool: tool_name.to_string(),
-            spec: ToolSpec {
-                name: exposed,
-                description: tool
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                parameters,
-            },
-        });
+    pub fn has_server(&self, name: &str) -> bool {
+        self.read()
+            .servers
+            .iter()
+            .any(|server| &*server.name == name)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.servers.is_empty()
+        self.read().servers.is_empty()
+    }
+
+    fn read(&self) -> RwLockReadGuard<'_, Connected> {
+        self.connected
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Connected> {
+        self.connected
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+async fn stop(servers: Vec<Arc<ConnectedServer>>) {
+    for server in servers {
+        // A call that still runs keeps its server until it is done.
+        if let Some(server) = Arc::into_inner(server) {
+            let _ = server.client.cancel().await;
+        }
     }
 }
 
@@ -535,9 +587,9 @@ pub async fn connect_more(
     notify: &dyn Fn(&str),
 ) -> Vec<(String, anyhow::Error)> {
     let mut added = None;
-    let manager = match tools.mcp.as_mut() {
-        Some(connected) => connected.as_mcp_manager(),
-        None => Some(added.insert(McpManager::new(timeout))),
+    let manager = match tools.mcp.as_ref() {
+        Some(connected) => connected.mcp_manager(),
+        None => Some(&*added.insert(McpManager::new(timeout))),
     };
     let Some(manager) = manager else {
         let failed = |(name, _)| (name, anyhow!("the tools are in use"));
@@ -590,26 +642,35 @@ async fn serve_in_process<S: rmcp::ServerHandler>(
 #[async_trait]
 impl ToolExecutor for McpManager {
     fn tool_specs(&self) -> Vec<ToolSpec> {
-        self.tools.iter().map(|tool| tool.spec.clone()).collect()
+        self.read()
+            .tools
+            .iter()
+            .map(|tool| tool.spec.clone())
+            .collect()
     }
 
     fn display_name(&self, exposed_name: &str) -> Option<String> {
-        let tool = &self.tools[*self.tool_index.get(exposed_name)?];
-        Some(format!("{}/{}", self.servers[tool.server].name, tool.tool))
+        let connected = self.read();
+        let tool = connected.tool(exposed_name)?;
+        Some(format!("{}/{}", tool.server, tool.tool))
     }
 
     async fn call(&self, exposed_name: &str, args_json: &str) -> Result<String> {
-        let tool = self
-            .tool_index
-            .get(exposed_name)
-            .map(|index| &self.tools[*index])
-            .ok_or_else(|| anyhow!("unknown tool `{exposed_name}`"))?;
+        let (server, tool) = {
+            let connected = self.read();
+            connected
+                .tool(exposed_name)
+                .and_then(|tool| {
+                    let server = connected.servers.iter().find(|it| it.name == tool.server)?;
+                    Some((Arc::clone(server), tool.tool.clone()))
+                })
+                .ok_or_else(|| anyhow!("unknown tool `{exposed_name}`"))?
+        };
         let arguments = parse_arguments(args_json)?;
-        let mut params = CallToolRequestParams::new(tool.tool.clone());
+        let mut params = CallToolRequestParams::new(tool);
         if let Some(arguments) = arguments {
             params = params.with_arguments(arguments);
         }
-        let server = &self.servers[tool.server];
         let result = tokio::time::timeout(self.timeout, server.client.call_tool(params))
             .await
             .map_err(|_| anyhow!("tool call timed out after {}s", self.timeout.as_secs()))?
@@ -622,37 +683,32 @@ impl ToolExecutor for McpManager {
     }
 
     fn servers(&self) -> Vec<ToolServer> {
-        let tools = |index| {
-            self.tools
-                .iter()
-                .filter(move |tool| tool.server == index)
-                .map(|tool| ServerTool {
-                    name: tool.tool.clone(),
-                    exposed: tool.spec.name.clone(),
-                    description: tool.spec.description.clone(),
-                })
-                .collect()
+        let connected = self.read();
+        let tools = |name: &Arc<str>| {
+            let own = connected.tools.iter().filter(|tool| tool.server == *name);
+            own.map(|tool| ServerTool {
+                name: tool.tool.clone(),
+                exposed: tool.spec.name.clone(),
+                description: tool.spec.description.clone(),
+            })
+            .collect()
         };
-        self.servers
-            .iter()
-            .enumerate()
-            .map(|(index, server)| ToolServer {
-                name: server.name.clone(),
-                tools: tools(index),
+        let servers = connected.servers.iter();
+        servers
+            .map(|server| ToolServer {
+                name: server.name.to_string(),
+                tools: tools(&server.name),
             })
             .collect()
     }
 
-    fn as_mcp_manager(&mut self) -> Option<&mut McpManager> {
+    fn mcp_manager(&self) -> Option<&McpManager> {
         Some(self)
     }
 
     async fn shutdown(&mut self) {
-        self.tools.clear();
-        self.tool_index.clear();
-        for server in self.servers.drain(..) {
-            let _ = server.client.cancel().await;
-        }
+        let connected = std::mem::take(&mut *self.write());
+        stop(connected.servers).await;
     }
 }
 

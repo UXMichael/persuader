@@ -23,6 +23,7 @@ use regex::{Captures, Regex};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// Built-in tool that loads a skill or one of its files.
 pub const SKILL_TOOL: &str = "skill";
@@ -101,8 +102,8 @@ pub struct SkillStore {
     personal: Option<PathBuf>,
     /// Project directories, nearest first; the last one contains the others.
     project: Vec<PathBuf>,
-    /// The allowed extensions by name.
-    extensions: Vec<(String, PathBuf)>,
+    /// The folders of the allowed extensions; the agents of a team share them.
+    extensions: Arc<RwLock<Vec<PathBuf>>>,
 }
 
 impl SkillStore {
@@ -110,17 +111,17 @@ impl SkillStore {
         Self {
             personal,
             project,
-            extensions: Vec::new(),
+            extensions: Arc::default(),
         }
     }
 
-    /// Adds the skills and commands of the extension `name` in `dir`. They come
-    /// after the others of the same name.
-    pub fn add_extension(&mut self, name: &str, dir: &Path) {
-        let entry = (name.to_string(), dir.to_path_buf());
-        if !self.extensions.contains(&entry) {
-            self.extensions.push(entry);
-        }
+    /// Uses the skills and commands of the extensions in `dirs` and of no others.
+    /// They come after those of the same name from elsewhere.
+    pub fn set_extensions(&self, dirs: Vec<PathBuf>) {
+        *self
+            .extensions
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = dirs;
     }
 
     /// The user's personal skills and those of `project` ([`project_dirs`]).
@@ -144,10 +145,14 @@ impl SkillStore {
             .iter()
             .map(|dir| (Scope::Project, dir.join(".claude").join("skills")));
         let mut skills: Vec<Skill> = Vec::new();
-        let extensions = self
+        let extension_dirs = self
             .extensions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let extensions = extension_dirs
             .iter()
-            .map(|(_, dir)| (Scope::Extension, dir.join("skills")));
+            .map(|dir| (Scope::Extension, dir.join("skills")));
         for (scope, dir) in personal.chain(project).chain(extensions) {
             let Ok(entries) = fs::read_dir(&dir) else {
                 continue;
@@ -176,7 +181,7 @@ impl SkillStore {
                 }
             }
         }
-        for (_, dir) in &self.extensions {
+        for dir in &extension_dirs {
             for command in commands(&dir.join("commands")) {
                 if !skills.iter().any(|other| other.name == command.name) {
                     skills.push(command);

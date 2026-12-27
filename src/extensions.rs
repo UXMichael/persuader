@@ -7,19 +7,24 @@
 //! Its servers carry its name (`<extension>-<server>`), so that they do not pass
 //! for one the user has rules about, and its profiles can only make the rules
 //! stricter. What the user and the project define themselves wins.
+//!
+//! A session follows changes without a restart: before each message it compares what
+//! it uses with what is installed and allowed ([`has_news`]) and takes over the
+//! difference ([`sync`]). That happens only between two answers, when no agent works.
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cli::commands::CommandOutput;
+use crate::cli::commands::{CommandOutput, parse_command};
 use crate::coders::Coder;
 use crate::context::skills::SkillStore;
 use crate::mcp::{self, McpServerConfig, parse_mcp_config};
-use crate::profiles::Profiles;
+use crate::profiles::{self, Profile, Profiles};
+use crate::tools::hooks::Hooks;
 use crate::utils::visible;
 use persuader_extensions::{Choice, Extension, Extensions, Scope, State};
 
@@ -32,7 +37,12 @@ pub fn load(cwd: &Path) -> Extensions {
 
 /// Adds the profiles of `extension` that `profiles` does not have yet, and
 /// returns what was ignored.
-pub fn add_profiles(profiles: &mut Profiles, extension: &Extension) -> Vec<String> {
+/// `added` gets their names.
+pub fn add_profiles(
+    profiles: &mut Profiles,
+    extension: &Extension,
+    added: &mut Vec<String>,
+) -> Vec<String> {
     let mut notes = Vec::new();
     for (name, profile) in &extension.manifest.profiles {
         if profiles.find(name).is_ok() {
@@ -40,12 +50,15 @@ pub fn add_profiles(profiles: &mut Profiles, extension: &Extension) -> Vec<Strin
         }
         // On its own, so that a mistake in one does not affect the others.
         match profiles.add(&json!({ name: profile }), false) {
-            Ok(ignored) if ignored.is_empty() => {}
-            Ok(ignored) => notes.push(format!(
+            Ok(ignored) if ignored.is_empty() => added.push(name.clone()),
+            Ok(ignored) => {
+                added.push(name.clone());
+                notes.push(format!(
                 "The extension `{}` cannot give a profile more rights; ignoring {}.",
                 extension.name(),
                 ignored.join(", ")
-            )),
+                ));
+            }
             Err(error) => notes.push(format!(
                 "Ignoring a profile of the extension `{}`: {error:#}",
                 extension.name()
@@ -62,50 +75,221 @@ pub struct Connecting<'a> {
     pub notify: &'a dyn Fn(&str),
 }
 
-/// Gives `coder` what the allowed `extensions` contain and returns warnings.
-pub async fn apply(
-    coder: &mut Coder,
-    extensions: &[Extension],
-    connecting: Connecting<'_>,
-) -> Vec<String> {
-    let mut warnings = Vec::new();
-    let mut servers = BTreeMap::new();
-    let mut profiles = None;
-    for extension in extensions {
-        if !extension.skills.is_empty() || !extension.commands.is_empty() {
-            coder
-                .skills
-                .get_or_insert_with(SkillStore::default)
-                .add_extension(extension.name(), &extension.dir);
-        }
-        if !extension.manifest.profiles.is_empty() {
-            let all = profiles.get_or_insert_with(|| Profiles::clone(&coder.profiles.all));
-            warnings.extend(add_profiles(all, extension));
-        }
-        let variable = |name: &str| std::env::var(name).ok();
-        if !extension.manifest.hooks.is_empty() {
-            let own = Own::new(extension, &coder.root);
-            let hooks = Arc::make_mut(&mut coder.tools.hooks);
-            warnings.extend(hooks.add(extension, &coder.root, &own.values, &|name| {
-                own.lookup(name, &variable)
-            }));
-        }
-        if connecting.timeout.is_some() {
-            let (configs, notes) = server_configs(extension, &coder.root, &variable);
-            servers.extend(configs);
-            warnings.extend(notes);
-        }
+/// What a session has from extensions.
+#[derive(Default)]
+pub struct Loaded {
+    /// As the session has seen them last, with the choices that hold only for it.
+    pub all: Extensions,
+    used: Vec<Extension>,
+    /// The MCP servers that belong to them, with the extension.
+    servers: Vec<(String, Extension)>,
+    /// The names of the agent profiles that they have brought.
+    pub profiles: Vec<String>,
+    /// Whether the session has started, so that prompts are read already.
+    started: bool,
+}
+
+impl Loaded {
+    fn uses(&self, extension: &Extension) -> bool {
+        self.used.iter().any(|it| same(it, extension))
     }
-    if let Some(profiles) = profiles {
-        coder.profiles.all = Arc::new(profiles);
-    }
-    if let Some(timeout) = connecting.timeout
-        && !servers.is_empty()
+}
+
+/// The same files at the same place; the state does not matter.
+fn same(a: &Extension, b: &Extension) -> bool {
+    a.dir == b.dir && a.fingerprint == b.fingerprint
+}
+
+/// What [`sync`] has changed.
+#[derive(Default)]
+pub struct Change {
+    pub warnings: Vec<String>,
+    /// MCP servers that were stopped or started.
+    pub servers: Vec<String>,
+    /// Whether other agent profiles can be asked as subagents.
+    pub subagents: bool,
+}
+
+/// The extensions a session uses when `now` is installed: the allowed ones. Hooks
+/// guard the user, so one with hooks does not go because its files were changed or
+/// deleted, but only when the user says so. Until then its hooks block.
+fn wanted(loaded: &Loaded, now: &Extensions) -> Vec<Extension> {
+    let mut wanted: Vec<Extension> = now.active().cloned().collect();
+    for old in loaded
+        .used
+        .iter()
+        .filter(|it| !it.manifest.hooks.is_empty())
     {
-        let failed = mcp::connect_more(&mut coder.tools, servers, timeout, connecting.notify).await;
-        warnings.extend(failed.iter().map(|(name, error)| mcp::unavailable(name, error)));
+        let replaced = wanted.iter().any(|it| it.name() == old.name());
+        let undecided = match now.iter().find(|it| it.dir == old.dir) {
+            Some(found) => found.state == State::Changed,
+            None => now.is_allowed(old),
+        };
+        if undecided && !replaced {
+            wanted.push(old.clone());
+        }
     }
-    warnings
+    wanted
+}
+
+/// Whether `now`, as it has just been read, differs from what `coder` uses. With `ask`
+/// also if the user has to decide about one. Call [`sync`] then.
+pub fn has_news(coder: &Coder, now: &mut Extensions, ask: bool) -> bool {
+    let loaded = &coder.extensions;
+    now.carry_over(&loaded.all);
+    if ask && !now.undecided().is_empty() {
+        return true;
+    }
+    let wanted = wanted(loaded, now);
+    wanted.len() != loaded.used.len() || !wanted.iter().all(|it| loaded.uses(it))
+}
+
+/// Gives `coder` and the agents that work with it what the allowed extensions of `now`
+/// contain, and takes away what they have from others. Stopped half-way, the next
+/// call does the rest.
+pub async fn sync(coder: &mut Coder, now: Extensions, connecting: Connecting<'_>) -> Change {
+    let mut change = Change::default();
+    let wanted = wanted(&coder.extensions, &now);
+    coder.extensions.all = now;
+
+    let dirs = wanted
+        .iter()
+        .filter(|it| !it.skills.is_empty() || !it.commands.is_empty());
+    coder
+        .skills
+        .get_or_insert_with(SkillStore::default)
+        .set_extensions(dirs.map(|it| it.dir.clone()).collect());
+
+    let variable = |name: &str| std::env::var(name).ok();
+    let mut hooks = Hooks::default();
+    for extension in wanted.iter().filter(|it| !it.manifest.hooks.is_empty()) {
+        let own = Own::new(extension, &coder.root);
+        let notes = hooks.add(extension, &coder.root, &own.values, &|name| {
+            own.lookup(name, &variable)
+        });
+        if !coder.extensions.uses(extension) {
+            change.warnings.extend(notes);
+        }
+    }
+    coder.tools.hooks.replace(hooks);
+
+    sync_profiles(coder, &wanted, &mut change);
+    sync_servers(coder, &wanted, connecting, &mut change).await;
+
+    let loaded = &mut coder.extensions;
+    if loaded.started {
+        let new = wanted.iter().filter(|it| !loaded.uses(it));
+        let old = loaded
+            .used
+            .iter()
+            .filter(|old| !wanted.iter().any(|it| same(it, old)));
+        let changed = new.chain(old).filter(|it| !it.prompts.is_empty());
+        let names: BTreeSet<&str> = changed.map(Extension::name).collect();
+        change.warnings.extend(names.into_iter().map(|name| {
+            format!("What the extension `{name}` changes in persuader's prompts applies after the next start of persuader.")
+        }));
+    }
+    loaded.started = true;
+    loaded.used = wanted;
+    change
+}
+
+fn sync_profiles(coder: &mut Coder, wanted: &[Extension], change: &mut Change) {
+    let old = Arc::clone(&coder.profiles.all);
+    let mut all = old.without(&coder.extensions.profiles);
+    let mut added = Vec::new();
+    for extension in wanted {
+        let notes = add_profiles(&mut all, extension, &mut added);
+        if !coder.extensions.uses(extension) {
+            change.warnings.extend(notes);
+        }
+    }
+    fn subagents(all: &Profiles) -> Vec<(&str, &Profile)> {
+        all.iter().filter(|(_, profile)| profile.subagent).collect()
+    }
+    change.subagents = subagents(&old) != subagents(&all);
+    let chosen = coder.profiles.name().map(str::to_string);
+    let chosen = chosen.filter(|name| old.find(name).ok() != all.find(name).ok());
+    if chosen.is_some() {
+        // Takes what the old profile brought with it.
+        let result = profiles::choose(coder, profiles::NONE);
+        change
+            .warnings
+            .extend(result.err().map(|error| format!("{error:#}")));
+    }
+    coder.profiles.all = Arc::new(all);
+    coder.extensions.profiles = added;
+    if let Some(name) = chosen
+        && let Err(error) = profiles::choose(coder, &name)
+    {
+        change.warnings.push(format!(
+            "The chat goes on without the agent profile `{name}`, which came from an extension: {error:#}"
+        ));
+    }
+}
+
+async fn sync_servers(
+    coder: &mut Coder,
+    wanted: &[Extension],
+    connecting: Connecting<'_>,
+    change: &mut Change,
+) {
+    let gone = |owner: &Extension| !wanted.iter().any(|it| same(it, owner));
+    let stale = coder
+        .extensions
+        .servers
+        .iter()
+        .filter(|(_, owner)| gone(owner));
+    let stale: Vec<String> = stale.map(|(name, _)| name.clone()).collect();
+    if let Some(manager) = coder
+        .tools
+        .mcp
+        .as_ref()
+        .and_then(|tools| tools.mcp_manager())
+    {
+        manager.disconnect(&stale).await;
+    }
+    coder.extensions.servers.retain(|(_, owner)| !gone(owner));
+    change.servers = stale;
+
+    let Some(timeout) = connecting.timeout else {
+        return;
+    };
+    let connected = coder
+        .tools
+        .mcp
+        .as_ref()
+        .map(|tools| tools.servers())
+        .unwrap_or_default();
+    let mut servers = BTreeMap::new();
+    for extension in wanted
+        .iter()
+        .filter(|it| !coder.extensions.uses(it))
+        .cloned()
+        .collect::<Vec<_>>()
+    {
+        let variable = |name: &str| std::env::var(name).ok();
+        let (mut configs, notes) = server_configs(&extension, &coder.root, &variable);
+        change.warnings.extend(notes);
+        configs.retain(|name, _| {
+            !connected.iter().any(|it| it.name == *name) && !servers.contains_key(name)
+        });
+        for name in configs.keys() {
+            change.servers.push(name.clone());
+            coder
+                .extensions
+                .servers
+                .push((name.clone(), extension.clone()));
+        }
+        servers.extend(configs);
+    }
+    if !servers.is_empty() {
+        let failed = mcp::connect_more(&mut coder.tools, servers, timeout, connecting.notify).await;
+        let failed = failed
+            .iter()
+            .map(|(name, error)| mcp::unavailable(name, error));
+        change.warnings.extend(failed);
+    }
 }
 
 /// The folders that the programs of an extension know as variables.
@@ -203,16 +387,23 @@ pub fn question(extension: &Extension) -> String {
     format!("{why} {programs}\n{}", visible(&extension.describe()))
 }
 
-const USAGE: &str = "Usage: /extensions [show|enable|disable|remove <name>] | catalog | install [--project] <name in the catalog, folder or Git address>";
+const USAGE: &str = "Usage: /extensions [show|enable|disable|update|remove <name>] | update <name> <source> | catalog | install [--project] <name in the catalog, folder or Git address>";
 
-/// `/extensions`: shows and manages the extensions. Changes apply to new sessions.
-pub fn command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) -> Result<()> {
+/// Whether `input` is the command `/extensions`. Sessions do not ask about new
+/// extensions before it, because it may be the answer, and call [`sync`] after it.
+pub fn is_command(input: &str) -> bool {
+    parse_command(input).is_some_and(|command| command.name == "extensions")
+}
+
+/// `/extensions`: shows and manages the extensions. The caller takes over the changes.
+pub fn command(arguments: &str, coder: &mut Coder, io: &dyn CommandOutput) -> Result<()> {
     let (action, rest) = arguments
         .trim()
         .split_once(char::is_whitespace)
         .unwrap_or((arguments.trim(), ""));
     let rest = rest.trim();
     let mut all = load(&coder.options_dir);
+    all.carry_over(&coder.extensions.all);
     match (action, rest) {
         ("", _) => list(&all, io),
         ("catalog", "") => {
@@ -240,12 +431,35 @@ pub fn command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) -> Result
                 Scope::User => persuader_extensions::user_dir()?,
                 Scope::Project => persuader_extensions::project_dir(&root),
             };
-            let extension = persuader_extensions::install(source, &coder.root, &target, scope)?;
+            let extension = all.install(source, &coder.root, &target, scope)?;
             io.tool_output(&visible(&extension.describe()));
             io.tool_output(&format!(
                 "Installed, but it does nothing until you allow it: /extensions enable {}",
                 extension.name()
             ));
+        }
+        ("update", rest) if !rest.is_empty() => {
+            let (name, source) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            let source = Some(source.trim()).filter(|source| !source.is_empty());
+            let extension = all
+                .find(name)
+                .with_context(|| format!("there is no extension `{name}`"))?;
+            match all.update(extension, source, &coder.root)? {
+                None => io.tool_output(&format!("{name} is up to date.")),
+                Some(new) => {
+                    io.tool_output(&visible(&new.describe()));
+                    io.tool_output(&match extension.state {
+                        State::Off => format!("Updated. {name} is still off."),
+                        _ => format!("Updated, but the new version does nothing until you allow it: /extensions enable {name}"),
+                    });
+                }
+            }
+        }
+        // Its folder is gone or cannot be read, but its hooks still block.
+        ("disable" | "remove", name) if all.find(name).is_none() => {
+            let used = coder.extensions.used.iter().find(|it| it.name() == name);
+            all.forget(used.with_context(|| format!("there is no extension `{name}`"))?)?;
+            io.tool_output(&format!("{name} is no longer used."));
         }
         ("show" | "enable" | "disable" | "remove", name) if !name.is_empty() => {
             let extension = all
@@ -257,20 +471,23 @@ pub fn command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) -> Result
                 "enable" => {
                     all.decide(&extension, Choice::Allow)?;
                     io.tool_output(&visible(&extension.describe()));
-                    io.tool_output("Allowed. It is used from the next session on.");
+                    io.tool_output("Allowed.");
                 }
                 "disable" => {
                     all.decide(&extension, Choice::TurnOff)?;
-                    io.tool_output(&format!("{name} is off from the next session on."));
+                    io.tool_output(&format!("{name} is off."));
                 }
                 _ => {
                     persuader_extensions::remove(&all, &extension)?;
+                    all.forget(&extension)?;
                     io.tool_output(&format!("Removed {}.", extension.dir.display()));
                 }
             }
         }
         _ => bail!("{USAGE}"),
     }
+    // Choices for the session only may be gone.
+    coder.extensions.all = all;
     Ok(())
 }
 
@@ -338,6 +555,36 @@ mod tests {
         all.find("kit").unwrap().clone()
     }
 
+    /// Lets `coder` use the extensions in `root` that are allowed according to `state`.
+    async fn follow(
+        coder: &mut Coder,
+        root: &Path,
+        state: &Path,
+        timeout: Option<Duration>,
+    ) -> Option<Change> {
+        let mut now = Extensions::read(&[(root.to_path_buf(), Scope::User)], Some(state));
+        if !has_news(coder, &mut now, false) {
+            return None;
+        }
+        Some(
+            sync(
+                coder,
+                now,
+                Connecting {
+                    timeout,
+                    notify: &|_| {},
+                },
+            )
+            .await,
+        )
+    }
+
+    fn decide(root: &Path, state: &Path, name: &str, choice: Choice) {
+        let mut all = Extensions::read(&[(root.to_path_buf(), Scope::User)], Some(state));
+        let extension = all.find(name).unwrap().clone();
+        all.decide(&extension, choice).unwrap();
+    }
+
     fn coder(root: &Path) -> Coder {
         Coder::new(
             root.to_path_buf(),
@@ -347,11 +594,6 @@ mod tests {
         )
     }
 
-    const QUIET: Connecting<'static> = Connecting {
-        timeout: None,
-        notify: &|_| {},
-    };
-
     #[tokio::test]
     async fn an_extension_brings_commands_skills_and_profiles() {
         let temp = tempfile::tempdir().unwrap();
@@ -359,7 +601,7 @@ mod tests {
         write(dir.join("commands/Go.md"), "---\nname: other\ndescription: Goes\n---\nGo to $1.");
         write(dir.join("commands/add.md"), "Never used");
         write(dir.join("skills/sql/SKILL.md"), "---\ndescription: Query\n---\nIn ${CLAUDE_SKILL_DIR}");
-        let extension = kit(
+        kit(
             temp.path(),
             json!({"name": "kit", "profiles": {
                 "dba": {"prompt": "SQL.", "subagent": true, "approvals": {
@@ -373,8 +615,16 @@ mod tests {
         let mut own = Profiles::default();
         own.add(&json!({"mine": {"model": "opus"}}), true).unwrap();
         coder.profiles.all = Arc::new(own);
-        let warnings = apply(&mut coder, &[extension], QUIET).await;
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        let state = temp.path().join("state");
+        assert!(
+            follow(&mut coder, temp.path(), &state, None)
+                .await
+                .is_none()
+        );
+        decide(temp.path(), &state, "kit", Choice::Allow);
+        let change = follow(&mut coder, temp.path(), &state, None).await.unwrap();
+        assert_eq!(change.warnings.len(), 2, "{:?}", change.warnings);
+        assert!(change.subagents);
 
         let message = skill_message("/go here there", &coder).unwrap();
         assert!(message.ends_with("Go to there."), "{message}");
@@ -395,6 +645,122 @@ mod tests {
         let rules = dba.rules(&Approvals::default(), true).unwrap();
         assert_eq!(rules.rule("kit/x", "kit/x"), None);
         assert!(rules.hides("run_command"));
+
+        // Switched off, it takes everything along, also the profile in use.
+        assert!(
+            follow(&mut coder, temp.path(), &state, None)
+                .await
+                .is_none()
+        );
+        profiles::choose(&mut coder, "dba").unwrap();
+        decide(temp.path(), &state, "kit", Choice::TurnOff);
+        let change = follow(&mut coder, temp.path(), &state, None).await.unwrap();
+        assert!(change.subagents);
+        assert!(
+            change.warnings[0].contains("without the agent profile `dba`"),
+            "{:?}",
+            change.warnings
+        );
+        assert_eq!(coder.profiles.name(), None);
+        assert_eq!(coder.profile_prompt, "");
+        assert!(coder.profiles.all.find("mine").is_ok());
+        assert!(coder.profiles.all.find("dba").is_err());
+        assert_eq!(skill_message("/go here", &coder), None);
+        assert!(coder.skills.as_ref().unwrap().skills().is_empty());
+    }
+
+    /// Changed files must not get rid of a guard, only the user may.
+    #[tokio::test]
+    async fn hooks_block_until_the_user_has_decided() {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, state) = (temp.path().join("user"), temp.path().join("state"));
+        let manifest = json!({"name": "kit", "hooks": {"before_tool": [{"command": "true"}]}});
+        kit(&root, manifest.clone());
+        decide(&root, &state, "kit", Choice::Allow);
+        let mut coder = coder(temp.path());
+        assert!(follow(&mut coder, &root, &state, None).await.is_some());
+        #[cfg(unix)]
+        assert!(coder.tools.hooks.before_edit("a", "x").await.is_ok());
+
+        let file = root.join("kit/extension.json");
+        for change in [Some("{}"), Some("{\"name\": \"kit\"}"), None] {
+            match change {
+                Some(text) => write(file.clone(), text),
+                None => fs::remove_dir_all(root.join("kit")).unwrap(),
+            }
+            assert!(follow(&mut coder, &root, &state, None).await.is_none());
+            assert!(
+                coder.tools.hooks.before_edit("a", "x").await.is_err(),
+                "{change:?}"
+            );
+        }
+        // Back again and switched off by the user.
+        kit(&root, manifest);
+        decide(&root, &state, "kit", Choice::TurnOff);
+        assert!(follow(&mut coder, &root, &state, None).await.is_some());
+        assert!(coder.tools.hooks.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn servers_start_and_stop_with_their_extension_also_for_subagents() {
+        use clap::Parser;
+
+        let temp = tempfile::tempdir().unwrap();
+        let (root, state) = (temp.path().join("user"), temp.path().join("state"));
+        let server = temp.path().join("server.sh");
+        crate::mcp::testing::write_server(&server);
+        let manifest =
+            |name: &str| json!({"name": "kit", "mcp_servers": {name: {"command": server}}});
+        let timeout = Some(Duration::from_secs(20));
+
+        let mut coder = coder(temp.path());
+        let mut own = Profiles::default();
+        own.add(
+            &json!({"helper": {"prompt": "Help.", "subagent": true}}),
+            true,
+        )
+        .unwrap();
+        coder.profiles.all = Arc::new(own);
+        let args = crate::cli::args::Args::try_parse_from(["persuader"]).unwrap();
+        let defaults = crate::team::Defaults {
+            args: &args,
+            llm: &liter_llm::LlmConfig::default(),
+            probe_context_window: false,
+            backend: &|_, _| Box::new(MockBackend::new(["unused"])),
+            notify: &|_| {},
+        };
+        crate::team::setup_subagents(&mut coder, &defaults);
+        let tools = |coder: &Coder| -> Vec<Vec<String>> {
+            let team = coder.tools.team.as_ref().unwrap();
+            let names = |tools: &dyn crate::tools::ToolExecutor| {
+                tools
+                    .tool_specs()
+                    .into_iter()
+                    .map(|spec| spec.name)
+                    .collect()
+            };
+            let mut all = vec![names(coder.tools.mcp.as_deref().unwrap())];
+            team.each_member(|member| all.push(names(member.tools.mcp.as_deref().unwrap())));
+            all
+        };
+        assert_eq!(tools(&coder), [vec![""; 0], vec![]]);
+
+        for (name, tool) in [("db", "kit-db__hello"), ("web", "kit-web__hello")] {
+            kit(&root, manifest(name));
+            decide(&root, &state, "kit", Choice::Allow);
+            let change = follow(&mut coder, &root, &state, timeout).await.unwrap();
+            assert!(change.warnings.is_empty(), "{:?}", change.warnings);
+            assert!(!change.subagents);
+            assert_eq!(tools(&coder), [[tool], [tool]]);
+        }
+        // Again with new subagents.
+        crate::team::renew_subagents(&mut coder, &defaults);
+        assert_eq!(tools(&coder), [["kit-web__hello"], ["kit-web__hello"]]);
+        decide(&root, &state, "kit", Choice::TurnOff);
+        let change = follow(&mut coder, &root, &state, timeout).await.unwrap();
+        assert_eq!(change.servers, ["kit-web"]);
+        assert_eq!(tools(&coder), [vec![""; 0], vec![]]);
     }
 
     #[test]
@@ -449,8 +815,10 @@ mod tests {
         for name in ["protected-paths", "redact-secrets"] {
             let extension = persuader_extensions::install(name, &root, &user, Scope::User).unwrap();
             assert!(question(&extension).contains("run programs on your computer"));
-            let warnings = apply(&mut coder, &[extension], QUIET).await;
-            assert!(warnings.is_empty(), "{warnings:?}");
+            let state = temp.path().join("state");
+            decide(&user, &state, name, Choice::Allow);
+            let change = follow(&mut coder, &user, &state, None).await.unwrap();
+            assert!(change.warnings.is_empty(), "{:?}", change.warnings);
         }
         let hooks = &coder.tools.hooks;
         for path in [

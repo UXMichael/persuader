@@ -278,6 +278,8 @@ pub struct Extensions {
     /// Folders that cannot be used and why.
     pub problems: Vec<String>,
     choices: Option<PathBuf>,
+    /// Choices for this session only: folder, fingerprint and whether it is on.
+    once: Vec<(PathBuf, String, bool)>,
 }
 
 /// The folder for the extensions of the user.
@@ -389,13 +391,54 @@ impl Extensions {
             Choice::Allow | Choice::AllowOnce => State::On,
             Choice::RejectOnce | Choice::TurnOff => State::Off,
         };
+        let (dir, on) = (known.dir.clone(), known.state == State::On);
+        self.once.retain(|(it, ..)| *it != dir);
         if matches!(choice, Choice::AllowOnce | Choice::RejectOnce) {
+            self.once.push((dir, extension.fingerprint.clone(), on));
             return Ok(());
         }
         let entry = json!({"on": choice == Choice::Allow, "fingerprint": extension.fingerprint});
-        let key = key_of(&known.dir);
+        let key = key_of(&dir);
         self.store(|choices| {
             choices.insert(key, entry);
+        })
+    }
+
+    /// Takes over the choices that `earlier` has for the session only, for the same
+    /// files.
+    pub fn carry_over(&mut self, earlier: &Self) {
+        self.once.clone_from(&earlier.once);
+        for (dir, fingerprint, on) in &self.once {
+            let open = |it: &&mut Extension| matches!(it.state, State::New | State::Changed);
+            let same = |it: &&mut Extension| it.dir == *dir && it.fingerprint == *fingerprint;
+            if let Some(extension) = self.list.iter_mut().filter(open).find(same) {
+                extension.state = if *on { State::On } else { State::Off };
+            }
+        }
+    }
+
+    /// Whether the user's choice for `extension` still is to use it, also when its
+    /// folder is gone or cannot be read.
+    pub fn is_allowed(&self, extension: &Extension) -> bool {
+        let once = self
+            .once
+            .iter()
+            .any(|(dir, _, on)| *on && *dir == extension.dir);
+        let stored = self
+            .choices
+            .as_deref()
+            .map(read_choices)
+            .unwrap_or_default();
+        let entry = stored.get(&key_of(&extension.dir));
+        once || entry.and_then(|it| it.get("on")).and_then(Value::as_bool) == Some(true)
+    }
+
+    /// Forgets the user's choice about `extension`.
+    pub fn forget(&mut self, extension: &Extension) -> Result<()> {
+        self.once.retain(|(dir, ..)| *dir != extension.dir);
+        let key = key_of(&extension.dir);
+        self.store(|choices| {
+            choices.remove(&key);
         })
     }
 
@@ -404,18 +447,22 @@ impl Extensions {
             .choices
             .as_deref()
             .context("cannot store the choice: there is no state directory")?;
-        let mut stored = read_choices(path);
-        change(&mut stored);
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)
-                .with_context(|| format!("could not create {}", dir.display()))?;
-        }
-        // An agent that starts now must not read half a file.
-        let draft = path.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&draft, serde_json::to_string_pretty(&stored)?)
-            .and_then(|()| fs::rename(&draft, path))
-            .with_context(|| format!("could not write {}", path.display()))
+        change_file(path, change)
     }
+}
+
+/// Changes a JSON object in the state directory.
+fn change_file(path: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<()> {
+    let mut stored = read_choices(path);
+    change(&mut stored);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+    }
+    // An agent that starts now must not read half a file.
+    let draft = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&draft, serde_json::to_string_pretty(&stored)?)
+        .and_then(|()| fs::rename(&draft, path))
+        .with_context(|| format!("could not write {}", path.display()))
 }
 
 fn state_of(extension: &Extension, stored: &Map<String, Value>) -> State {
@@ -431,7 +478,7 @@ fn state_of(extension: &Extension, stored: &Map<String, Value>) -> State {
     }
 }
 
-/// Names the folder in the stored choices. All worktrees of a repository share
+/// Names the folder in the stored choices and sources. All worktrees of a repository share
 /// it: the choice covers only the same files anyway.
 fn key_of(dir: &Path) -> String {
     let dir = persuader_config::main_checkout(dir).unwrap_or_else(|| dir.to_path_buf());
@@ -630,6 +677,35 @@ mod tests {
         write(dir.join("server.js"), "4");
         assert_eq!(setup.state("kit"), State::Off);
         assert!(setup.read().undecided().is_empty());
+    }
+
+    #[test]
+    fn a_choice_for_the_session_is_carried_over_for_the_same_files() {
+        let setup = Setup::new();
+        let file = setup.project.join("kit/x");
+        write(
+            setup.project.join("kit").join(MANIFEST),
+            r#"{"name": "kit"}"#,
+        );
+        let mut session = setup.read();
+        let kit = session.find("kit").unwrap().clone();
+        let next = |session: &Extensions| {
+            let mut next = setup.read();
+            next.carry_over(session);
+            next
+        };
+        for (choice, state) in [
+            (Choice::RejectOnce, State::Off),
+            (Choice::AllowOnce, State::On),
+        ] {
+            session.decide(&kit, choice).unwrap();
+            assert_eq!(next(&next(&session)).find("kit").unwrap().state, state);
+            assert_eq!(next(&session).is_allowed(&kit), state == State::On);
+        }
+        write(file, "");
+        assert_eq!(next(&session).find("kit").unwrap().state, State::New);
+        session.forget(&kit).unwrap();
+        assert!(!session.is_allowed(&kit));
     }
 
     #[test]

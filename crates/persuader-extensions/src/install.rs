@@ -1,5 +1,5 @@
-//! Installs extensions from the catalog, a folder or a Git repository, and
-//! removes them. Installing only copies files: nothing of an extension runs or
+//! Installs extensions from the catalog, a folder or a Git repository, updates
+//! and removes them. Installing only copies files: nothing of an extension runs or
 //! has any effect before the user allows it.
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -8,7 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{Extension, Extensions, MANIFEST, Scope, catalog, files_of, key_of};
+use crate::{
+    Extension, Extensions, MANIFEST, Scope, catalog, change_file, files_of, key_of, read_choices,
+};
+
+/// Where each extension was installed from, next to the choices.
+const SOURCES_FILE: &str = "extension-sources.json";
 
 /// Installs the extension `source` into `target`, the folder of all extensions
 /// of a `scope`, and returns it. `source` is a name in the catalog, a folder,
@@ -22,6 +27,27 @@ pub fn install(source: &str, base: &Path, target: &Path, scope: Scope) -> Result
     }
     fs::create_dir_all(target).with_context(|| format!("could not create {}", target.display()))?;
     let staging = Staging::new(target)?;
+    let extension = fetch(source, base, &staging, scope)?;
+    let destination = target.join(extension.name());
+    if destination.exists() {
+        bail!(
+            "the extension `{}` is already installed; remove it first",
+            extension.name()
+        );
+    }
+    move_folder(&extension.dir, &destination)?;
+    Ok(Extension {
+        dir: destination,
+        ..extension
+    })
+}
+
+fn move_folder(from: &Path, to: &Path) -> Result<()> {
+    fs::rename(from, to).with_context(|| format!("could not write {}", to.display()))
+}
+
+/// Copies the extension `source` into `staging` and reads it there.
+fn fetch(source: &str, base: &Path, staging: &Staging, scope: Scope) -> Result<Extension> {
     let folder = staging.0.join("extension");
     if let Some(files) = catalog::files(source) {
         for (path, text) in files {
@@ -48,20 +74,92 @@ pub fn install(source: &str, base: &Path, target: &Path, scope: Scope) -> Result
         copy(&path, &folder)?;
     }
 
-    let extension = Extension::read(&folder, scope)?;
-    let destination = target.join(extension.name());
-    if destination.exists() {
-        bail!(
-            "the extension `{}` is already installed; remove it first",
-            extension.name()
-        );
+    Extension::read(&folder, scope)
+}
+
+impl Extensions {
+    /// Like [`install`], and remembers where the extension came from for
+    /// [`Self::update`].
+    pub fn install(
+        &self,
+        source: &str,
+        base: &Path,
+        target: &Path,
+        scope: Scope,
+    ) -> Result<Extension> {
+        let extension = install(source, base, target, scope)?;
+        self.remember(&extension, source, base)?;
+        Ok(extension)
     }
-    fs::rename(&folder, &destination)
-        .with_context(|| format!("could not write {}", destination.display()))?;
-    Ok(Extension {
-        dir: destination,
-        ..extension
-    })
+
+    /// Gets `extension` again from where it was installed from, or from `source`.
+    /// `None` if nothing has changed. The choice of the user holds for the old files,
+    /// so the new ones do nothing before the user has allowed them.
+    pub fn update(
+        &self,
+        extension: &Extension,
+        source: Option<&str>,
+        base: &Path,
+    ) -> Result<Option<Extension>> {
+        let name = extension.name();
+        let source = match source {
+            Some(source) => source.trim().to_string(),
+            None => self.source_of(extension).with_context(|| {
+                format!("it is not known where the extension `{name}` came from; name the source")
+            })?,
+        };
+        let target = extension
+            .dir
+            .parent()
+            .context("the extension has no folder")?;
+        let staging = Staging::new(target)?;
+        let new = fetch(&source, base, &staging, extension.scope)?;
+        if new.name() != name {
+            bail!("`{source}` is another extension, `{}`", new.name());
+        }
+        // An error here must not leave the user without the extension.
+        self.remember(extension, &source, base)?;
+        if new.fingerprint == extension.fingerprint && extension.is_unchanged() {
+            return Ok(None);
+        }
+        let old = staging.0.join("old");
+        move_folder(&extension.dir, &old).with_context(|| {
+            format!("could not replace the extension `{name}`; if one of its programs runs, switch it off first")
+        })?;
+        if let Err(error) = move_folder(&new.dir, &extension.dir) {
+            move_folder(&old, &extension.dir)?;
+            return Err(error);
+        }
+        Ok(Some(Extension {
+            dir: extension.dir.clone(),
+            ..new
+        }))
+    }
+
+    fn sources(&self) -> Option<PathBuf> {
+        Some(self.choices.as_deref()?.with_file_name(SOURCES_FILE))
+    }
+
+    fn source_of(&self, extension: &Extension) -> Option<String> {
+        let sources = read_choices(&self.sources()?);
+        Some(sources.get(&key_of(&extension.dir))?.as_str()?.to_string())
+    }
+
+    fn remember(&self, extension: &Extension, source: &str, base: &Path) -> Result<()> {
+        let source = source.trim();
+        let source = if catalog::files(source).is_some() || is_address(source) {
+            source.to_string()
+        } else {
+            // It does not depend on where the user is then.
+            let folder = base.join(source);
+            let folder = std::path::absolute(&folder).unwrap_or(folder);
+            folder.to_string_lossy().into_owned()
+        };
+        let path = self.sources().context("there is no state directory")?;
+        change_file(&path, |sources| {
+            sources.insert(key_of(&extension.dir), source.into());
+        })
+    }
 }
 
 /// Deletes the files of `extension` and forgets the choice about it.
@@ -72,6 +170,11 @@ pub fn remove(all: &Extensions, extension: &Extension) -> Result<()> {
     }
     let key = key_of(dir);
     remove_all(dir)?;
+    if let Some(sources) = all.sources().filter(|path| path.is_file()) {
+        change_file(&sources, |sources| {
+            sources.remove(&key);
+        })?;
+    }
     all.store(|choices| {
         choices.remove(&key);
     })
@@ -222,6 +325,55 @@ mod tests {
         assert_eq!(read().find("code-review").unwrap().state, State::New);
         // Nothing is left behind.
         assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_update_needs_a_new_choice() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        fs::create_dir_all(&source).unwrap();
+        let write = |file: &str, text: &str| fs::write(source.join(file), text).unwrap();
+        write(MANIFEST, r#"{"name": "kit", "version": "1.0.0"}"#);
+        write("old.txt", "");
+        let (target, state) = (temp.path().join("extensions"), temp.path().join("state"));
+        let read = || Extensions::read(&[(target.clone(), Scope::User)], Some(&state));
+        let update = |source: Option<&str>| {
+            let all = read();
+            all.update(all.find("kit").unwrap(), source, Path::new("elsewhere"))
+        };
+
+        // Installed without a note where it came from.
+        install("source", temp.path(), &target, Scope::User).unwrap();
+        let error = format!("{:#}", update(None).unwrap_err());
+        assert!(error.contains("name the source"), "{error}");
+        assert_eq!(update(Some(source.to_str().unwrap())).unwrap(), None);
+        assert_eq!(update(None).unwrap(), None);
+
+        let mut all = read();
+        let old = all.find("kit").unwrap().clone();
+        all.decide(&old, Choice::Allow).unwrap();
+        write(MANIFEST, r#"{"name": "kit", "version": "1.1.0"}"#);
+        fs::remove_file(source.join("old.txt")).unwrap();
+        let new = update(None).unwrap().unwrap();
+        assert_eq!(
+            (new.manifest.version.as_str(), &new.dir),
+            ("1.1.0", &old.dir)
+        );
+        assert!(!new.dir.join("old.txt").exists());
+        assert_eq!(read().find("kit").unwrap().state, State::Changed);
+
+        let error = format!("{:#}", update(Some("testing")).unwrap_err());
+        assert!(error.contains("another extension, `testing`"), "{error}");
+        fs::remove_file(source.join(MANIFEST)).unwrap();
+        assert!(update(None).is_err());
+        assert!(new.is_unchanged());
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+
+        // Removing forgets the source, too.
+        remove(&read(), &new).unwrap();
+        install("testing", temp.path(), &target, Scope::User).unwrap();
+        let sources = fs::read_to_string(state.join(SOURCES_FILE)).unwrap();
+        assert_eq!(sources, "{}");
     }
 
     #[test]
