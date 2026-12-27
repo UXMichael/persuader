@@ -121,10 +121,8 @@ impl BuiltinTool for SearchMemory {
 /// The search result as shown to the model (and by `/memory <query>`).
 pub fn format_search(query: &str, result: &crate::context::memory::SearchResult) -> String {
     let mut text = String::new();
-    if let Some(warning) = &result.warning {
-        text.push_str(&format!(
-            "(Embedding search unavailable, ranked by keywords: {warning})\n"
-        ));
+    if let Some(notice) = result.notice() {
+        text.push_str(&format!("({notice})\n"));
     }
     if result.hits.is_empty() {
         text.push_str(&format!("No memory notes match `{query}`."));

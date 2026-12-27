@@ -8,7 +8,8 @@
 //! Several processes (terminals, editors, the desktop app) may use a database at the same time.
 //! Readers never wait. Writers take a lock file for the moment of writing, not while they
 //! embed; whoever comes second finds the file up to date and leaves it. The passages of a file
-//! are replaced in one commit, so a search sees either the old or the new ones.
+//! are replaced in one commit, so a search sees either the old or the new ones. Small files share a
+//! commit, because each takes time.
 //!
 //! Vectors of different embedding models do not fit together, so every model has a table of its
 //! own. LanceDB keeps the old version of what changed; [`Collection::sync`] removes versions older
@@ -38,6 +39,9 @@ use tokio::runtime::Runtime;
 /// How long the database keeps what was replaced or deleted. Searches of other processes that
 /// are still running may read it.
 pub const KEEP_VERSIONS: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// Passages that are written together. Every commit takes time, however small it is, but what is
+/// not yet written is embedded again when the program ends.
+const PASSAGES_PER_WRITE: usize = 256;
 /// Most paths named in one condition.
 const PATHS_PER_DELETE: usize = 200;
 /// LanceDB's futures are large; Windows and Tokio give threads less than this.
@@ -88,6 +92,13 @@ pub struct Found {
     pub passage: Passage,
     /// Cosine similarity to the query.
     pub score: f32,
+}
+
+/// A new or changed file, ready to be written.
+struct Changed {
+    source: Source,
+    passages: Vec<Passage>,
+    vectors: Vec<Vec<f32>>,
 }
 
 /// What [`Collection::sync`] did.
@@ -151,13 +162,16 @@ impl Collection {
             self.forget(gone)?;
             written = true;
         }
+        let mut changed = Vec::new();
+        let mut waiting = 0;
+        let mut failed = None;
         for source in sources {
             if known.get(&source.path) == Some(&source.stamp) {
                 continue;
             }
             let mut passages = reader.read(&source.path);
             passages.retain(|passage| !passage.text.is_empty());
-            result.embedded += passages.len();
+            let embedded = passages.len();
             if passages.is_empty() {
                 // Remembers the stamp, or the file would be read again each time.
                 passages.push(Passage {
@@ -166,13 +180,36 @@ impl Collection {
                     text: String::new(),
                 });
             }
-            let vectors = reader.embed(&source.path, &passages)?;
-            self.replace(source, &passages, vectors)?;
+            let vectors = match reader.embed(&source.path, &passages) {
+                Ok(vectors) => vectors,
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            };
+            result.embedded += embedded;
+            waiting += passages.len();
+            changed.push(Changed {
+                source: source.clone(),
+                passages,
+                vectors,
+            });
+            if waiting >= PASSAGES_PER_WRITE {
+                self.replace(std::mem::take(&mut changed))?;
+                waiting = 0;
+                written = true;
+            }
+        }
+        if !changed.is_empty() {
+            self.replace(changed)?;
             written = true;
         }
         if written {
             // Only saves time and space, and is tried again after the next change.
             let _ = self.tidy();
+        }
+        if let Some(error) = failed {
+            return Err(error);
         }
         result.passages = self.count()?;
         Ok(result)
@@ -237,31 +274,38 @@ impl Collection {
         })
     }
 
-    /// Replaces what the collection has of a file, unless another process was faster.
-    fn replace(&self, source: &Source, passages: &[Passage], vectors: Vec<Vec<f32>>) -> Result<()> {
-        let batch = batch(source, passages, vectors)?;
+    /// Replaces what the collection has of these files, except where another process was faster.
+    fn replace(&self, mut files: Vec<Changed>) -> Result<()> {
+        // Checked before the lock is taken.
+        check(&files)?;
         let _lock = self.lock()?;
-        let (this, source) = (self.clone(), source.clone());
+        let this = self.clone();
         self.run(async move {
             let Some(table) = this.open().await? else {
                 let connection = this.connect().await?;
                 connection
-                    .create_table(&this.table, batch)
+                    .create_table(&this.table, batch(&files)?)
                     .execute()
                     .await?;
                 return Ok(());
             };
-            let of_file = format!("path = {}", quoted(&source.path));
-            let current = stamps(&table, &format!("number = 0 AND {of_file}")).await?;
-            if current.get(&source.path) == Some(&source.stamp) {
+            let of_files = |files: &[Changed]| {
+                let paths: Vec<String> = files.iter().map(|f| quoted(&f.source.path)).collect();
+                format!("path IN ({})", paths.join(", "))
+            };
+            let condition = format!("number = 0 AND {}", of_files(&files));
+            let current = stamps(&table, &condition).await?;
+            files.retain(|file| current.get(&file.source.path) != Some(&file.source.stamp));
+            if files.is_empty() {
                 return Ok(());
             }
+            let batch = batch(&files)?;
             let schema = batch.schema();
             let mut merge = table.merge_insert(&["id"]);
             merge
                 .when_matched_update_all(None)
                 .when_not_matched_insert_all()
-                .when_not_matched_by_source_delete(Some(of_file));
+                .when_not_matched_by_source_delete(Some(of_files(&files)));
             merge
                 .execute(Box::new(RecordBatchIterator::new([Ok(batch)], schema)))
                 .await?;
@@ -456,20 +500,28 @@ fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T> {
         .with_context(|| format!("the table has no usable column `{name}`"))
 }
 
-/// The rows of a file, one for each passage.
-fn batch(source: &Source, passages: &[Passage], vectors: Vec<Vec<f32>>) -> Result<RecordBatch> {
-    if vectors.len() != passages.len() {
-        bail!(
-            "the embedding model returned {} vectors for {} texts",
-            vectors.len(),
-            passages.len()
-        );
+/// Whether there is one vector of the same length for each passage. Returns the length.
+fn check(files: &[Changed]) -> Result<usize> {
+    for file in files {
+        if file.vectors.len() != file.passages.len() {
+            bail!(
+                "the embedding model returned {} vectors for {} texts",
+                file.vectors.len(),
+                file.passages.len()
+            );
+        }
     }
-    let size = vectors.first().map_or(0, Vec::len);
-    if size == 0 || vectors.iter().any(|vector| vector.len() != size) {
+    let mut vectors = files.iter().flat_map(|file| &file.vectors);
+    let size = vectors.next().map_or(0, Vec::len);
+    if size == 0 || vectors.any(|vector| vector.len() != size) {
         bail!("the embedding model returned vectors of different or no length");
     }
-    let size = i32::try_from(size)?;
+    Ok(size)
+}
+
+/// The rows of files, one for each passage.
+fn batch(files: &[Changed]) -> Result<RecordBatch> {
+    let size = i32::try_from(check(files)?)?;
     let item = Arc::new(Field::new("item", DataType::Float32, true));
     let schema = Schema::new(vec![
         // Path and number: the key when a file is replaced.
@@ -484,29 +536,37 @@ fn batch(source: &Source, passages: &[Passage], vectors: Vec<Vec<f32>>) -> Resul
         Field::new("text", DataType::Utf8, false),
         Field::new("vector", DataType::FixedSizeList(item, size), true),
     ]);
-    let count = passages.len();
-    let numbers = 0..count as i64;
-    let vectors = vectors
-        .into_iter()
-        .map(|vector| Some(vector.into_iter().map(Some)));
+    let rows: Vec<(&Source, i64, &Passage)> = files
+        .iter()
+        .flat_map(|file| {
+            let numbered = (0..).zip(&file.passages);
+            numbered.map(|(number, passage)| (&file.source, number, passage))
+        })
+        .collect();
+    let vectors = files
+        .iter()
+        .flat_map(|file| &file.vectors)
+        .map(|vector| Some(vector.iter().copied().map(Some)));
+    let numbers = |of: fn(&(&Source, i64, &Passage)) -> i64| {
+        Arc::new(Int64Array::from_iter_values(rows.iter().map(of)))
+    };
     let columns: Vec<ArrayRef> = vec![
         Arc::new(StringArray::from_iter_values(
-            numbers.clone().map(|n| format!("{}#{n}", source.path)),
+            rows.iter()
+                .map(|(source, number, _)| format!("{}#{number}", source.path)),
         )),
         Arc::new(StringArray::from_iter_values(
-            passages.iter().map(|_| &source.path),
+            rows.iter().map(|(source, ..)| &source.path),
         )),
-        Arc::new(Int64Array::from_iter_values(numbers)),
-        Arc::new(Int64Array::from_value(source.stamp.modified, count)),
-        Arc::new(Int64Array::from_value(source.stamp.bytes, count)),
-        Arc::new(Int64Array::from_iter_values(
-            passages.iter().map(|passage| passage.line as i64),
+        numbers(|(_, number, _)| *number),
+        numbers(|(source, ..)| source.stamp.modified),
+        numbers(|(source, ..)| source.stamp.bytes),
+        numbers(|(_, _, passage)| passage.line as i64),
+        Arc::new(StringArray::from_iter_values(
+            rows.iter().map(|(_, _, passage)| &passage.title),
         )),
         Arc::new(StringArray::from_iter_values(
-            passages.iter().map(|passage| &passage.title),
-        )),
-        Arc::new(StringArray::from_iter_values(
-            passages.iter().map(|passage| &passage.text),
+            rows.iter().map(|(_, _, passage)| &passage.text),
         )),
         Arc::new(FixedSizeListArray::from_iter_primitive::<Float32Type, _, _>(vectors, size)),
     ];
@@ -534,7 +594,8 @@ mod tests {
     struct Files {
         texts: HashMap<String, (u64, Vec<&'static str>)>,
         read: Vec<String>,
-        fail: bool,
+        /// The model fails from this file on.
+        fail: Option<&'static str>,
     }
 
     impl Files {
@@ -573,8 +634,8 @@ mod tests {
             texts.iter().enumerate().map(passage).collect()
         }
 
-        fn embed(&mut self, _path: &str, passages: &[Passage]) -> Result<Vec<Vec<f32>>> {
-            if self.fail {
+        fn embed(&mut self, path: &str, passages: &[Passage]) -> Result<Vec<Vec<f32>>> {
+            if self.fail.is_some_and(|fail| path >= fail) {
                 bail!("model not downloaded");
             }
             let count = |text: &str, letter| text.matches(letter).count() as f32;
@@ -658,13 +719,36 @@ mod tests {
         let mut files = Files::default();
         files.set("x.md", 1, &["a"]);
         files.sync(&docs).unwrap();
-        files.fail = true;
+        files.fail = Some("x.md");
         files.set("x.md", 2, &["b"]);
+        files.set("before.md", 1, &["ab"]);
         assert!(files.sync(&docs).is_err());
-        assert_eq!(texts(&docs.search(&[1.0, 0.0], 5).unwrap()), ["a"]);
-        files.fail = false;
+        // What was done before the failure is kept, too.
+        assert_eq!(texts(&docs.search(&[1.0, 0.0], 5).unwrap()), ["a", "ab"]);
+        files.fail = None;
+        files.texts.remove("before.md");
         files.sync(&docs).unwrap();
         assert_eq!(texts(&docs.search(&[1.0, 0.0], 5).unwrap()), ["b"]);
+    }
+
+    #[test]
+    fn many_files_are_written_in_several_steps() {
+        let temp = tempfile::tempdir().unwrap();
+        let docs = Collection::new(temp.path().into(), "docs", "m").unwrap();
+        let mut files = Files::default();
+        for file in 0..PASSAGES_PER_WRITE {
+            files.set(&format!("{file:03}.md"), 1, &["a", "b"]);
+        }
+        let count = 2 * PASSAGES_PER_WRITE;
+        let synced = files.sync(&docs).unwrap();
+        assert_eq!((synced.passages, synced.embedded), (count, count));
+        // Of two changed files one has fewer passages now.
+        files.set("000.md", 2, &["ab"]);
+        files.set("255.md", 2, &["ab", "ab"]);
+        assert_eq!(files.sync(&docs).unwrap().passages, count - 1);
+        let found = docs.search(&[1.0, 1.0], 4).unwrap();
+        assert_eq!(texts(&found)[..3], ["ab", "ab", "ab"]);
+        assert_eq!(files.sync(&docs).unwrap().embedded, 0);
     }
 
     #[test]

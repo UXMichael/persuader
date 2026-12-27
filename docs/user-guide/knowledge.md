@@ -41,8 +41,8 @@ into `~/.persuader/models` (`PERSUADER_STATE_DIR`); the default `ParaphraseMLMin
 multilingual and about 120 MB. `"memory-embedding-model"` takes any fastembed text model name, for
 example `AllMiniLML6V2` (English, 90 MB) or `BGESmallENV15Q`; `none` ranks by keywords. A German
 question finds an English note. When the model cannot be loaded (offline) the search falls back to
-keywords and says so. Vectors are cached in `.embeddings.json` in each memory directory, with a
-`.gitignore` next to it.
+keywords and says so. The vectors are in databases in `~/.persuader/knowledge/`, not beside the notes.
+The notes stay the original, so you can delete the databases at any time.
 
 ## Semantic search and documents
 
