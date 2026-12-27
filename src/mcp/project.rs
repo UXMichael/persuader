@@ -613,7 +613,7 @@ mod tests {
         server.name = "a\nb".to_string();
         assert_eq!(
             server.describe(),
-            r#""a\nb" {"args":["\u{9b}2K","\u{202e}x"],"command":"sh"}"#
+            r#""a\nb" {"command":"sh","args":["\u{9b}2K","\u{202e}x"]}"#
         );
     }
 

@@ -533,12 +533,11 @@ impl Coder {
                 result.embedded, result.chunks
             ));
         }
-        if let Some(warning) = &result.warning
+        if let Some(notice) = result.notice()
             && !self.rag_warned
         {
             self.rag_warned = true;
-            self.notices
-                .push(format!("The semantic search ranks by keywords: {warning}"));
+            self.notices.push(notice);
         }
         self.rag_turn = context;
     }

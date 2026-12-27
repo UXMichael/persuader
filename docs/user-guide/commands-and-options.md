@@ -202,7 +202,8 @@ and where the context window comes from. Run `persuader --help` for the full lis
 | `caches/` | LiteLLM model metadata cache, next to the user config |
 | `.persuader/memory/`, `memory/` | [Memory notes](knowledge.md) of the project and of the user |
 | `.persuader/docs/`, `docs/` | Documents you added with `/docs add`; team agents in `team/<agent>/docs/` |
-| `~/.persuader/rag/` | Vectors of the semantic search, per project |
+| `~/.persuader/rag/` | Vectors of the semantic search in the repository, per project |
+| `~/.persuader/knowledge/` | Databases of your documents, global and per project; built again when deleted |
 | `~/.persuader/models` | The embedding model of the memory search |
 | `~/.persuader/usage/` | Tokens and costs of all requests |
 | `~/.persuader/boards/` | The Kanban boards of each project |

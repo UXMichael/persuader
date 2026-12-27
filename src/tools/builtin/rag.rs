@@ -76,10 +76,8 @@ impl BuiltinTool for SemanticSearch {
 /// The search result as shown to the model (and by `/docs search`).
 pub fn format_search(query: &str, result: &SearchResult) -> String {
     let mut text = String::new();
-    if let Some(warning) = &result.warning {
-        text.push_str(&format!(
-            "(Embedding search unavailable, ranked by keywords: {warning})\n"
-        ));
+    if let Some(notice) = result.notice() {
+        text.push_str(&format!("({notice})\n"));
     }
     if result.hits.is_empty() {
         text.push_str(&format!("Nothing matches `{query}`."));

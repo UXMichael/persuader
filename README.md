@@ -1075,8 +1075,16 @@ all. The semantic search (a minimal RAG) fills that gap with the local embedding
   `docs`), which needs no approval.
 - The first message in a project embeds everything, which takes a while on the CPU for a large
   repository (persuader says how many chunks it indexed); later only new or changed text is
-  embedded. Vectors are cached per project in `~/.persuader/rag/` (`PERSUADER_STATE_DIR`), not in
-  the repository.
+  embedded. Vectors of the repository are cached per project in `~/.persuader/rag/`
+  (`PERSUADER_STATE_DIR`), not in the repository.
+- Your documents are kept with their vectors in embedded [LanceDB](https://lancedb.com) databases in
+  `~/.persuader/knowledge/`, one for the global documents and one per project. So a PDF is read only
+  once, global documents are embedded once for all projects, and several persuaders can use them at
+  the same time. The files stay the original: you can delete the directory at any time, and the next
+  search builds it again. The text of a deleted document leaves the search at once, but stays on
+  the disk until a document changes more than an hour later.
+- Building without the default `lancedb` cargo feature makes the program much smaller and the build
+  faster. Documents are then read again after every start.
 - Without an embedding model (`"memory-embedding-model": "none"`, offline, or a build without the
   `embeddings` feature) the search ranks by keywords, and excerpts are only added for close
   matches. PDF support is the `pdf` cargo feature (on by default).

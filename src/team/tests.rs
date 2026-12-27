@@ -699,7 +699,7 @@ fn a_config_can_have_several_teams() {
     let args = args_with(team_config(), teams.clone());
     assert_eq!(
         TeamConfig::names(&args),
-        ["default", "../x", "backend", "broken"]
+        ["default", "backend", "broken", "../x"]
     );
     let default = TeamConfig::find(&args, DEFAULT_TEAM).unwrap();
     assert_eq!(default.agent_id("coder"), "coder");

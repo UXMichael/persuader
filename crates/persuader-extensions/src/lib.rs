@@ -587,11 +587,11 @@ mod tests {
         let text = kit.describe();
         assert!(text.starts_with("kit 1.2\n  Description: A Folder: /safe\n"), "{text}");
         assert!(
-            text.contains(r#"MCP server: "db" {"args":["--x"],"command":"db\n"}"#),
+            text.contains(r#"MCP server: "db" {"command":"db\n","args":["--x"]}"#),
             "{text}"
         );
         assert!(text.contains("Commands: /query"), "{text}");
-        let hook = r#"Checks tool calls, can change or stop them: {"args":[],"command":"guard\n","env":{},"timeout":10,"tools":["edit_file"]}"#;
+        let hook = r#"Checks tool calls, can change or stop them: {"tools":["edit_file"],"command":"guard\n","args":[],"env":{},"timeout":10}"#;
         assert!(text.contains(hook), "{text}");
     }
 
