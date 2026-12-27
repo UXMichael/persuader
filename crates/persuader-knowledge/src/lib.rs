@@ -11,6 +11,9 @@
 //! are replaced in one commit, so a search sees either the old or the new ones. Small files share a
 //! commit, because each takes time.
 //!
+//! [`Collection::search`] looks for similar vectors and, in an index of all words, for the words of
+//! the query. It returns both measures; how to weigh them is up to the caller.
+//!
 //! Vectors of different embedding models do not fit together, so every model has a table of its
 //! own. LanceDB keeps the old version of what changed; [`Collection::sync`] removes versions older
 //! than [`KEEP_VERSIONS`] whenever it writes.
@@ -26,8 +29,10 @@ use lancedb::arrow::arrow_array::{
     StringArray,
 };
 use lancedb::arrow::arrow_schema::{DataType, Field, Schema};
+use lancedb::index::Index;
+use lancedb::index::scalar::{FtsIndexBuilder, FullTextSearchQuery};
 use lancedb::query::{ExecutableQuery, QueryBase, Select};
-use lancedb::table::{CompactionOptions, OptimizeAction};
+use lancedb::table::{CompactionOptions, OptimizeAction, OptimizeOptions};
 use lancedb::{Connection, DistanceType, Table};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -44,6 +49,11 @@ pub const KEEP_VERSIONS: std::time::Duration = std::time::Duration::from_secs(60
 const PASSAGES_PER_WRITE: usize = 256;
 /// Most paths named in one condition.
 const PATHS_PER_DELETE: usize = 200;
+/// Column with everything that is searched for words. Tables of older versions have none.
+const WORDS: &str = "words";
+/// Most passages looked at for each word of a query. A word in more of them says little.
+const PASSAGES_PER_WORD: usize = 1000;
+const COLUMNS: [&str; 6] = ["id", "path", "line", "title", "text", "vector"];
 /// LanceDB's futures are large; Windows and Tokio give threads less than this.
 const STACK_BYTES: usize = 8 * 1024 * 1024;
 
@@ -91,7 +101,10 @@ pub struct Found {
     pub path: String,
     pub passage: Passage,
     /// Cosine similarity to the query.
-    pub score: f32,
+    pub similarity: f32,
+    /// How well the words of the query match: the sum of their squared BM25 scores, 0 without a
+    /// match. Squared, because otherwise a rare word is lost among the common ones of a question.
+    pub words: f32,
 }
 
 /// A new or changed file, ready to be written.
@@ -137,7 +150,8 @@ impl Collection {
         Ok(Self {
             dir,
             name: name.to_string(),
-            table: format!("{name}-{:016x}", hash(model)),
+            // The number changes with the columns.
+            table: format!("{name}-{:016x}", hash(&format!("2 {model}"))),
         })
     }
 
@@ -149,7 +163,7 @@ impl Collection {
     /// new and changed ones, forgets those that are not listed. When it fails, the files done
     /// so far are kept.
     pub fn sync(&self, sources: &[Source], reader: &mut dyn Reader) -> Result<Synced> {
-        let known = self.known()?;
+        let (known, indexed) = self.known()?;
         let listed: HashSet<&str> = sources.iter().map(|source| source.path.as_str()).collect();
         let gone: Vec<String> = known
             .keys()
@@ -157,7 +171,8 @@ impl Collection {
             .cloned()
             .collect();
         let mut result = Synced::default();
-        let mut written = false;
+        // Without the index a program ended while it created the table.
+        let mut written = !indexed;
         if !gone.is_empty() {
             self.forget(gone)?;
             written = true;
@@ -215,40 +230,56 @@ impl Collection {
         Ok(result)
     }
 
-    /// The `limit` passages most similar to `vector`, best first.
-    pub fn search(&self, vector: &[f32], limit: usize) -> Result<Vec<Found>> {
+    /// The `limit` passages most similar to `vector` and the `limit` that best match `words`
+    /// (lowercase, only letters and digits), without order.
+    pub fn search(&self, vector: &[f32], words: &[String], limit: usize) -> Result<Vec<Found>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let vector = vector.to_vec();
+        let (vector, words) = (vector.to_vec(), words.to_vec());
         let this = self.clone();
         self.run(async move {
             let Some(table) = this.open().await? else {
                 return Ok(Vec::new());
             };
+            let matches = matches(&table, &words).await?;
             let batches: Vec<RecordBatch> = table
                 .query()
-                .nearest_to(vector)?
+                .nearest_to(vector.as_slice())?
                 .distance_type(DistanceType::Cosine)
                 .only_if("text != ''")
-                .select(Select::columns(&[
-                    "path",
-                    "line",
-                    "title",
-                    "text",
-                    "_distance",
-                ]))
+                .select(Select::columns(&COLUMNS))
                 .limit(limit)
                 .execute()
                 .await?
                 .try_collect()
                 .await?;
-            let mut found = Vec::new();
+            let mut found = HashMap::new();
             for batch in &batches {
-                found_in(batch, &mut found)?;
+                found_in(batch, &vector, &matches, &mut found)?;
             }
-            found.sort_by(|a, b| b.score.total_cmp(&a.score));
-            Ok(found)
+            let mut best: Vec<(&String, f32)> = matches.iter().map(|(id, m)| (id, *m)).collect();
+            best.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            let missing: Vec<String> = best
+                .iter()
+                .take(limit)
+                .filter(|(id, _)| !found.contains_key(*id))
+                .map(|(id, _)| quoted(id))
+                .collect();
+            for ids in missing.chunks(PATHS_PER_DELETE) {
+                let batches: Vec<RecordBatch> = table
+                    .query()
+                    .only_if(format!("id IN ({})", ids.join(", ")))
+                    .select(Select::columns(&COLUMNS))
+                    .execute()
+                    .await?
+                    .try_collect()
+                    .await?;
+                for batch in &batches {
+                    found_in(batch, &vector, &matches, &mut found)?;
+                }
+            }
+            Ok(found.into_values().collect())
         })
     }
 
@@ -263,13 +294,16 @@ impl Collection {
         })
     }
 
-    /// The files in the collection.
-    fn known(&self) -> Result<HashMap<String, Stamp>> {
+    /// The files in the collection, and whether their words are indexed.
+    fn known(&self) -> Result<(HashMap<String, Stamp>, bool)> {
         let this = self.clone();
         self.run(async move {
             match this.open().await? {
-                Some(table) => stamps(&table, "number = 0").await,
-                None => Ok(HashMap::new()),
+                Some(table) => Ok((
+                    stamps(&table, "number = 0").await?,
+                    is_indexed(&table).await?,
+                )),
+                None => Ok((HashMap::new(), true)),
             }
         })
     }
@@ -283,10 +317,12 @@ impl Collection {
         self.run(async move {
             let Some(table) = this.open().await? else {
                 let connection = this.connect().await?;
-                connection
+                this.drop_old_tables(&connection).await;
+                let table = connection
                     .create_table(&this.table, batch(&files)?)
                     .execute()
                     .await?;
+                index_words(&table).await?;
                 return Ok(());
             };
             let of_files = |files: &[Changed]| {
@@ -321,13 +357,7 @@ impl Collection {
         self.run(async move {
             let connection = this.connect().await?;
             for name in connection.table_names().execute().await? {
-                let of_collection = name
-                    .strip_prefix(&this.name)
-                    .and_then(|rest| rest.strip_prefix('-'))
-                    .is_some_and(|rest| {
-                        rest.len() == 16 && rest.chars().all(|c| c.is_ascii_hexdigit())
-                    });
-                if !of_collection {
+                if !this.owns(&name) {
                     continue;
                 }
                 let table = connection.open_table(name).execute().await?;
@@ -341,7 +371,34 @@ impl Collection {
         })
     }
 
-    /// Joins the small files that changes leave behind and removes old versions.
+    /// Whether a table is one of this collection, for any model.
+    fn owns(&self, table: &str) -> bool {
+        table
+            .strip_prefix(&self.name)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|rest| rest.len() == 16 && rest.chars().all(|c| c.is_ascii_hexdigit()))
+    }
+
+    /// Drops the tables of older versions, which nobody searches any more. When that fails they
+    /// only take space.
+    async fn drop_old_tables(&self, connection: &Connection) {
+        let names = connection.table_names().execute().await;
+        for name in names.unwrap_or_default() {
+            if !self.owns(&name) {
+                continue;
+            }
+            let Ok(table) = connection.open_table(&name).execute().await else {
+                continue;
+            };
+            let schema = table.schema().await;
+            if schema.is_ok_and(|schema| schema.field_with_name(WORDS).is_err()) {
+                let _ = connection.drop_table(&name, &[]).await;
+            }
+        }
+    }
+
+    /// Joins the small files that changes leave behind, adds new passages to the index of words
+    /// (until then a search reads them one by one) and removes old versions.
     fn tidy(&self) -> Result<()> {
         let _lock = self.lock()?;
         let this = self.clone();
@@ -349,11 +406,17 @@ impl Collection {
             let Some(table) = this.open().await? else {
                 return Ok(());
             };
+            if !is_indexed(&table).await? {
+                index_words(&table).await?;
+            }
             table
                 .optimize(OptimizeAction::Compact {
                     options: CompactionOptions::default(),
                     remap_options: None,
                 })
+                .await?;
+            table
+                .optimize(OptimizeAction::Index(OptimizeOptions::default()))
                 .await?;
             table
                 .optimize(OptimizeAction::Prune {
@@ -470,27 +533,95 @@ async fn stamps(table: &Table, condition: &str) -> Result<HashMap<String, Stamp>
     Ok(stamps)
 }
 
-/// Adds the rows of a search result to `found`.
-fn found_in(batch: &RecordBatch, found: &mut Vec<Found>) -> Result<()> {
+/// Creates the index of words.
+async fn index_words(table: &Table) -> Result<()> {
+    // Names and numbers are to be found as they are, in any language.
+    let index = FtsIndexBuilder::default()
+        .stem(false)
+        .remove_stop_words(false)
+        .ascii_folding(false);
+    table
+        .create_index(&[WORDS], Index::FTS(index))
+        .execute()
+        .await?;
+    Ok(())
+}
+
+async fn is_indexed(table: &Table) -> Result<bool> {
+    Ok(!table.list_indices().await?.is_empty())
+}
+
+/// [`Found::words`] of the passages that contain any of `words`, by id.
+async fn matches(table: &Table, words: &[String]) -> Result<HashMap<String, f32>> {
+    let mut matches: HashMap<String, f32> = HashMap::new();
+    if !is_indexed(table).await? {
+        return Ok(matches);
+    }
+    let searches = words.iter().map(|word| async move {
+        let batches: Vec<RecordBatch> = table
+            .query()
+            .full_text_search(FullTextSearchQuery::new(word.clone()))
+            .select(Select::columns(&["id", "_score"]))
+            .limit(PASSAGES_PER_WORD)
+            .execute()
+            .await?
+            .try_collect()
+            .await?;
+        Ok::<_, anyhow::Error>(batches)
+    });
+    for batches in futures::future::try_join_all(searches).await? {
+        for batch in &batches {
+            let ids = column::<StringArray>(batch, "id")?;
+            let scores = column::<Float32Array>(batch, "_score")?;
+            for row in 0..batch.num_rows() {
+                *matches.entry(ids.value(row).to_string()).or_default() +=
+                    scores.value(row).powi(2);
+            }
+        }
+    }
+    Ok(matches)
+}
+
+/// Adds the rows of a search result to `found`, by id.
+fn found_in(
+    batch: &RecordBatch,
+    query: &[f32],
+    matches: &HashMap<String, f32>,
+    found: &mut HashMap<String, Found>,
+) -> Result<()> {
+    let ids = column::<StringArray>(batch, "id")?;
     let paths = column::<StringArray>(batch, "path")?;
     let lines = column::<Int64Array>(batch, "line")?;
     let titles = column::<StringArray>(batch, "title")?;
     let texts = column::<StringArray>(batch, "text")?;
-    let distances = column::<Float32Array>(batch, "_distance")?;
+    let vectors = column::<FixedSizeListArray>(batch, "vector")?;
     for row in 0..batch.num_rows() {
-        let score = 1.0 - distances.value(row);
-        found.push(Found {
+        let vector = vectors.value(row);
+        let vector = vector
+            .as_any()
+            .downcast_ref::<Float32Array>()
+            .context("the table has no usable vectors")?;
+        let id = ids.value(row).to_string();
+        let passage = Found {
             path: paths.value(row).to_string(),
             passage: Passage {
                 line: usize::try_from(lines.value(row)).unwrap_or(0),
                 title: titles.value(row).to_string(),
                 text: texts.value(row).to_string(),
             },
-            // The similarity to a zero vector is undefined.
-            score: if score.is_finite() { score } else { 0.0 },
-        });
+            similarity: cosine(query, vector.values()),
+            words: matches.get(&id).copied().unwrap_or(0.0),
+        };
+        found.insert(id, passage);
     }
     Ok(())
+}
+
+/// 0 for a zero vector, whose similarity is undefined.
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot = |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
+    let score = dot(a, b) / (dot(a, a).sqrt() * dot(b, b).sqrt());
+    if score.is_finite() { score } else { 0.0 }
 }
 
 fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T> {
@@ -534,6 +665,7 @@ fn batch(files: &[Changed]) -> Result<RecordBatch> {
         Field::new("line", DataType::Int64, false),
         Field::new("title", DataType::Utf8, false),
         Field::new("text", DataType::Utf8, false),
+        Field::new(WORDS, DataType::Utf8, false),
         Field::new("vector", DataType::FixedSizeList(item, size), true),
     ]);
     let rows: Vec<(&Source, i64, &Passage)> = files
@@ -568,6 +700,12 @@ fn batch(files: &[Changed]) -> Result<RecordBatch> {
         Arc::new(StringArray::from_iter_values(
             rows.iter().map(|(_, _, passage)| &passage.text),
         )),
+        Arc::new(StringArray::from_iter_values(rows.iter().map(
+            |(source, _, passage)| match passage.text.as_str() {
+                "" => String::new(),
+                text => format!("{}\n{}\n{text}", source.path, passage.title),
+            },
+        ))),
         Arc::new(FixedSizeListArray::from_iter_primitive::<Float32Type, _, _>(vectors, size)),
     ];
     Ok(RecordBatch::try_new(Arc::new(schema), columns)?)
@@ -646,6 +784,12 @@ mod tests {
         }
     }
 
+    fn nearest(collection: &Collection, vector: &[f32], limit: usize) -> Vec<Found> {
+        let mut found = collection.search(vector, &[], limit).unwrap();
+        found.sort_by(|a, b| b.similarity.total_cmp(&a.similarity));
+        found
+    }
+
     fn texts(found: &[Found]) -> Vec<&str> {
         found.iter().map(|hit| hit.passage.text.as_str()).collect()
     }
@@ -656,7 +800,7 @@ mod tests {
         // Characters that mean something in URLs and conditions.
         let dir = temp.path().join("Jörg's data #1 %20");
         let docs = Collection::new(dir.clone(), "docs", "m").unwrap();
-        assert_eq!(docs.search(&[1.0, 0.0], 5).unwrap(), []);
+        assert_eq!(nearest(&docs, &[1.0, 0.0], 5), []);
         assert!(!dir.exists());
 
         let mut files = Files::default();
@@ -664,15 +808,19 @@ mod tests {
         files.set("empty.pdf", 1, &[]);
         let synced = files.sync(&docs).unwrap();
         assert_eq!((synced.passages, synced.embedded), (3, 3));
-        let found = docs.search(&[1.0, 0.0], 2).unwrap();
+        let found = nearest(&docs, &[1.0, 0.0], 2);
         assert_eq!(texts(&found), ["aaa", "ab"]);
         assert_eq!(
             (found[0].path.as_str(), found[0].passage.line),
             ("it's.md", 1)
         );
         assert_eq!(found[0].passage.title, "part 0");
-        assert!((found[0].score - 1.0).abs() < 1e-5, "{}", found[0].score);
-        assert!((found[1].score - 0.5f32.sqrt()).abs() < 1e-5);
+        assert!(
+            (found[0].similarity - 1.0).abs() < 1e-5,
+            "{}",
+            found[0].similarity
+        );
+        assert!((found[1].similarity - 0.5f32.sqrt()).abs() < 1e-5);
 
         // Another process finds everything done, also the file without text.
         files.read.clear();
@@ -685,12 +833,12 @@ mod tests {
         files.set("new.md", 1, &["aab"]);
         assert_eq!(files.sync(&docs).unwrap().passages, 2);
         assert_eq!(files.read, ["it's.md", "new.md"]);
-        let found = docs.search(&[1.0, 0.0], 10).unwrap();
+        let found = nearest(&docs, &[1.0, 0.0], 10);
         assert_eq!(texts(&found), ["aab", "b"]);
 
         files.texts.remove("it's.md");
         assert_eq!(files.sync(&docs).unwrap().passages, 1);
-        assert_eq!(texts(&docs.search(&[0.0, 1.0], 10).unwrap()), ["aab"]);
+        assert_eq!(texts(&nearest(&docs, &[0.0, 1.0], 10)), ["aab"]);
     }
 
     #[test]
@@ -724,11 +872,11 @@ mod tests {
         files.set("before.md", 1, &["ab"]);
         assert!(files.sync(&docs).is_err());
         // What was done before the failure is kept, too.
-        assert_eq!(texts(&docs.search(&[1.0, 0.0], 5).unwrap()), ["a", "ab"]);
+        assert_eq!(texts(&nearest(&docs, &[1.0, 0.0], 5)), ["a", "ab"]);
         files.fail = None;
         files.texts.remove("before.md");
         files.sync(&docs).unwrap();
-        assert_eq!(texts(&docs.search(&[1.0, 0.0], 5).unwrap()), ["b"]);
+        assert_eq!(texts(&nearest(&docs, &[1.0, 0.0], 5)), ["b"]);
     }
 
     #[test]
@@ -746,9 +894,88 @@ mod tests {
         files.set("000.md", 2, &["ab"]);
         files.set("255.md", 2, &["ab", "ab"]);
         assert_eq!(files.sync(&docs).unwrap().passages, count - 1);
-        let found = docs.search(&[1.0, 1.0], 4).unwrap();
+        let found = nearest(&docs, &[1.0, 1.0], 4);
         assert_eq!(texts(&found)[..3], ["ab", "ab", "ab"]);
         assert_eq!(files.sync(&docs).unwrap().embedded, 0);
+    }
+
+    #[test]
+    fn words_are_found_wherever_the_vectors_point() {
+        let temp = tempfile::tempdir().unwrap();
+        let docs = Collection::new(temp.path().into(), "docs", "m").unwrap();
+        let mut files = Files::default();
+        for file in 0..20 {
+            files.set(&format!("{file}.md"), 1, &["aaa and more"]);
+        }
+        files.set("errors.md", 1, &["bbb and ORA-01555, Größe"]);
+        files.set("empty.pdf", 1, &[]);
+        files.sync(&docs).unwrap();
+        let search = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+            let mut found = docs.search(&[1.0, 0.0], &words, 2).unwrap();
+            found.sort_by(|a, b| b.words.total_cmp(&a.words));
+            found
+        };
+        for word in ["01555", "größe", "errors"] {
+            let found = search(&[word]);
+            assert_eq!(found[0].path, "errors.md", "{word}");
+            assert!(found[0].words > 1.0 && found[0].similarity < 0.5);
+            assert_eq!((found.len(), found[1].words), (3, 0.0));
+        }
+        // A rare word counts more than a common one, and words that nobody uses do no harm.
+        let common = search(&["and"])[0].words;
+        assert!(search(&["01555"])[0].words > 10.0 * common);
+        assert_eq!(search(&["missing", "it's"]).len(), 2);
+        assert!(search(&["empty"]).iter().all(|hit| hit.words == 0.0));
+
+        // An index that is missing is created with the next sync.
+        let this = docs.clone();
+        docs.run(async move {
+            let table = this.open().await?.context("no table")?;
+            let name = table.list_indices().await?[0].name.clone();
+            Ok(table.drop_index(&name).await?)
+        })
+        .unwrap();
+        assert_eq!(search(&["01555"])[0].words, 0.0);
+        assert_eq!(files.sync(&docs).unwrap().embedded, 0);
+        assert!(search(&["01555"])[0].words > 1.0);
+
+        // New, changed and deleted files, also those not yet in the index.
+        files.set("new.md", 1, &["bbb 4711"]);
+        files.set("errors.md", 2, &["bbb solved"]);
+        files.sync(&docs).unwrap();
+        assert_eq!(search(&["4711"])[0].path, "new.md");
+        assert_eq!(search(&["01555"])[0].words, 0.0);
+        files.texts.remove("new.md");
+        files.sync(&docs).unwrap();
+        assert_eq!(search(&["4711"])[0].words, 0.0);
+    }
+
+    #[test]
+    fn tables_without_words_are_dropped() {
+        let temp = tempfile::tempdir().unwrap();
+        let docs = Collection::new(temp.path().into(), "docs", "m").unwrap();
+        let (old, other) = (format!("docs-{:016x}", 1), format!("agent-{:016x}", 1));
+        let names = |docs: &Collection| {
+            let this = docs.clone();
+            docs.run(async move { Ok(this.connect().await?.table_names().execute().await?) })
+        };
+        for name in [old, other.clone()] {
+            let this = docs.clone();
+            docs.run(async move {
+                let field = Field::new("text", DataType::Utf8, false);
+                let column: ArrayRef = Arc::new(StringArray::from_iter_values(["a"]));
+                let batch = RecordBatch::try_new(Schema::new(vec![field]).into(), vec![column])?;
+                let connection = this.connect().await?;
+                connection.create_table(name, batch).execute().await?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let mut files = Files::default();
+        files.set("x.md", 1, &["a"]);
+        files.sync(&docs).unwrap();
+        assert_eq!(names(&docs).unwrap(), [other, docs.table.clone()]);
     }
 
     #[test]
@@ -765,7 +992,7 @@ mod tests {
         for entry in fs::read_dir(data).unwrap() {
             fs::write(entry.unwrap().path(), "damaged").unwrap();
         }
-        let error = format!("{:#}", docs.search(&[1.0, 0.0], 5).unwrap_err());
+        let error = format!("{:#}", docs.search(&[1.0, 0.0], &[], 5).unwrap_err());
         assert!(error.contains(&*temp.path().to_string_lossy()), "{error}");
     }
 
@@ -787,7 +1014,7 @@ mod tests {
             }
         });
         let docs = Collection::new(temp.path().into(), "docs", "m").unwrap();
-        assert_eq!(docs.search(&[1.0, 0.0], 100).unwrap().len(), 10);
+        assert_eq!(nearest(&docs, &[1.0, 0.0], 100).len(), 10);
     }
 
     #[test]

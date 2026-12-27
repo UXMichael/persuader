@@ -22,8 +22,9 @@
 //! The index lets the model choose notes by their description. To find
 //! notes by meaning (also beyond the [`MAX_INDEX_ENTRIES`] listed ones, and
 //! across languages), `memory_search` ranks them by the similarity of local
-//! embeddings ([`crate::context::embeddings`]), or by keywords when no
-//! embedding model is available.
+//! embeddings ([`crate::context::embeddings`]) and by shared words
+//! ([`crate::context::keywords`]), or only by words when no embedding model is
+//! available.
 //!
 //! The vectors are in the knowledge database (`persuader-knowledge`, cargo
 //! feature `lancedb`) in the state directory, one for each memory directory.
@@ -32,6 +33,7 @@
 //! so the notes are embedded once per session.
 
 use crate::context::embeddings::{self, Embedder};
+use crate::context::keywords;
 use anyhow::{Context, Result, anyhow, bail};
 #[cfg(feature = "lancedb")]
 use persuader_knowledge::{Collection, Passage, Reader, Source, Stamp};
@@ -363,7 +365,7 @@ impl MemoryStore {
         }
     }
 
-    /// Cosine similarity of every note to `query`, and why the database could
+    /// How well every note matches `query` in meaning and words, and why the database could
     /// not be used if it failed.
     fn semantic_scores(
         &self,
@@ -372,27 +374,30 @@ impl MemoryStore {
         notes: &[Note],
     ) -> Result<(Vec<f32>, Option<anyhow::Error>)> {
         let mut vectors = self.vectors.lock().unwrap_or_else(|p| p.into_inner());
+        let words = keywords::words(query);
         // Loads no model when there is nothing to find.
         let query = if notes.is_empty() {
             Vec::new()
         } else {
             embeddings::embed_one(embedder, query)?
         };
-        let no_database = match self.database_scores(embedder, &query, notes) {
+        let no_database = match self.database_scores(embedder, &query, &words, notes) {
             Ok(Some(scores)) => return Ok((scores, None)),
             Ok(None) => None,
             Err(error) => Some(error),
         };
         let mut current = HashMap::new();
         let mut scores = Vec::with_capacity(notes.len());
-        for note in notes {
-            let text = note_text(note);
-            let hash = embeddings::hash64(&text);
+        let texts: Vec<String> = notes.iter().map(note_text).collect();
+        let matches = keywords::scores(&words, texts.iter().map(String::as_str));
+        for (text, words) in texts.iter().zip(matches) {
+            let hash = embeddings::hash64(text);
             let vector = match vectors.remove(&hash).or_else(|| current.remove(&hash)) {
                 Some(vector) => vector,
-                None => embeddings::embed_one(embedder, &text)?,
+                None => embeddings::embed_one(embedder, text)?,
             };
-            scores.push(embeddings::cosine(&query, &vector));
+            let similarity = embeddings::cosine(&query, &vector);
+            scores.push(keywords::blend(similarity, words, notes.len()));
             current.insert(hash, vector);
         }
         *vectors = current;
@@ -400,7 +405,13 @@ impl MemoryStore {
     }
 
     #[cfg(not(feature = "lancedb"))]
-    fn database_scores(&self, _: &dyn Embedder, _: &[f32], _: &[Note]) -> Result<Option<Vec<f32>>> {
+    fn database_scores(
+        &self,
+        _: &dyn Embedder,
+        _: &[f32],
+        _: &[String],
+        _: &[Note],
+    ) -> Result<Option<Vec<f32>>> {
         Ok(None)
     }
 
@@ -412,6 +423,7 @@ impl MemoryStore {
         &self,
         embedder: &dyn Embedder,
         query: &[f32],
+        words: &[String],
         notes: &[Note],
     ) -> Result<Option<Vec<f32>>> {
         let Some(databases) = &self.databases else {
@@ -446,12 +458,13 @@ impl MemoryStore {
                 });
                 reader.notes.insert(note.name.clone(), (index, note));
             }
-            if collection.sync(&sources, &mut reader)?.passages == 0 {
+            let passages = collection.sync(&sources, &mut reader)?.passages;
+            if passages == 0 {
                 continue;
             }
-            for found in collection.search(query, sources.len())? {
+            for found in collection.search(query, words, sources.len())? {
                 if let Some((index, _)) = reader.notes.get(&found.path) {
-                    scores[*index] = found.score;
+                    scores[*index] = keywords::blend(found.similarity, found.words, passages);
                 }
             }
         }
@@ -763,6 +776,36 @@ mod tests {
         follows_the_notes(&store, &embedder);
     }
 
+    fn finds_exact_names(store: &MemoryStore) {
+        for number in 0..20 {
+            let name = format!("deploy-{number}");
+            store
+                .write(Scope::Project, &name, "How to deploy", "Deploy")
+                .unwrap();
+        }
+        store
+            .write(Scope::User, "ports", "Ports of the servers", "Proxy: 13305")
+            .unwrap();
+        let hits = store.search("what is 13305", 1).hits;
+        assert_eq!(hits[0].note.name, "ports");
+        assert!(hits[0].score > 0.0);
+    }
+
+    #[test]
+    fn exact_names_are_found_in_memory() {
+        let temp = tempfile::tempdir().unwrap();
+        finds_exact_names(&store(&temp).with_embedder(topics()));
+    }
+
+    #[cfg(feature = "lancedb")]
+    #[test]
+    fn exact_names_are_found_in_the_database() {
+        let temp = tempfile::tempdir().unwrap();
+        let databases = temp.path().join("knowledge");
+        let store = store(&temp).with_embedder(topics());
+        finds_exact_names(&store.with_databases(databases));
+    }
+
     #[test]
     fn notes_with_the_same_text_are_both_found() {
         let temp = tempfile::tempdir().unwrap();
@@ -817,7 +860,7 @@ mod tests {
         assert!(store.search("german", 5).hits.is_empty());
         for entry in fs::read_dir(&databases).unwrap() {
             let collection = Collection::new(entry.unwrap().path(), "notes", "topics").unwrap();
-            assert!(collection.search(&[1.0; 3], 5).unwrap().is_empty());
+            assert!(collection.search(&[1.0; 3], &[], 5).unwrap().is_empty());
         }
     }
 

@@ -14,6 +14,7 @@
 
 pub mod embeddings;
 pub mod history;
+pub mod keywords;
 pub mod memory;
 pub mod rag;
 pub mod skills;

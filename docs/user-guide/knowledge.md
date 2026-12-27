@@ -40,7 +40,8 @@ The search ranks notes by the similarity of local embeddings: a small model runs
 into `~/.persuader/models` (`PERSUADER_STATE_DIR`); the default `ParaphraseMLMiniLML12V2Q` is
 multilingual and about 120 MB. `"memory-embedding-model"` takes any fastembed text model name, for
 example `AllMiniLML6V2` (English, 90 MB) or `BGESmallENV15Q`; `none` ranks by keywords. A German
-question finds an English note. When the model cannot be loaded (offline) the search falls back to
+question finds an English note. Words that the question and a note share count in addition, rare ones
+most, so exact names, numbers and error codes are found as well. When the model cannot be loaded (offline) the search falls back to
 keywords and says so. The vectors are in databases in `~/.persuader/knowledge/`, not beside the notes.
 The notes stay the original, so you can delete the databases at any time.
 
@@ -62,6 +63,8 @@ The semantic search closes that gap with the same embedding model:
   map, matching document sections are added as excerpts with their source, at most
   `rag-context-tokens` tokens (default 1024). Small local models get the relevant context without
   having to call a tool.
+- **Ranking**: passages rank by their meaning and by the words they share with the question, rare ones
+  most. So "what does ORA-01555 mean?" finds the passage with exactly this code.
 - The model can search further with `semantic_search` (scope `all`, `code` or `docs`), which needs
   no approval.
 

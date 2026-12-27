@@ -80,7 +80,7 @@ crates/persuader-extensions/
                       catalog/ (those that come with persuader; list new files in catalog.rs)
 crates/persuader-knowledge/
                       knowledge database on LanceDB: passages of files and their vectors, kept in step with the
-                      files, usable by several processes; `Collection::sync` and `search`
+                      files, usable by several processes; `Collection::sync` and `search` (vectors and words)
 crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
@@ -120,6 +120,8 @@ src/context/          OffloadStore: large tool output offloaded to files (mod.rs
                       their vectors in LanceDB (`knowledge/` in the state dir)
                       embeddings.rs: fastembed model (feature `embeddings`, default on); unit tests use
                       a fake `Embedder`, never the model
+                      keywords.rs: words of the query as a supplement to the meaning; `blend` joins both
+                      scores for notes, documents and code
                       skills.rs: Claude's skills in persuader projects (`project_dirs`): index in the
                       system prompt, `skill` tool, `/<skill>`; never runs anything from a skill
                       rag.rs: semantic search (minimal RAG) over code definitions, repo docs and

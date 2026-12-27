@@ -894,6 +894,8 @@ Unit tests go into `#[cfg(test)] mod tests` in the same file; filesystem tests u
   multilingual and about 120 MB to download. `"memory-embedding-model"` takes any fastembed text model name,
   for example `AllMiniLML6V2` (English, 90 MB) or `BGESmallENV15Q`; `none` ranks by keywords. The
   search also falls back to keywords when the model cannot be loaded (offline) and says so.
+- Words that the question and a note share count in addition, rare ones most. So exact names, numbers
+  and error codes, which mean nothing to the model, are found as well.
 - The vectors are kept in embedded [LanceDB](https://lancedb.com) databases in
   `~/.persuader/knowledge/`, one for your notes and one per project, not in the memory directories. Only
   new or changed notes are embedded again. The notes stay the original: you can delete the databases at
@@ -1085,6 +1087,8 @@ all. The semantic search (a minimal RAG) fills that gap with the local embedding
   repository (persuader says how many chunks it indexed); later only new or changed text is
   embedded. Vectors of the repository are cached per project in `~/.persuader/rag/`
   (`PERSUADER_STATE_DIR`), not in the repository.
+- Passages rank by their meaning and by the words they share with the question, rare ones most. So
+  "what does ORA-01555 mean?" finds the passage with exactly this code.
 - Your documents are kept with their vectors in embedded [LanceDB](https://lancedb.com) databases in
   `~/.persuader/knowledge/`, one for the global documents and one per project. So a PDF is read only
   once, global documents are embedded once for all projects, and several persuaders can use them at
