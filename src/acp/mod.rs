@@ -317,9 +317,9 @@ impl SessionFactory for AgentSetup {
         let args = &self.args;
         let mut settings = ModelSettings::from_name_with_options(
             model,
-            args.edit_format.as_deref(),
+            args.chat_edit_format(),
             args.editor_model.as_deref(),
-            args.editor_edit_format.as_deref(),
+            args.editor_format(),
             args.lazy,
             args.overeager,
         );

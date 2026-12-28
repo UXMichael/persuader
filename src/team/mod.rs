@@ -1034,7 +1034,7 @@ async fn agent_model(
     let mut settings = match model {
         Some(model) => ModelSettings::from_name_with_options(
             model,
-            None,
+            defaults.args.member_edit_format(),
             None,
             None,
             defaults.args.lazy,
@@ -1197,7 +1197,7 @@ pub fn setup_subagents(main: &mut Coder, defaults: &Defaults<'_>) {
         let settings = match &profile.model {
             Some(model) => ModelSettings::from_name_with_options(
                 model,
-                None,
+                defaults.args.member_edit_format(),
                 None,
                 None,
                 defaults.args.lazy,

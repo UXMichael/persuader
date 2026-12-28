@@ -1,4 +1,5 @@
 use crate::profiles::Profiles;
+use crate::prompts::TOOLS_FORMAT;
 use crate::tools::approvals::Approvals;
 use anyhow::{Context, Result};
 use clap::{ArgAction, ArgMatches, CommandFactory, FromArgMatches, Parser};
@@ -43,6 +44,9 @@ pub struct Args {
     pub model_metadata_file: Option<String>,
     #[arg(long, env = "PERSUADER_EDIT_FORMAT")]
     pub edit_format: Option<String>,
+    /// The edit format when neither the config nor an option names one. The desktop app sets it.
+    #[arg(long, env = "PERSUADER_DEFAULT_EDIT_FORMAT", hide = true)]
+    pub default_edit_format: Option<String>,
     #[arg(long, env = "PERSUADER_EDITOR_EDIT_FORMAT")]
     pub editor_edit_format: Option<String>,
     #[arg(long, action = ArgAction::Set)]
@@ -257,6 +261,32 @@ pub struct Args {
 }
 
 impl Args {
+    /// The edit format of the chat; `None`: the one of the model.
+    pub fn chat_edit_format(&self) -> Option<&str> {
+        self.usable_format(&self.edit_format)
+            .or_else(|| self.usable_format(&self.default_edit_format))
+    }
+
+    /// The edit format of the editor model of architect mode; `None`: the one of the model.
+    pub fn editor_format(&self) -> Option<&str> {
+        self.usable_format(&self.editor_edit_format)
+    }
+
+    /// The edit format of team members and subagents with a model of their own: `edit-format`
+    /// suits the model of the chat, but tools suit every model.
+    pub fn member_edit_format(&self) -> Option<&str> {
+        self.chat_edit_format()
+            .filter(|format| *format == TOOLS_FORMAT)
+    }
+
+    /// Without tool calls the model could not edit with tools.
+    fn usable_format<'a>(&self, format: &'a Option<String>) -> Option<&'a str> {
+        let tools = self.agent_tools && self.max_tool_calls > 0;
+        format
+            .as_deref()
+            .filter(|format| tools || *format != TOOLS_FORMAT)
+    }
+
     pub fn parse_with_config() -> Result<Self> {
         let raw_args = normalize_args(std::env::args_os());
         let matches = Self::command().get_matches_from(raw_args.iter().cloned());
@@ -631,5 +661,25 @@ mod tests {
         let (folder, skills, server) = of(&[]);
         assert_eq!((folder.as_path(), skills), (worktree.as_path(), 1));
         assert!(server.describe().contains("old"));
+    }
+
+    #[test]
+    fn the_default_edit_format_gives_way_to_the_users_and_needs_tools() {
+        let args = |options: &[&str]| {
+            let all = ["persuader", "--default-edit-format", "tools"];
+            Args::try_parse_from(all.iter().chain(options)).unwrap()
+        };
+        assert_eq!(args(&[]).chat_edit_format(), Some("tools"));
+        assert_eq!(args(&[]).member_edit_format(), Some("tools"));
+
+        let own = args(&["--edit-format", "diff"]);
+        assert_eq!(own.chat_edit_format(), Some("diff"));
+        assert_eq!(own.member_edit_format(), None);
+
+        for off in [["--agent-tools", "false"], ["--max-tool-calls", "0"]] {
+            assert_eq!(args(&off).chat_edit_format(), None);
+        }
+        let plain = Args::try_parse_from(["persuader"]).unwrap();
+        assert_eq!(plain.chat_edit_format(), None);
     }
 }

@@ -43,12 +43,12 @@
       "type": "string"
     },
     "edit-format": {
-      "description": "How the model describes its changes: diff (SEARCH/REPLACE blocks), whole (complete files) or udiff (unified diffs). Default: chosen per model. --edit-format / PERSUADER_EDIT_FORMAT.",
-      "enum": ["diff", "whole", "wholefile", "udiff"]
+      "description": "How the model changes files: tools (only with the tools edit_file and write_file, whose rules in approvals then cover every edit; needs agent-tools and a model that calls tools well), or with edits in its reply, which are applied without asking: diff (SEARCH/REPLACE blocks), whole (complete files) or udiff (unified diffs). Default: tools in the desktop app, else chosen per model. --edit-format / PERSUADER_EDIT_FORMAT.",
+      "enum": ["tools", "diff", "whole", "wholefile", "udiff"]
     },
     "editor-edit-format": {
-      "description": "Edit format of the editor model in architect mode. Default: chosen per model. --editor-edit-format / PERSUADER_EDITOR_EDIT_FORMAT.",
-      "enum": ["diff", "whole", "wholefile", "udiff"]
+      "description": "Edit format of the editor model in architect mode. Default: tools when edit-format is tools, else chosen per model. --editor-edit-format / PERSUADER_EDITOR_EDIT_FORMAT.",
+      "enum": ["tools", "diff", "whole", "wholefile", "udiff"]
     },
     "lazy": {
       "description": "Remind the model to make complete edits instead of leaving placeholders. Default: chosen per model. --lazy.",
@@ -723,7 +723,7 @@
         },
         "model": { "description": "Model of the profile (<provider>/<model> or an alias). Default: the model of the chat.", "type": "string" },
         "mode": {
-          "description": "Chat mode of the profile: code, ask or architect. Only ask makes sure that the agent edits nothing: the rules about edit_file and write_file do not cover edits it writes in its answer.",
+          "description": "Chat mode of the profile: code, ask or architect. Only ask makes sure that the agent edits nothing: the rules about edit_file and write_file cover edits that it writes in its answer only when edit-format is tools, as no such edits are applied then.",
           "enum": ["code", "ask", "architect"]
         },
         "subagent": {

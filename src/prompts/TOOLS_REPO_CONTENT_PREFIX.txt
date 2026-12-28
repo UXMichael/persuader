@@ -1,0 +1,2 @@
+Here are summaries of some files present in my git repository.
+They show only parts of these files. Read a file before you rely on its content or change it.

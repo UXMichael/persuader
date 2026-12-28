@@ -28,7 +28,7 @@ use crate::llm::{
 use crate::lsp::{self, LspManager};
 use crate::prompts::{
     self, COMMIT_MESSAGE, CONTINUE_STEPS, EDITS_APPLIED_BEFORE_TOOLS, EDITS_FAILED_BEFORE_TOOLS,
-    LSP_ERRORS, SUMMARY_PREFIX, fmt_system_parts,
+    EDITS_ONLY_WITH_TOOLS, LSP_ERRORS, SUMMARY_PREFIX, TOOLS_FORMAT, fmt_system_parts,
 };
 use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
@@ -40,6 +40,18 @@ use crate::tools::{Decision, TOOL_DECLINED, ToolContext, Toolbox};
 use crate::utils::{estimate_tokens, model_path, resolve_path};
 use crate::workspace::Claims;
 use similar::TextDiff;
+
+/// A reply holds edits although the model may only edit with tools.
+#[derive(Debug)]
+struct EditsInReply;
+
+impl std::fmt::Display for EditsInReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("changes written in a reply are not applied, only calls of edit_file and write_file (edit-format `tools`)")
+    }
+}
+
+impl std::error::Error for EditsInReply {}
 
 const TOOL_LIMIT_INSTRUCTION: &str = "No more tool calls are possible. Answer now using the tool results above; do not call any tool. If work is left, say what is done and what comes next.";
 
@@ -574,7 +586,7 @@ impl Coder {
     }
 
     pub fn format_messages(&self) -> Vec<ChatMessage> {
-        let context_prompts = prompts::context_prompts(&self.chat_mode);
+        let context_prompts = prompts::context_prompts(&self.model.edit_format, &self.chat_mode);
         let options = prompts::PromptOptions {
             // The model runs commands itself then; asked for suggestions, too,
             // it writes them down for the user instead of calling the tool.
@@ -613,7 +625,7 @@ impl Coder {
         }
         if self.offers_agent_tools() {
             system.push_str("\n\n");
-            system.push_str(prompts::AGENT_TOOLS.text().trim_end());
+            system.push_str(&prompts::agent_tools(&self.model.edit_format));
             let todos = self.todos.as_ref().map(TodoList::get).unwrap_or_default();
             if !todos.is_empty() {
                 let text = prompts::OPEN_TODOS.text().trim_end();
@@ -871,6 +883,19 @@ impl Coder {
                 }
                 Err(error) => {
                     self.claims.release();
+                    if error.is::<EditsInReply>() {
+                        if reflection == self.max_reflections {
+                            self.notices
+                                .push(format!("Edits in the last reply were ignored: {error}."));
+                            return Ok(response.text);
+                        }
+                        self.messages.push(ChatMessage::new(
+                            "user",
+                            EDITS_ONLY_WITH_TOOLS.text().trim_end(),
+                        ));
+                        reflection += 1;
+                        continue;
+                    }
                     if reflection == self.max_reflections {
                         return Err(anyhow!(
                             "failed to apply model edits after {} reflection(s): {error}",
@@ -1357,6 +1382,10 @@ impl Coder {
 
     async fn complete_with_tools(&mut self, mut messages: Vec<ChatMessage>) -> Result<LlmResponse> {
         let mut calls_made = 0;
+        // With edits only by tools they would use up the calls to look at files.
+        let own_edits = self.model.edit_format == TOOLS_FORMAT;
+        let mut edits_made = 0;
+        let mut format_errors = 0;
         let mut memory_writes = 0;
         let mut shrinks = 0;
         let mut flattened = false;
@@ -1413,6 +1442,12 @@ impl Coder {
             let mut response = match result {
                 Ok(response) => response,
                 Err(error) if !flattened && !tools.is_empty() && is_tool_format_error(&error) => {
+                    // Without tools the model could not edit in this format,
+                    // and the next answer may well be readable.
+                    if own_edits && format_errors == 0 {
+                        format_errors += 1;
+                        continue;
+                    }
                     // The server could not parse a tool call; retry once with
                     // the tool history as plain text and no tools.
                     flattened = true;
@@ -1508,6 +1543,13 @@ impl Coder {
                     // Weak models save every step of an answer as a note,
                     // which would ask the user again and again.
                     MEMORY_WRITE_LIMIT_MESSAGE.to_string()
+                } else if own_edits && edit::is_edit(&call.name) && edits_made < self.max_tool_calls
+                {
+                    edits_made += 1;
+                    self.round.tool_calls += 1;
+                    let output = self.run_tool(call).await;
+                    self.round.declined = output.ends_with(TOOL_DECLINED);
+                    output
                 } else if calls_made < self.max_tool_calls {
                     if call.name == memory::WRITE_TOOL {
                         memory_writes += 1;
@@ -1856,6 +1898,14 @@ impl Coder {
     fn plan_changes(&self, response: &str) -> Result<HashMap<PathBuf, String>> {
         let mut changes: HashMap<PathBuf, String> = HashMap::new();
         match self.model.edit_format.as_str() {
+            TOOLS_FORMAT => {
+                if editblock::find_original_update_blocks(response)
+                    .iter()
+                    .any(|block| !block.filename.is_empty())
+                {
+                    return Err(EditsInReply.into());
+                }
+            }
             "whole" | "wholefile" => {
                 for (name, content) in wholefile::parse_whole_files(response) {
                     let path = resolve_path(&self.root, &name);

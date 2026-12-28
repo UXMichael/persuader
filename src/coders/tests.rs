@@ -1557,6 +1557,70 @@ async fn declined_and_impossible_edits_change_nothing() {
     assert!(has_edit(&offered[0]) && !has_edit(&offered[2]));
 }
 
+#[tokio::test]
+async fn in_the_tools_format_only_tools_edit_and_have_a_limit_of_their_own() {
+    use serde_json::json;
+    let block = edit("main.rs", "fn old() {}\n", "fn new() {}\n");
+    let change = |old: &str, new: &str| {
+        let arguments = json!({"path": "main.rs", "old_text": old, "new_text": new});
+        edit_calls(&[("edit_file", arguments)])
+    };
+    let backend = Arc::new(MockBackend::with_responses([
+        text_reply(&block),
+        change("old", "mid"),
+        edit_calls(&[("read_file", json!({"path": "main.rs"}))]),
+        text_reply("Done."),
+        text_reply("feat: rename"), // the commit message
+    ]));
+    let (temp, mut coder, asked) = edit_coder(backend.clone(), true);
+    coder.model = ModelSettings::from_name("sonnet", Some(prompts::TOOLS_FORMAT));
+    coder.max_tool_calls = 1;
+    let main = || fs::read_to_string(temp.path().join("main.rs")).unwrap();
+    assert_eq!(coder.send("rename it").await.unwrap(), "Done.");
+    assert_eq!(main(), "fn mid() {}\n");
+    assert_eq!(asked.lock().unwrap().len(), 1, "every edit asks");
+    {
+        let requests = backend.requests.lock().unwrap();
+        let system = &requests[0][0].content;
+        assert!(!system.contains("<<<<<<< SEARCH") && !system.contains("in your reply, in the"));
+        let told = &requests[1].last().unwrap().content;
+        assert_eq!(told, prompts::EDITS_ONLY_WITH_TOOLS.text().trim_end());
+        // The edit did not use up the only call.
+        let read = &requests[3].last().unwrap().content;
+        assert!(read.contains("fn mid() {}"), "{read}");
+    }
+
+    // A model that cannot do it: the reply stays, and the user learns why nothing changed.
+    let backend = Arc::new(MockBackend::with_responses([
+        text_reply(&block),
+        text_reply(&block),
+    ]));
+    coder.backend = Box::new(backend);
+    coder.max_reflections = 1;
+    assert_eq!(coder.send("again").await.unwrap(), block);
+    assert_eq!(main(), "fn mid() {}\n");
+    assert!(coder.notices.iter().any(|it| it.contains("were ignored")));
+}
+
+#[tokio::test]
+async fn endless_edits_end_at_the_limits() {
+    use serde_json::json;
+    let write = |text: &str| edit_calls(&[("write_file", json!({"path": "a", "content": text}))]);
+    let backend = Arc::new(MockBackend::with_responses([
+        write("1"),
+        write("2"),
+        text_reply("Done."),
+        text_reply("feat: a"), // the commit message
+    ]));
+    let (_temp, mut coder, asked) = edit_coder(backend.clone(), true);
+    coder.model = ModelSettings::from_name("sonnet", Some(prompts::TOOLS_FORMAT));
+    coder.max_tool_calls = 1;
+    coder.send("go").await.unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 2);
+    let offered = backend.tool_requests.lock().unwrap();
+    assert!(!offered[1].is_empty() && offered[2].is_empty());
+}
+
 /// Hooks of an extension in `root`, whose programs are shell scripts.
 #[cfg(unix)]
 fn script_hooks(root: &Path, hooks: serde_json::Value) -> Arc<crate::tools::hooks::Hooks> {

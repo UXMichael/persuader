@@ -417,6 +417,33 @@ async fn edit_file(model: &str, api_base: &str) {
     );
 }
 
+/// With the edit format `tools` the model must find, read and edit a file that is not in the
+/// chat and create another one, all by tool calls.
+async fn edit_with_tools(model: &str, api_base: &str) {
+    if claude_cli_unavailable(model).await {
+        return;
+    }
+    let (temp, mut coder) = edit_coder(model, api_base);
+    coder.model = ModelSettings::from_name(&full_model(model), Some(crate::prompts::TOOLS_FORMAT));
+    coder.agent_tools = true;
+    coder.tools.approver = Box::new(AllowTools);
+    let path = temp.path().join("calc.py");
+    fs::write(&path, "def add(a, b):\n    return a + b\n").unwrap();
+    let answer = coder
+        .send("Add a function `subtract(a, b)` that returns a - b to calc.py and keep `add` unchanged. Then create greeting.py with a function `greet(name)` that returns \"Hello, \" + name.")
+        .await
+        .unwrap_or_else(|error| panic!("{model}: {error:#}"));
+    println!("\n[{model} tools] {answer}\n{:?}", coder.notices);
+    let calc = fs::read_to_string(&path).unwrap();
+    assert!(
+        calc.contains("def subtract") && calc.contains("return a + b"),
+        "{model} wrote {calc:?}"
+    );
+    let greeting = fs::read_to_string(temp.path().join("greeting.py"))
+        .unwrap_or_else(|error| panic!("{model} did not create greeting.py ({error}): {answer}"));
+    assert!(greeting.contains("def greet"), "{model} wrote {greeting:?}");
+}
+
 /// Package version in the `Cargo.toml` of the project opened in the IDE, which can be another
 /// checkout than the one under test; this crate's version when it cannot be read.
 fn project_version() -> String {
@@ -542,6 +569,12 @@ macro_rules! live_tests {
             #[ignore = "needs the local LLM server"]
             async fn live_edit_file() {
                 edit_file($model, &$base()).await;
+            }
+
+            #[tokio::test]
+            #[ignore = "needs the local LLM server"]
+            async fn live_edit_with_tools() {
+                edit_with_tools($model, &$base()).await;
             }
 
             #[tokio::test]

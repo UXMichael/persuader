@@ -390,6 +390,11 @@ request and context sizes, keeps the chat without the rejected message and sugge
 
 The edit format is how the model describes its changes. Choose one with `--edit-format`:
 
+- `tools`: the model changes files only by calling `edit_file` and `write_file`, see
+  [Agent tools](#agent-tools). Every edit then goes through your [approvals](#approvals), and nothing that
+  the model writes in its reply is applied. This is the default in the desktop app. It needs a model that
+  calls tools reliably; choose `diff` or `whole` for one that does not. Edits have a limit of their own, as
+  high as `--max-tool-calls`. Without agent tools the format of the model is used instead.
 - `diff`: SEARCH/REPLACE blocks. This is the default for most models in the built-in settings table
   (Claude, GPT-4o/4.1, o-series, DeepSeek, Grok). `diff-fenced` (the Gemini default) puts the file
   name inside the fence, `editor-diff` is the variant the editor model uses in architect mode.
@@ -465,8 +470,8 @@ terminal, in the desktop app and in editors:
   editor applies to one server; a redirect to another server asks again.
 - `edit_file` and `write_file` show the change before they write it, and are only offered in code
   mode. The edits of one answer are one commit and one step for `/undo`. They never change `.git`,
-  and a file that Git ignores is not committed. The model can still make edits in its reply with its
-  [edit format](#edit-formats), which do not ask. A file the model has read does not have to be added
+  and a file that Git ignores is not committed. Unless the [edit format](#edit-formats) is
+  `tools`, the model can still make edits in its reply, which do not ask. A file the model has read does not have to be added
   to the chat first.
 - `update_todos` keeps one list per chat: above the message field in the desktop app, as the agent's
   plan in editors and as lines in the terminal. Steps that are still open are part of the next request.
@@ -590,7 +595,7 @@ Some prompts contain placeholders that persuader fills in, for example `{fence[0
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
 (`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{skills}` (`SKILLS_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
 (`TEAM_LEAD`, `TEAM_MEMBER`, `SUBAGENT`), `{from}`/`{message}` (`TEAM_REQUEST`), `{board}`/`{item}` (`BOARD_ITEM`), `{id}` (`BOARD_UNFINISHED`), `{files}`
-(`EDITS_APPLIED_BEFORE_TOOLS`, `UNDONE`) or `{error}` (`EDITS_FAILED_BEFORE_TOOLS`). Keep them in your version where you want that part to
+(`EDITS_APPLIED_BEFORE_TOOLS`, `UNDONE`) `{error}` (`EDITS_FAILED_BEFORE_TOOLS`) or `{edits_in_reply}` (`AGENT_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
 `<<< message >>>`. `--commit-prompt TEXT` still overrides `COMMIT_MESSAGE` for a single run.
 
@@ -605,7 +610,8 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `COMMIT_MESSAGE`                                       | commit messages                                   |
 | `SUMMARIZE`, `SUMMARY_PREFIX`                          | chat history summaries                            |
 | `RUN_OUTPUT`, `ADDED_FILES`, `UNDONE`                  | command output, `/add` and `/undo` messages       |
-| `AGENT_TOOLS`                                          | how to use the [agent tools](#agent-tools)        |
+| `AGENT_TOOLS`, `EDITS_IN_REPLY`                        | how to use the [agent tools](#agent-tools)        |
+| `TOOLS_MAIN`, `TOOLS_REPO_CONTENT_PREFIX`, `EDITS_ONLY_WITH_TOOLS` | the edit format `tools`               |
 | `OPEN_TODOS`                                           | reminder of the steps that are still open         |
 | `CONTINUE_STEPS`                                       | asks the model to go on while steps are open      |
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
