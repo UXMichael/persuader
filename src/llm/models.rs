@@ -1,3 +1,4 @@
+use crate::prompts::TOOLS_FORMAT;
 pub use persuader_models::alias::resolve_model;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,6 +330,8 @@ impl ModelSettings {
         let editor_model = editor_model.map(resolve_model).unwrap_or_else(|| {
             editor_defaults.map_or_else(|| name.clone(), |settings| resolve_model(settings.model))
         });
+        // Who edits with tools does so in architect mode, too.
+        let editor_format = editor_format.or(format.filter(|format| *format == TOOLS_FORMAT));
         let editor_edit_format = editor_format.map(str::to_string).unwrap_or_else(|| {
             editor_defaults.map_or_else(
                 || edit_format.clone(),
@@ -533,5 +536,21 @@ mod tests {
         assert!(!settings.lazy);
         assert!(!settings.overeager);
         assert_eq!(settings.reminder, "sys");
+    }
+
+    #[test]
+    fn who_edits_with_tools_does_so_in_architect_mode_too() {
+        let sonnet = ModelSettings::from_name("sonnet", Some(TOOLS_FORMAT));
+        assert_eq!(sonnet.edit_format, TOOLS_FORMAT);
+        assert_eq!(sonnet.editor_edit_format, TOOLS_FORMAT);
+        let own = ModelSettings::from_name_with_options(
+            "sonnet",
+            Some(TOOLS_FORMAT),
+            None,
+            Some("diff"),
+            None,
+            None,
+        );
+        assert_eq!(own.editor_edit_format, "diff");
     }
 }

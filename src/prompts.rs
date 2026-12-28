@@ -28,6 +28,10 @@ pub const EXAMPLES_DIR: &str = "examples";
 /// Separates the messages of an examples file. Each message starts with a `[role]` line.
 pub const EXAMPLE_SEPARATOR: &str = "\n<<< message >>>\n";
 
+/// The edit format in which the model changes files only by calling `edit_file` and
+/// `write_file`; edits written in a reply are not applied.
+pub const TOOLS_FORMAT: &str = "tools";
+
 /// One prompt: its file name (relative to a prompt directory, without `.txt`) and built-in text.
 #[derive(Debug)]
 pub struct Prompt {
@@ -100,6 +104,8 @@ prompts! {
     UDIFF_MAIN => "UDIFF_MAIN",
     UDIFF_REMINDER => "UDIFF_REMINDER",
     UDIFF_EXAMPLES => "examples/UDIFF_EXAMPLES",
+    TOOLS_MAIN => "TOOLS_MAIN",
+    TOOLS_REPO_CONTENT_PREFIX => "TOOLS_REPO_CONTENT_PREFIX",
     EXAMPLES_SYSTEM_PREFIX => "EXAMPLES_SYSTEM_PREFIX",
     EXAMPLES_END => "EXAMPLES_END",
     EXAMPLES_END_REPLY => "EXAMPLES_END_REPLY",
@@ -111,6 +117,8 @@ prompts! {
     RENAME_WITH_SHELL => "RENAME_WITH_SHELL",
     GO_AHEAD_TIP => "GO_AHEAD_TIP",
     AGENT_TOOLS => "AGENT_TOOLS",
+    EDITS_IN_REPLY => "EDITS_IN_REPLY",
+    EDITS_ONLY_WITH_TOOLS => "EDITS_ONLY_WITH_TOOLS",
     OPEN_TODOS => "OPEN_TODOS",
     CONTINUE_STEPS => "CONTINUE_STEPS",
     MEMORY_INDEX => "MEMORY_INDEX",
@@ -357,7 +365,7 @@ pub struct ContextPrompts {
     pub read_only_files_prefix: &'static str,
 }
 
-pub fn context_prompts(mode: &str) -> ContextPrompts {
+pub fn context_prompts(format: &str, mode: &str) -> ContextPrompts {
     if matches!(mode, "ask" | "architect") {
         ContextPrompts {
             files_content_prefix: ASK_FILES_CONTENT_PREFIX.text(),
@@ -366,6 +374,17 @@ pub fn context_prompts(mode: &str) -> ContextPrompts {
             files_no_full_files_with_repo_map: "",
             files_no_full_files_with_repo_map_reply: "",
             repo_content_prefix: ASK_REPO_CONTENT_PREFIX.text(),
+            read_only_files_prefix: READ_ONLY_FILES_PREFIX.text(),
+        }
+    } else if format == TOOLS_FORMAT {
+        // The model reads and changes files that are not in the chat, too.
+        ContextPrompts {
+            files_content_prefix: FILES_CONTENT_PREFIX.text(),
+            files_content_assistant_reply: ASK_FILES_CONTENT_REPLY.text(),
+            files_no_full_files: "",
+            files_no_full_files_with_repo_map: "",
+            files_no_full_files_with_repo_map_reply: "",
+            repo_content_prefix: TOOLS_REPO_CONTENT_PREFIX.text(),
             read_only_files_prefix: READ_ONLY_FILES_PREFIX.text(),
         }
     } else {
@@ -400,6 +419,14 @@ fn prompt_set(format: &str, mode: &str) -> PromptSet {
             ask_or_architect: true,
         },
         _ => match format {
+            TOOLS_FORMAT => PromptSet {
+                main_system: TOOLS_MAIN.text(),
+                system_reminder: "",
+                examples: None,
+                shell_prompt: false,
+                shell_reminder: false,
+                ask_or_architect: false,
+            },
             "whole" | "wholefile" => PromptSet {
                 main_system: WHOLEFILE_MAIN.text(),
                 system_reminder: WHOLEFILE_REMINDER.text(),
@@ -426,6 +453,17 @@ fn prompt_set(format: &str, mode: &str) -> PromptSet {
             },
         },
     }
+}
+
+/// How to use the agent tools. Only without [`TOOLS_FORMAT`] are edits made in the reply.
+pub fn agent_tools(format: &str) -> String {
+    let edits = if format == TOOLS_FORMAT {
+        String::new()
+    } else {
+        format!("{}\n", EDITS_IN_REPLY.text().trim_end())
+    };
+    let text = AGENT_TOOLS.text().trim_end();
+    text.replace("{edits_in_reply}\n", &edits)
 }
 
 pub fn examples(format: &str, mode: &str, fence: &str) -> Vec<ChatMessage> {
@@ -575,6 +613,30 @@ mod tests {
                 .iter()
                 .any(|message| message.content.contains("<<<<<<< SEARCH")
                     && message.content.contains("```python"))
+        );
+    }
+
+    #[test]
+    fn the_tools_format_never_asks_for_edits_in_the_reply() {
+        let system = fmt_system(TOOLS_FORMAT, "code", options());
+        assert!(system.contains("`edit_file`") && system.contains("`write_file`"));
+        assert!(!system.contains('{'), "{system}");
+        assert!(examples(TOOLS_FORMAT, "code", "```").is_empty());
+
+        let reply = "Make edits in your reply";
+        assert!(!agent_tools(TOOLS_FORMAT).contains(reply));
+        assert!(agent_tools("diff").contains(&format!("\n{reply}")));
+        for format in [TOOLS_FORMAT, "diff"] {
+            assert!(!agent_tools(format).contains("{edits"));
+        }
+
+        let context = context_prompts(TOOLS_FORMAT, "code");
+        assert!(!context.repo_content_prefix.contains("add them to the chat"));
+        assert!(context.files_no_full_files.is_empty());
+        let ask = context_prompts("diff", "ask").repo_content_prefix;
+        assert_eq!(
+            context_prompts(TOOLS_FORMAT, "ask").repo_content_prefix,
+            ask
         );
     }
 

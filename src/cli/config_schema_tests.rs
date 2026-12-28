@@ -14,9 +14,10 @@ use persuader_config::{CONFIG_SCHEMA, DEFAULT_CONFIG, jsonc};
 use serde_json::{Map, Value, json};
 
 /// Options that only make sense on the command line.
-const CLI_ONLY: [&str; 6] = [
+const CLI_ONLY: [&str; 7] = [
     "board",
     "config",
+    "default-edit-format",
     "init-config",
     "init-prompts",
     "help",

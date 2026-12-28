@@ -461,9 +461,9 @@ async fn run() -> Result<()> {
     model_info::init(metadata);
     let mut settings = ModelSettings::from_name_with_options(
         &args.model,
-        args.edit_format.as_deref(),
+        args.chat_edit_format(),
         args.editor_model.as_deref(),
-        args.editor_edit_format.as_deref(),
+        args.editor_format(),
         args.lazy,
         args.overeager,
     );
