@@ -28,6 +28,8 @@ pub mod approvals;
 pub mod builtin;
 pub mod hooks;
 mod toolbox;
+#[cfg(feature = "wasm")]
+mod wasm;
 
 pub use toolbox::{Decision, Toolbox};
 

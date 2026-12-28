@@ -19,6 +19,9 @@
 //! not understood, a program that is missing) blocks, too: a guard that broke must
 //! not open the door.
 //!
+//! Instead of a program a hook can be a WebAssembly component ([`super::wasm`]). It gets
+//! and answers the same, but has no access to files, programs or the network.
+//!
 //! The model could change the files of an extension in the project after the user
 //! has allowed it. MCP servers run by then, but a hook is started for every call,
 //! so its files are compared each time ([`Extension::is_unchanged`]).
@@ -43,6 +46,7 @@ use crate::llm::ToolCallRequest;
 const BLOCK: i32 = 2;
 /// More output than this is a mistake.
 const MAX_OUTPUT: u64 = 32 << 20;
+const NO_WASM: &str = "This persuader was built without WebAssembly (feature `wasm`).";
 /// Longest text about changed arguments or errors, in characters.
 const MAX_TEXT: usize = 500;
 
@@ -60,6 +64,9 @@ struct Entry {
     /// With the variables replaced.
     hook: Hook,
     root: PathBuf,
+    /// Instead of a program.
+    #[cfg(feature = "wasm")]
+    module: Option<Arc<super::wasm::Module>>,
 }
 
 /// A tool call after the hooks have seen it.
@@ -147,7 +154,24 @@ impl Hooks {
             hook.env
                 .entry("PYTHONDONTWRITEBYTECODE".to_string())
                 .or_insert_with(|| "1".to_string());
-            if rmcp::transport::which_command(&hook.command).is_err()
+            #[cfg(feature = "wasm")]
+            let module = hook
+                .wasm
+                .as_deref()
+                .map(|wasm| super::wasm::Module::of(&shared, wasm));
+            #[cfg(feature = "wasm")]
+            if let Some(module) = &module {
+                module.warm_up();
+            }
+            if hook.wasm.is_some() {
+                if cfg!(not(feature = "wasm")) {
+                    warnings.push(format!(
+                        "{NO_WASM} The tool calls that a hook of the extension `{}` checks ({}) will be refused.",
+                        extension.name(),
+                        hook.tools.join(", ")
+                    ));
+                }
+            } else if rmcp::transport::which_command(&hook.command).is_err()
                 && !root.join(&hook.command).is_file()
             {
                 warnings.push(format!(
@@ -163,6 +187,8 @@ impl Hooks {
                 event,
                 hook,
                 root: root.to_path_buf(),
+                #[cfg(feature = "wasm")]
+                module,
             });
         }
         warnings
@@ -306,6 +332,14 @@ impl Entry {
                 "its files have changed since the user allowed them; the user is asked about them with their next message"
             );
         }
+        let limit = Duration::from_secs(self.hook.timeout);
+        #[cfg(feature = "wasm")]
+        if let Some(module) = &self.module {
+            return self.understand(&module.call(input, limit).await?);
+        }
+        if self.hook.wasm.is_some() {
+            bail!("{NO_WASM}");
+        }
         let hook = &self.hook;
         let local = self.root.join(&hook.command);
         let command = if hook.command.contains(['/', '\\']) && local.is_file() {
@@ -345,7 +379,6 @@ impl Entry {
                 tokio::join!(write, read(stdout), read(stderr), child.wait());
             anyhow::Ok((output?, errors?, status?))
         };
-        let limit = Duration::from_secs(hook.timeout);
         let (output, errors, status) = tokio::time::timeout(limit, work)
             .await
             .with_context(|| format!("no answer within {} seconds", hook.timeout))??;
@@ -362,6 +395,10 @@ impl Entry {
             _ if errors.is_empty() => bail!("{status}"),
             _ => bail!("{status}: {errors}"),
         }
+        self.understand(&output)
+    }
+
+    fn understand(&self, output: &str) -> Result<Answer> {
         let output = output.trim();
         if output.is_empty() {
             return Ok(Answer::default());
@@ -551,5 +588,33 @@ mod tests {
         assert!(changing.before_edit("b", "old").await.is_err());
         let removing = hooks(temp.path(), "before_tool", &[&answer(r#"{"path": "a"}"#)]);
         assert!(removing.before_edit("a", "old").await.is_err());
+    }
+
+    /// A guard that cannot run must not open the door.
+    #[cfg(not(feature = "wasm"))]
+    #[tokio::test]
+    async fn without_webassembly_such_a_hook_blocks() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("kit")).unwrap();
+        std::fs::write(temp.path().join("kit/guard.wasm"), "").unwrap();
+        let manifest = r#"{"name": "kit", "hooks": {"before_tool": [{"wasm": "guard.wasm"}]}}"#;
+        std::fs::write(temp.path().join("kit/extension.json"), manifest).unwrap();
+        let folders = [(temp.path().to_path_buf(), Scope::User)];
+        let all = Extensions::read(&folders, None);
+        let mut hooks = Hooks::default();
+        let warnings = hooks.add(
+            all.find("kit").unwrap(),
+            temp.path(),
+            &BTreeMap::new(),
+            &|_| None,
+        );
+        assert!(warnings[0].contains("will be refused"), "{warnings:?}");
+        let call = ToolCallRequest {
+            id: "1".to_string(),
+            name: "read_file".to_string(),
+            arguments: "{}".to_string(),
+        };
+        let refused = hooks.before("read_file", &call).await.refused.unwrap();
+        assert!(refused.contains("built without WebAssembly"), "{refused}");
     }
 }

@@ -5,7 +5,7 @@ default-members = [".", "crates/persuader-boards", "crates/persuader-config", "c
 
 [package]
 name = "Persuader"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -67,10 +67,14 @@ tree-sitter-python = { version = "0.25", optional = true }
 tree-sitter-rust = { version = "0.24", optional = true }
 tree-sitter-typescript = { version = "0.23", optional = true }
 url = "2"
+# Hooks of extensions as WebAssembly components; optional, see [features]. 48 is the line with long-term
+# support: take its security fixes (`cargo update -p wasmtime -p wasmtime-wasi`), but no newer line.
+wasmtime = { version = "48.0.12", default-features = false, features = ["async", "component-model", "cranelift", "parallel-compilation", "runtime", "std"], optional = true }
+wasmtime-wasi = { version = "48.0.12", default-features = false, features = ["p2"], optional = true }
 which = "8"
 
 [features]
-default = ["embeddings", "lancedb", "pdf", "lang-c", "lang-cpp", "lang-go", "lang-java", "lang-javascript", "lang-python", "lang-rust", "lang-typescript"]
+default = ["embeddings", "lancedb", "pdf", "wasm", "lang-c", "lang-cpp", "lang-go", "lang-java", "lang-javascript", "lang-python", "lang-rust", "lang-typescript"]
 # Semantic memory and code/document search with a local embedding model; without it both rank
 # by keywords.
 embeddings = ["dep:fastembed"]
@@ -79,6 +83,8 @@ embeddings = ["dep:fastembed"]
 lancedb = ["dep:persuader-knowledge"]
 # PDF documents in the semantic search (`/docs add manual.pdf`).
 pdf = ["dep:pdf-extract"]
+# Hooks of extensions as WebAssembly components; without it such hooks refuse the calls they check.
+wasm = ["dep:wasmtime", "dep:wasmtime-wasi"]
 # Grammars used by the repository map; files in other languages use a regex fallback.
 lang-c = ["dep:tree-sitter-c"]
 lang-cpp = ["dep:tree-sitter-cpp"]
@@ -91,6 +97,8 @@ lang-typescript = ["dep:tree-sitter-typescript", "lang-javascript"]
 
 [dev-dependencies]
 tempfile = "3"
+# Writes the WebAssembly components of the tests.
+wat = "1"
 
 [profile.dist]
 inherits = "release"

@@ -197,6 +197,12 @@ impl Extension {
     pub(crate) fn read(dir: &Path, scope: Scope) -> Result<Self> {
         let files = files_of(dir)?;
         let (manifest, unknown) = Manifest::read(dir)?;
+        for wasm in manifest.hooks.iter().filter_map(|(_, hook)| hook.wasm.as_ref()) {
+            // Only what the fingerprint covers.
+            if !files.iter().any(|(path, _)| path == wasm) {
+                bail!("there is no file `{}` for a hook in its folder", one_line(wasm));
+            }
+        }
         let names = |of: &dyn Fn(&str) -> Option<String>| -> Vec<String> {
             files.iter().filter_map(|(path, _)| of(path)).collect()
         };
@@ -737,9 +743,18 @@ mod tests {
             r#"{"name": "kit", "hooks": {"before_tool": [{"command": "x", "tool": "y"}]}}"#,
             r#"{"name": "kit", "hooks": {"before_tool": [{"command": "x", "tools": []}]}}"#,
             r#"{"name": "kit", "hooks": {"after_tool": [{"command": "x", "timeout": 0}]}}"#,
+            r#"{"name": "kit", "hooks": {"after_tool": [{"tools": ["x"]}]}}"#,
+            r#"{"name": "kit", "hooks": {"after_tool": [{"command": "x", "wasm": "x.wasm"}]}}"#,
+            r#"{"name": "kit", "hooks": {"after_tool": [{"wasm": "x.wasm", "args": ["y"]}]}}"#,
+            r#"{"name": "kit", "hooks": {"after_tool": [{"wasm": "x.wasm", "env": {"Y": "z"}}]}}"#,
+            r#"{"name": "kit", "hooks": {"after_tool": [{"wasm": "missing.wasm"}]}}"#,
+            // Only the files of the extension are compared.
+            r#"{"name": "kit", "hooks": {"after_tool": [{"wasm": "../x.wasm"}]}}"#,
         ] {
             let setup = Setup::new();
             write(setup.user.join("kit").join(MANIFEST), manifest);
+            write(setup.user.join("kit/x.wasm"), "");
+            write(setup.user.join("x.wasm"), "");
             let all = setup.read();
             assert_eq!(all.problems.len(), 1, "{manifest}");
             assert_eq!(all.iter().count(), 0, "{manifest}");

@@ -1,0 +1,13 @@
+/// A hook of a persuader extension as a WebAssembly component: `"wasm": "guard.wasm"` in the manifest instead of
+/// `command`. It has no access to files, the network, programs or environment variables.
+package persuader:hook@1.0.0;
+
+interface handler {
+  /// Gets the JSON object that a program gets on its standard input, and returns the JSON object that a
+  /// program writes, or nothing if all is well. An error blocks the call, as whatever else goes wrong does.
+  handle: func(input: string) -> result<string, string>;
+}
+
+world hook {
+  export handler;
+}

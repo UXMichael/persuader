@@ -27,7 +27,7 @@ use crate::servers;
 use crate::profiles::{self, Profile, Profiles};
 use crate::tools::hooks::Hooks;
 use crate::utils::visible;
-use persuader_extensions::{Choice, Extension, Extensions, Scope, State};
+use persuader_extensions::{Choice, Extension, Extensions, Manifest, Scope, State};
 
 /// The extensions for a session in `cwd`.
 pub fn load(cwd: &Path) -> Extensions {
@@ -380,8 +380,11 @@ pub fn question(extension: &Extension) -> String {
         (_, Scope::Project) => "This project brings an extension.",
         (_, Scope::User) => "An extension is installed that you have not allowed yet.",
     };
-    let programs = if extension.manifest.mcp_servers.is_empty() && extension.manifest.hooks.is_empty() {
+    let Manifest { mcp_servers, hooks, .. } = &extension.manifest;
+    let programs = if mcp_servers.is_empty() && hooks.is_empty() {
         "It can instruct the agent."
+    } else if mcp_servers.is_empty() && !hooks.start_programs() {
+        "It can instruct the agent and see, change or stop its tool calls. Its hooks have no access to your files or the network."
     } else {
         "It can instruct the agent, run programs on your computer and send data to the addresses it names."
     };
@@ -801,6 +804,22 @@ mod tests {
         let text = question(&extension);
         assert!(text.contains("run programs on your computer"), "{text}");
         assert!(text.contains(r#""db" {"command":"sh","args":["\u{202e}x"]}"#), "{text}");
+    }
+
+    #[test]
+    fn the_question_says_when_hooks_have_no_access() {
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path().join("kit/guard.wasm"), "");
+        let guard = json!({"wasm": "guard.wasm"});
+        let extension = kit(temp.path(), json!({"name": "kit", "hooks": {"before_tool": [guard]}}));
+        let text = question(&extension);
+        assert!(text.contains("no access to your files or the network"), "{text}");
+        assert!(text.contains(r#""wasm":"guard.wasm""#), "{text}");
+
+        // One program is enough to be able to do everything.
+        let hooks = json!({"before_tool": [guard], "after_tool": [{"command": "sh"}]});
+        let text = question(&kit(temp.path(), json!({"name": "kit", "hooks": hooks})));
+        assert!(text.contains("run programs on your computer"), "{text}");
     }
 
     /// The hooks of the catalog with the programs as they are installed.

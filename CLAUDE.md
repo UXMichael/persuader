@@ -29,7 +29,7 @@ code and documents semantically (RAG) and has a team mode with several agents, w
   provider is (un)supported; don't add per-provider options that liter-llm already handles.
 - Cargo features: `lancedb` (documents and memory notes in a database, crate `persuader-knowledge`; takes about 10 minutes to
   build from scratch, without it `src/context/rag.rs` and `memory.rs` keep them in memory; test both), `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
-  it both rank by keywords), `pdf` (PDF documents in the search) and `lang-*` (tree-sitter grammars
+  it both rank by keywords), `wasm` (hooks that are WebAssembly components; without it their calls are blocked), `pdf` (PDF documents in the search) and `lang-*` (tree-sitter grammars
   for the repo map). All are on by default.
 - The author develops on Windows (RustRover) and runs local models (LM Studio, Lemonade). Keep paths
   and shell handling cross-platform.
@@ -144,6 +144,8 @@ src/tools/            Toolbox (toolbox.rs) = built-in tools (approval only where
                       approver; per file, because a project config may only make them stricter
                       hooks.rs: programs of extensions that check calls (`Toolbox::check`, before the
                       rules) and results (`filter_result`), and edits in replies (`checked_changes`)
+                      wasm.rs: hooks that are WebAssembly components (Wasmtime 48 LTS: update to each 48.0.x),
+                      interface in crates/persuader-extensions/wit/hook.wit
 src/tools/builtin/    BuiltinTool trait (async); register new tools in builtin::all(): offload.rs
                       (read_offloaded_context), memory.rs (memory_read/memory_search), rag.rs
                       (semantic_search), skill.rs (skill), lsp.rs (lsp_* tools), files.rs (read_file,
@@ -280,7 +282,9 @@ DEVELOP.md            longer build/run/debug guide for humans
   board, everything else asks as in a chat. Only the user moves an item to Done.
 - Hooks of extensions (`src/tools/hooks.rs`) can only stop or change a call: they run before the rules and the
   question. A hook that fails blocks, and its files are compared before every run. Every way to call a tool or
-  to write an edit of the model must pass them, also in subagents.
+  to write an edit of the model must pass them, also in subagents. One that is a WebAssembly component
+  (`src/tools/wasm.rs`) gets no files, network, programs or variables: users allow it on that promise. Released
+  versions of `hook.wit` never change; a new one is offered beside them.
 - Agents of a team run at the same time. Never edit a file or commit around `Coder::claim` and
   `Workspace::lock_repo`, and never wait (for a model, the user, another agent) while holding a lock.
 - In ACP mode stdout belongs to the protocol: never `print!`/`println!` on code paths ACP uses;

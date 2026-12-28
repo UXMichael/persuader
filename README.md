@@ -1030,7 +1030,7 @@ allow it, like any other extension, and nothing is installed or updated without 
 
 ### Hooks
 
-A hook is a program that persuader starts before (`before_tool`) or after (`after_tool`) each tool call of the
+A hook is a program, or a [WebAssembly component](#hooks-without-access-to-your-computer), that persuader starts before (`before_tool`) or after (`after_tool`) each tool call of the
 agent, also of subagents and team members. It can stop a call, change its arguments, or change and withhold
 its result.
 
@@ -1038,6 +1038,7 @@ its result.
 |-----------|-----------------------------------------------------------------------------------------------|
 | `tools`   | Names as in `approvals` (`edit_file`, `my-kit-db/*`); without it all tools                    |
 | `command` | The program. It is started without a shell and runs in the project                            |
+| `wasm`    | Instead of `command`, `args` and `env`: a WebAssembly component in the folder of the extension |
 | `args`    | Its arguments; `${VAR}` works as for servers, and the same `PERSUADER_...` variables are set  |
 | `env`     | More environment variables                                                                    |
 | `timeout` | Seconds, 1 to 600 (default 10)                                                                |
@@ -1071,6 +1072,25 @@ Exit code 2 blocks as well, with the error output as the reason.
   hook does not run and its calls are blocked until you have looked at them, which persuader asks for
   with your next message. `/extensions disable <name>` lets go of an extension whose folder is gone.
 - When a hook changes files itself, `/undo` does not know about it.
+
+#### Hooks without access to your computer
+
+A program can do everything you can. A hook that only has to look at the call does not need that, and can be a
+[WebAssembly component](https://component-model.bytecodealliance.org) instead:
+
+```json
+{ "tools": ["run_command"], "wasm": "guard.wasm", "timeout": 5 }
+```
+
+- It has **no access to files, programs, the network or environment variables**. It sees the tool calls it is
+  asked about and nothing else, and you still have to allow the extension.
+- One file runs on Windows, macOS and Linux, and nobody needs Node.js or Python for it.
+- It gets the same JSON object as a program and returns the same answers, or an empty text if all is well. An
+  error, a crash and no answer in time block the call. Each call starts with fresh memory, at most 256 MB.
+- The interface is [`hook.wit`](crates/persuader-extensions/wit/hook.wit), which many languages can implement.
+  [`redact-wasm`](crates/persuader-extensions/examples/redact-wasm) is a complete example in Rust.
+- persuader 0.17.0 or later is needed; older versions refuse the manifest. Without the default `wasm` cargo
+  feature, the calls that such a hook checks are blocked.
 
 ## Semantic search and documents
 
