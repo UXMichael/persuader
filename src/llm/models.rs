@@ -1,11 +1,37 @@
+use crate::llm::model_info::ServedWindow;
 use crate::prompts::TOOLS_FORMAT;
 pub use persuader_models::alias::resolve_model;
+
+/// Where [`ModelSettings::context_window`] comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowSource {
+    /// The server has said so.
+    Server,
+    /// Metadata, the model library or what the server said some time ago.
+    Known,
+    /// Nobody has named a size; it is only a guess by the name of the model.
+    Guess,
+}
+
+/// Whether the server still has to be asked for the context window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowCheck {
+    /// It was not asked, or did not answer.
+    Open,
+    /// It was asked before the model answered. Some servers load a model with
+    /// its first request and know only then how large its context is.
+    BeforeUse,
+    /// There is nothing more to learn.
+    Done,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelSettings {
     pub name: String,
     pub edit_format: String,
     pub context_window: usize,
+    pub window_source: WindowSource,
+    pub window_check: WindowCheck,
     pub editor_model: String,
     pub editor_edit_format: String,
     pub use_repo_map: bool,
@@ -292,8 +318,11 @@ const EDITOR_MODEL_DEFAULTS: &[EditorModelDefaults] = &[
 
 /// Context window of `model`: model metadata (LiteLLM database and local
 /// metadata files) first, then a heuristic based on the model name.
-pub fn context_window(model: &str) -> usize {
-    crate::llm::model_info::context_window(model).unwrap_or_else(|| fallback_context_window(model))
+pub fn context_window(model: &str) -> (usize, WindowSource) {
+    match crate::llm::model_info::context_window(model) {
+        Some(size) => (size, WindowSource::Known),
+        None => (fallback_context_window(model), WindowSource::Guess),
+    }
 }
 
 fn fallback_context_window(model: &str) -> usize {
@@ -338,11 +367,13 @@ impl ModelSettings {
                 |settings| settings.edit_format.to_string(),
             )
         });
-        let context_window = context_window(&name);
+        let (context_window, window_source) = context_window(&name);
         Self {
             name,
             edit_format,
             context_window,
+            window_source,
+            window_check: WindowCheck::Open,
             editor_model,
             editor_edit_format,
             use_repo_map: defaults.map_or(true, |settings| settings.use_repo_map),
@@ -354,6 +385,32 @@ impl ModelSettings {
                 .map_or("sys", |settings| settings.reminder)
                 .to_string(),
         }
+    }
+
+    /// Takes over what the server said about the context window; `used`: the
+    /// model has answered before the server was asked.
+    pub fn adopt_window(&mut self, served: ServedWindow, used: bool) {
+        match served {
+            ServedWindow::Reported(size) => {
+                self.context_window = size;
+                self.window_source = WindowSource::Server;
+            }
+            ServedWindow::Unreachable(Some(size)) => {
+                self.context_window = size;
+                self.window_source = WindowSource::Known;
+            }
+            ServedWindow::Unreachable(None) | ServedWindow::NotReported => {}
+        }
+        self.window_check = match served {
+            ServedWindow::Unreachable(_) => WindowCheck::Open,
+            _ if used => WindowCheck::Done,
+            _ => WindowCheck::BeforeUse,
+        };
+    }
+
+    /// Takes over the size a server named when it refused a request.
+    pub fn limit_window(&mut self, size: usize) {
+        self.adopt_window(ServedWindow::Reported(size), true);
     }
 }
 

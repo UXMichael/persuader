@@ -1824,3 +1824,133 @@ async fn the_user_decides_about_questions_declined_calls_and_old_lists() {
     assert_eq!(backend.requests.lock().unwrap().len(), 3);
     assert_eq!(coder.take_notices().len(), 1);
 }
+
+fn window_coder(backend: &Arc<MockBackend>) -> (tempfile::TempDir, Coder) {
+    let (temp, mut coder, _calls) = tool_coder(backend.clone(), Box::new(AllowTools));
+    coder.offload = OffloadStore::new(temp.path().join("offload"));
+    coder.chat_mode = "ask".to_string();
+    coder.model.context_window = 32_000;
+    coder.model.window_source = WindowSource::Guess;
+    (temp, coder)
+}
+
+#[tokio::test]
+async fn the_server_is_asked_for_its_window_until_it_answers() {
+    use crate::llm::model_info::ServedWindow;
+    let backend = Arc::new(MockBackend::new(["one", "two", "three", "four"]));
+    *backend.windows.lock().unwrap() = [
+        ServedWindow::Unreachable(None),
+        ServedWindow::Reported(65_536),
+        // Known only after the model was loaded with the first request.
+        ServedWindow::Reported(131_072),
+        ServedWindow::Reported(1),
+    ]
+    .into();
+    let (_temp, mut coder) = window_coder(&backend);
+    coder.answered_by = None;
+
+    coder.send("a").await.unwrap();
+    assert!(coder.context_fill().size_guessed);
+    // A summary before the message and the message ask only once.
+    coder.summarize_history().await.unwrap();
+    assert_eq!(coder.model.context_window, 65_536);
+    coder.send("b").await.unwrap();
+    assert_eq!(coder.model.context_window, 65_536);
+    assert!(!coder.context_fill().size_guessed);
+    assert_eq!(coder.model.window_check, WindowCheck::Done);
+
+    // Started before the first answer, it is asked once more after it.
+    coder.model.window_check = WindowCheck::BeforeUse;
+    coder.send("c").await.unwrap();
+    coder.send("d").await.unwrap();
+    assert_eq!(coder.model.context_window, 131_072);
+    assert_eq!(backend.windows.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_request_that_cannot_fit_is_not_sent() {
+    let backend = Arc::new(MockBackend::new(["ok"]));
+    let (temp, mut coder) = window_coder(&backend);
+    fs::write(temp.path().join("main.rs"), "x".repeat(150_000)).unwrap();
+    coder.model.window_source = WindowSource::Server;
+    // Files of the current message are not taken away.
+    coder.new_files.insert(coder.files[0].clone());
+    let error = coder.send("hi").await.unwrap_err();
+    assert!(backend.requests.lock().unwrap().is_empty());
+    assert!(coder.messages.is_empty());
+    let text = crate::cli::errors::describe_send_error(error, &coder, true);
+    assert!(text.contains("was not sent"), "{text}");
+    assert!(
+        text.contains("- File main.rs: about 37500 tokens"),
+        "{text}"
+    );
+    assert_eq!(coder.model.context_window, 32_000);
+
+    // Files of earlier messages are.
+    coder.send("hi").await.unwrap();
+    assert!(coder.files.is_empty());
+    assert!(coder.notices.iter().any(|it| it.contains("removed 1 file")));
+}
+
+#[tokio::test]
+async fn a_guessed_window_refuses_nothing() {
+    let backend = Arc::new(MockBackend::new(["ok"]));
+    let (temp, mut coder) = window_coder(&backend);
+    fs::write(temp.path().join("main.rs"), "x".repeat(150_000)).unwrap();
+    coder.send("hi").await.unwrap();
+    assert_eq!(coder.files.len(), 1);
+    let assumed = |it: &String| it.contains("assumes 32000 tokens");
+    assert!(coder.notices.iter().any(assumed), "{:?}", coder.notices);
+}
+
+#[tokio::test]
+async fn large_edits_of_the_last_tool_call_make_room() {
+    use serde_json::json;
+    let write = |name: &str| {
+        let arguments = json!({"path": name, "content": "z ".repeat(40_000)});
+        edit_calls(&[("write_file", arguments)])
+    };
+    let backend = Arc::new(MockBackend::with_responses([
+        write("a.txt"),
+        write("b.txt"),
+        text_reply("done"),
+    ]));
+    let (_temp, mut coder, _asked) = edit_coder(backend.clone(), true);
+    coder.model = ModelSettings::from_name("sonnet", Some(TOOLS_FORMAT));
+    coder.model.context_window = 32_000;
+    coder.auto_commits = false;
+    coder.send(&"w".repeat(56_000)).await.unwrap();
+    let requests = backend.requests.lock().unwrap();
+    let specs = backend.tool_requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for (messages, specs) in requests.iter().zip(specs.iter()) {
+        let tokens = messages_tokens(messages) + tool_specs_tokens(specs);
+        assert!(tokens <= 28_000, "{tokens}");
+    }
+}
+
+#[tokio::test]
+async fn the_error_of_fastflowlm_shrinks_the_request() {
+    let backend = Arc::new(MockBackend::new(["a summary", "ok"]));
+    let error = r#"bad request: {"error":{"message":"Max length reached!","type":"model_error"}}"#;
+    *backend.error.lock().unwrap() = Some(error.into());
+    let (_temp, mut coder) = window_coder(&backend);
+    coder.messages = vec![
+        ChatMessage::new("user", "a".repeat(4_000)),
+        ChatMessage::new("assistant", "b".repeat(4_000)),
+    ];
+    assert_eq!(coder.send("hi").await.unwrap(), "ok");
+}
+
+#[tokio::test]
+async fn the_editor_model_has_its_own_window() {
+    use crate::llm::model_info::ServedWindow;
+    let backend = Arc::new(MockBackend::new(["done"]));
+    *backend.windows.lock().unwrap() = [ServedWindow::Reported(5_000_000)].into();
+    let (_temp, mut coder) = window_coder(&backend);
+    coder.model.context_window = 1_000;
+    coder.model.editor_model = "other/model".into();
+    coder.implement_architect_plan("plan").await.unwrap();
+    assert_eq!(coder.model.context_window, 1_000);
+    assert_eq!(coder.model.window_source, WindowSource::Guess);
+}

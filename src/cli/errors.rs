@@ -22,6 +22,9 @@ pub fn describe_send_error(
 }
 
 fn context_window_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> String {
+    if !exceeded.parts.is_empty() {
+        return unsent_message(exceeded, coder);
+    }
     let mut lines = vec![format!(
         "The chat session is larger than the context window of {}!",
         coder.model.name
@@ -51,9 +54,34 @@ fn context_window_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> St
         ));
     }
     lines.push("Even after compacting the chat history, shortening the tool definitions, leaving out the repository map, removing files of earlier turns and truncating MCP tool output the request does not fit.".to_string());
-    lines.push(
-        "The last message was not added to the chat history. To reduce the context:".to_string(),
+    lines.push("The last message was not added to the chat history.".to_string());
+    lines.extend(advice(coder));
+    lines.join("\n")
+}
+
+/// persuader itself has found the request too large; shows what needs the room.
+fn unsent_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> String {
+    let mut lines = vec![format!(
+        "The request was not sent: it needs about {} tokens, but the context window of {} has {}. This takes the room:",
+        exceeded.prompt_tokens.unwrap_or_default(),
+        coder.model.name,
+        coder.model.context_window
+    )];
+    let mut parts: Vec<_> = exceeded.parts.iter().collect();
+    parts.sort_by_key(|(_, tokens)| std::cmp::Reverse(*tokens));
+    lines.extend(
+        parts
+            .iter()
+            .map(|(what, tokens)| format!("- {what}: about {tokens} tokens")),
     );
+    lines.push("The last message was not added to the chat history.".to_string());
+    lines.extend(advice(coder));
+    lines.join("\n")
+}
+
+/// What the user can do about a request that is too large.
+fn advice(coder: &Coder) -> Vec<String> {
+    let mut lines = vec!["To reduce the context:".to_string()];
     // In ACP mode the editor has no slash commands; a new session starts over.
     let editor = coder.observer.is_some();
     if editor {
@@ -85,7 +113,7 @@ fn context_window_message(exceeded: &ContextWindowExceeded, coder: &Coder) -> St
         "The context window can be configured in {} or via --model-metadata-file.",
         model_info::METADATA_FILE
     ));
-    lines.join("\n")
+    lines
 }
 
 fn with_api_key_hint(error: anyhow::Error, model: &str, api_key_configured: bool) -> anyhow::Error {

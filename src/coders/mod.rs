@@ -19,7 +19,7 @@ use crate::context::{
     self, DEFAULT_COMPACTION_THRESHOLD, DEFAULT_OFFLOAD_TOKENS, OffloadStore, PREVIEW_TOKENS,
     READ_TOOL, evict_stale_tool_context, offload_reference,
 };
-use crate::llm::models::ModelSettings;
+use crate::llm::models::{ModelSettings, WindowCheck, WindowSource, context_window};
 use crate::llm::usage::{Metered, UsageMeter};
 use crate::llm::{
     ChatMessage, ContextWindowExceeded, LlmBackend, LlmResponse, ToolCallRequest, ToolSpec,
@@ -66,6 +66,9 @@ const MAX_TOOL_RESULT_SHRINKS: usize = 3;
 const MAX_CONTINUATIONS: usize = 5;
 const CONTINUE_INSTRUCTION: &str = "Your previous reply was cut off because it hit the output token limit. Continue exactly where it stopped, even in the middle of a line or code block. Do not repeat any text, do not restart a code block or edit block, and do not add any preamble.";
 
+/// How many files are named when a request is too large, the largest first.
+const LISTED_FILES: usize = 5;
+
 /// How many agents work at the same time when `--parallel-agents` is not given.
 pub const DEFAULT_PARALLEL_AGENTS: usize = 4;
 
@@ -81,6 +84,18 @@ fn join_continuation(text: &mut String, continuation: &str) {
         .find(|&len| len >= 16 && text.ends_with(&continuation[..len]))
         .unwrap_or(0);
     text.push_str(&continuation[overlap..]);
+}
+
+/// How full the context window is, as shown to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextFill {
+    pub used: usize,
+    /// Size of the context window; 0: not known.
+    pub size: usize,
+    /// The server has not yet reported the tokens of any request.
+    pub used_estimated: bool,
+    /// Neither the server nor any metadata names the size.
+    pub size_guessed: bool,
 }
 
 /// Estimated tokens of a request's messages, including tool calls.
@@ -185,9 +200,8 @@ pub trait CoderObserver: Send + Sync {
     fn tool_result(&self, _call: &ToolCallRequest, _output: &str) {}
     /// An edit is about to be written to `path` (`old` is `None` for a new file).
     fn file_edit(&self, _path: &Path, _old: Option<&str>, _new: &str) {}
-    /// A request was answered: `used` tokens of the context window `size` (0:
-    /// not known) are taken.
-    fn context(&self, _used: usize, _size: usize) {}
+    /// A request was answered, or more is known about the context window.
+    fn context(&self, _context: ContextFill) {}
     /// The steps of the task have changed; empty when there are none any more.
     fn todos(&self, _todos: &[Todo]) {}
     /// Tells which agent begins to work, as a thought that names it.
@@ -259,6 +273,12 @@ pub struct Coder {
     pub tool_offload_tokens: usize,
     /// Real tokens per estimated token, calibrated from provider usage.
     pub token_ratio: f64,
+    /// Whether [`Self::token_ratio`] comes from numbers of the server.
+    pub calibrated: bool,
+    /// The model of the last answer, which its server has loaded.
+    answered_by: Option<String>,
+    /// The server was just asked for the context window, before this answer.
+    window_asked: bool,
     /// Parsed files and the last rendered repository map.
     pub repo_map_cache: std::sync::Mutex<RepoMapCache>,
     /// Receives streamed text, tool calls and edits; `None` prints to stdout.
@@ -397,6 +417,9 @@ impl Coder {
             compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
             tool_offload_tokens: DEFAULT_OFFLOAD_TOKENS,
             token_ratio: 1.0,
+            calibrated: false,
+            answered_by: None,
+            window_asked: false,
             repo_map_cache: std::sync::Mutex::new(RepoMapCache::default()),
             observer: None,
             lsp: None,
@@ -789,6 +812,8 @@ impl Coder {
         self.skip_rag_context = false;
         self.request = user_text.to_string();
         self.round = Round::default();
+        self.check_window().await;
+        self.window_asked = false;
         let mut turn_start = self.messages.len();
         self.messages.push(ChatMessage::new("user", user_text));
         self.search_turn(user_text).await;
@@ -1023,40 +1048,150 @@ impl Coder {
         Ok(response)
     }
 
+    /// Asks the server for the context window as long as it has not answered,
+    /// and once more after the first answer of a model. The question at the
+    /// start fails easily: a server that computes or loads a model is slow.
+    async fn check_window(&mut self) {
+        let used = self.answered_by.as_ref() == Some(&self.model.name);
+        let ask = match self.model.window_check {
+            WindowCheck::Open => !self.window_asked,
+            WindowCheck::BeforeUse => used,
+            WindowCheck::Done => false,
+        };
+        if !ask {
+            return;
+        }
+        self.window_asked = true;
+        let before = self.context_fill();
+        let served = self.backend.context_window(&self.model.name).await;
+        self.model.adopt_window(served, used);
+        if let Some(observer) = &self.observer
+            && self.context_used > 0
+            && self.context_fill() != before
+        {
+            observer.context(self.context_fill());
+        }
+    }
+
     /// Completes the current chat so that it fits the context window. Before
     /// sending, a request that is estimated to be too large is made smaller
-    /// with the cheap steps of [`Self::shrink_request`]. When the server still
-    /// rejects it, the reported context size is adopted and the request shrunk
-    /// further (now also by removing files of earlier turns) and retried. If
-    /// nothing is left to remove, the current turn is dropped and the error
-    /// returned.
+    /// with [`Self::shrink_request`]; one that still does not fit is not sent.
+    /// When the server rejects it, the reported context size is adopted and the
+    /// request shrunk further and retried. If nothing is left to remove, the
+    /// current turn is dropped and the error returned.
+    ///
+    /// A guessed window refuses nothing and removes no files: the real one may
+    /// be much larger, so that the server has to decide.
     async fn complete_fitting(
         &mut self,
         turn_start: &mut usize,
         compacted: &mut bool,
     ) -> Result<LlmResponse> {
+        let guess = self.model.window_source == WindowSource::Guess;
         while self.model.context_window > 0 && self.request_tokens() > self.request_limit() {
-            if !self.shrink_request(turn_start, compacted, false).await {
+            if !self.shrink_request(turn_start, compacted, !guess).await {
                 break;
             }
         }
+        let tokens = self.request_tokens();
+        if self.model.context_window > 0 && tokens > self.model.context_window {
+            if !guess {
+                let error = self.too_large(tokens, self.request_parts(*turn_start));
+                self.messages.truncate(*turn_start);
+                return Err(error);
+            }
+            self.notices.push(format!(
+                "The request has about {tokens} tokens. The server did not say how large the context window of {} is, so persuader assumes {} tokens and sent it anyway. You can enter the size in the model library or in {}.",
+                self.model.name,
+                self.model.context_window,
+                crate::llm::model_info::METADATA_FILE
+            ));
+        }
         loop {
-            let error = match self.complete(self.format_messages()).await {
+            let mut error = match self.complete(self.format_messages()).await {
                 Ok(response) => return Ok(response),
                 Err(error) => error,
             };
             let Some(exceeded) = error.downcast_ref::<ContextWindowExceeded>() else {
                 return Err(error);
             };
-            if let Some(size) = exceeded.context_size.filter(|size| *size > 0) {
-                self.model.context_window = size;
-            }
+            self.adopt_rejection(exceeded);
             if self.shrink_request(turn_start, compacted, true).await {
                 continue;
+            }
+            let parts = self.request_parts(*turn_start);
+            if let Some(exceeded) = error.downcast_mut::<ContextWindowExceeded>()
+                && !exceeded.parts.is_empty()
+            {
+                exceeded.parts.extend(parts);
             }
             self.messages.truncate(*turn_start);
             return Err(error);
         }
+    }
+
+    /// Takes over the context size with which the server refused a request.
+    fn adopt_rejection(&mut self, exceeded: &ContextWindowExceeded) {
+        let size = exceeded.context_size.filter(|size| *size > 0);
+        // With parts the request was not sent, and the size is our own.
+        if let Some(size) = size.filter(|_| exceeded.parts.is_empty()) {
+            self.model.limit_window(size);
+        }
+    }
+
+    /// The error for a request that is not sent, because it cannot fit.
+    fn too_large(&self, tokens: usize, parts: Vec<(String, usize)>) -> anyhow::Error {
+        anyhow::Error::new(ContextWindowExceeded {
+            prompt_tokens: Some(tokens),
+            context_size: Some(self.model.context_window),
+            parts,
+        })
+    }
+
+    /// What takes how many (estimated) tokens of the next request.
+    fn request_parts(&self, turn_start: usize) -> Vec<(String, usize)> {
+        let tokens = |text: &str| self.real_tokens(estimate_tokens(text));
+        let (earlier, turn) = self.messages.split_at(turn_start.min(self.messages.len()));
+        let mut files: Vec<(String, usize)> = self
+            .files
+            .iter()
+            .filter_map(|file| {
+                let content = fs::read_to_string(file).ok()?;
+                let name = model_path(file.strip_prefix(&self.root).unwrap_or(file));
+                Some((name, tokens(&content)))
+            })
+            .collect();
+        files.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+        let mut parts: Vec<(String, usize)> = Vec::new();
+        let rest: usize = files.iter().skip(LISTED_FILES).map(|(_, size)| size).sum();
+        let more = files.len().saturating_sub(LISTED_FILES);
+        for (name, size) in files.into_iter().take(LISTED_FILES) {
+            parts.push((format!("File {name}"), size));
+        }
+        parts.extend([
+            (format!("{more} more file(s)"), rest),
+            ("Repository map".into(), tokens(&self.repo_map_text())),
+            ("Document excerpts".into(), tokens(self.rag_excerpts())),
+            (
+                "Earlier chat".into(),
+                self.real_tokens(messages_tokens(earlier)),
+            ),
+            (
+                "Your message and what followed".into(),
+                self.real_tokens(messages_tokens(turn)),
+            ),
+            (
+                "Tool definitions".into(),
+                self.real_tokens(self.tool_tokens()),
+            ),
+        ]);
+        let known: usize = parts.iter().map(|(_, size)| size).sum();
+        parts.push((
+            "System prompt and instructions".into(),
+            self.request_tokens().saturating_sub(known),
+        ));
+        parts.retain(|(_, size)| *size > 0);
+        parts
     }
 
     /// Estimated provider tokens of the next request: messages plus tool
@@ -1072,6 +1207,16 @@ impl Coder {
     /// files can come and go.
     pub fn update_context_used(&mut self) {
         self.context_used = self.request_tokens();
+    }
+
+    /// How full the context window is, and how sure that is.
+    pub fn context_fill(&self) -> ContextFill {
+        ContextFill {
+            used: self.context_used,
+            size: self.model.context_window,
+            used_estimated: !self.calibrated,
+            size_guessed: self.model.window_source == WindowSource::Guess,
+        }
     }
 
     /// The backend for all requests, so that each is counted.
@@ -1251,6 +1396,7 @@ impl Coder {
     fn calibrate(&mut self, real: usize, estimated: usize) {
         if real > 0 && estimated > 0 {
             self.token_ratio = (real as f64 / estimated as f64).clamp(0.5, 4.0);
+            self.calibrated = true;
         }
     }
 
@@ -1374,6 +1520,66 @@ impl Coder {
         }
     }
 
+    /// Offloads the large arguments of all calls, which have run by now.
+    fn offload_finished_calls(&mut self, messages: &mut [ChatMessage]) -> bool {
+        let mut count = 0;
+        for message in messages {
+            match context::offload_arguments(message, &mut self.offload) {
+                Ok(offloaded) => count += offloaded,
+                Err(error) => {
+                    self.notices
+                        .push(format!("Could not offload old tool context: {error:#}"));
+                    break;
+                }
+            }
+        }
+        if count > 0 {
+            self.notices.push(format!(
+                "The context window ({} tokens) is getting full; the text of {count} finished tool call(s) was offloaded to files.",
+                self.model.context_window
+            ));
+        }
+        count > 0
+    }
+
+    /// Makes the tool calls and results of the current answer fit before the
+    /// next request, latest exchange included: what the model wrote with a tool
+    /// has no limit. Fails when the request would still be too large.
+    fn fit_tool_context(&mut self, messages: &mut [ChatMessage], spec_tokens: usize) -> Result<()> {
+        let size = |coder: &Self, messages: &[ChatMessage]| {
+            coder.real_tokens(messages_tokens(messages) + spec_tokens)
+        };
+        if self.model.context_window == 0 || size(self, messages) <= self.request_limit() {
+            return Ok(());
+        }
+        self.offload_finished_calls(messages);
+        let tokens = size(self, messages);
+        if tokens > self.request_limit() {
+            let exceeded = ContextWindowExceeded {
+                prompt_tokens: Some(tokens),
+                context_size: None,
+                parts: Vec::new(),
+            };
+            if shrink_tool_results(messages, spec_tokens, &exceeded, self.model.context_window) {
+                self.notices.push(format!(
+                    "The tool results did not fit the context window ({} tokens); they were truncated.",
+                    self.model.context_window
+                ));
+            }
+        }
+        let tokens = size(self, messages);
+        if tokens <= self.model.context_window || self.model.window_source == WindowSource::Guess {
+            return Ok(());
+        }
+        let first = messages
+            .iter()
+            .position(|message| !message.tool_calls.is_empty())
+            .unwrap_or(messages.len());
+        let own = self.real_tokens(messages_tokens(&messages[first..]));
+        let part = "Tool calls and results of this answer".to_string();
+        Err(self.too_large(tokens, vec![(part, own)]))
+    }
+
     async fn complete(&mut self, messages: Vec<ChatMessage>) -> Result<LlmResponse> {
         let result = self.complete_with_tools(messages).await;
         self.commit_tool_edits().await;
@@ -1398,6 +1604,9 @@ impl Coder {
             } else {
                 &[]
             };
+            if messages.iter().any(|it| !it.tool_calls.is_empty()) {
+                self.fit_tool_context(&mut messages, tool_specs_tokens(tools))?;
+            }
             if tools.is_empty()
                 && messages
                     .iter()
@@ -1461,14 +1670,18 @@ impl Coder {
                     else {
                         return Err(error);
                     };
-                    if let Some(size) = exceeded.context_size.filter(|size| *size > 0) {
-                        self.model.context_window = size;
-                    }
+                    self.adopt_rejection(&exceeded);
                     if let Some(prompt) = exceeded.prompt_tokens {
                         self.calibrate(
                             prompt,
                             messages_tokens(&messages) + tool_specs_tokens(tools),
                         );
+                    }
+                    if shrinks < MAX_TOOL_RESULT_SHRINKS
+                        && self.offload_finished_calls(&mut messages)
+                    {
+                        shrinks += 1;
+                        continue;
                     }
                     if shrinks < MAX_TOOL_RESULT_SHRINKS
                         && shrink_tool_results(
@@ -1488,6 +1701,7 @@ impl Coder {
                     return Err(error);
                 }
             };
+            self.answered_by = Some(self.model.name.clone());
             self.last_prompt_tokens = response.tokens.input;
             self.last_completion_tokens = response.tokens.output;
             self.calibrate(
@@ -1501,7 +1715,7 @@ impl Coder {
                 self.real_tokens(sent + estimate_tokens(&response.text))
             };
             if let Some(observer) = &self.observer {
-                observer.context(self.context_used, self.model.context_window);
+                observer.context(self.context_fill());
             }
             if response.tool_calls.is_empty() {
                 let (text, calls) = extract_text_tool_calls(&response.text, tools);
@@ -2126,10 +2340,12 @@ impl Coder {
     /// Summarizes older chat history once the request would cross the
     /// compaction threshold (or `max_chat_history_tokens`).
     pub async fn summarize_history(&mut self) -> Result<()> {
-        let history = self.history_tokens();
-        if history == 0 {
+        if self.messages.is_empty() {
             return Ok(());
         }
+        // A window that is only guessed would cost the history for nothing.
+        self.check_window().await;
+        let history = self.history_tokens();
         let fixed =
             messages_tokens(&self.format_messages()).saturating_sub(history) + self.tool_tokens();
         let limit = if self.model.context_window == 0 {
@@ -2163,12 +2379,16 @@ impl Coder {
     }
 
     pub async fn implement_architect_plan(&mut self, plan: &str) -> Result<String> {
-        let previous_name =
-            std::mem::replace(&mut self.model.name, self.model.editor_model.clone());
-        let previous_format = std::mem::replace(
-            &mut self.model.edit_format,
-            self.model.editor_edit_format.clone(),
-        );
+        let mut previous = self.model.clone();
+        self.model.edit_format = self.model.editor_edit_format.clone();
+        let same = self.model.editor_model == self.model.name;
+        if !same {
+            // Another model has another window; `send` asks its server.
+            self.model.name = self.model.editor_model.clone();
+            (self.model.context_window, self.model.window_source) =
+                context_window(&self.model.name);
+            self.model.window_check = WindowCheck::Open;
+        }
         let previous_mode = std::mem::replace(&mut self.chat_mode, "code".to_string());
         let plan_commands = std::mem::take(&mut self.pending_shell_commands);
         let result = self
@@ -2177,8 +2397,13 @@ impl Coder {
         if self.pending_shell_commands.is_empty() {
             self.pending_shell_commands = plan_commands;
         }
-        self.model.name = previous_name;
-        self.model.edit_format = previous_format;
+        if same {
+            // What was learned about the window stays.
+            previous.context_window = self.model.context_window;
+            previous.window_source = self.model.window_source;
+            previous.window_check = self.model.window_check;
+        }
+        self.model = previous;
         self.chat_mode = previous_mode;
         result
     }

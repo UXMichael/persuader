@@ -108,7 +108,8 @@ src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats e
                       session for `/undo` and ACP); Coder tests in tests.rs
 src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
                       errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
-                      metadata download/cache + server context probing (model_info.rs);
+                      metadata download/cache + server context probing (model_info.rs): a guessed window
+                      (`WindowSource::Guess`) never refuses a request, `Coder::check_window` asks again;
                       usage.rs: tokens and costs per answer and session, log of all requests
                       (`usage/` in the state dir); send requests only through `Coder::metered`
                       connection.rs: startup check that the LLM is reachable

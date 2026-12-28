@@ -536,10 +536,9 @@ impl Member {
             coder.model = caller.model;
         }
         let probe = probe.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(llm) = probe
-            && let Some(size) = crate::llm::served_context_window(&coder.model.name, &llm).await
-        {
-            coder.model.context_window = size;
+        if let Some(llm) = probe {
+            let served = crate::llm::served_context_window(&coder.model.name, &llm).await;
+            coder.model.adopt_window(served, false);
         }
         Ok(())
     }
@@ -1042,10 +1041,9 @@ async fn agent_model(
         ),
         None => default_settings.clone(),
     };
-    if defaults.probe_context_window
-        && let Some(size) = crate::llm::served_context_window(&settings.name, &config).await
-    {
-        settings.context_window = size;
+    if defaults.probe_context_window {
+        let served = crate::llm::served_context_window(&settings.name, &config).await;
+        settings.adopt_window(served, false);
     }
     (settings, config)
 }

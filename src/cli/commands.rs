@@ -413,10 +413,11 @@ pub fn run_command(
             io.tool_output("Cleared the chat history and removed all files.");
         }
         "tokens" => io.tool_output(&format!(
-            "Estimated context: {} of {} tokens (files and repository map {}, chat history {}, tool definitions {}); last request usage: {} prompt + {} completion tokens; session: {}{}",
+            "Estimated context: {} of {}{} tokens (files and repository map {}, chat history {}, tool definitions {}); last request usage: {} prompt + {} completion tokens; session: {}{}",
             crate::utils::estimate_tokens(&coder.context_text())
                 + coder.history_tokens()
                 + coder.tool_tokens(),
+            if coder.context_fill().size_guessed { "assumed " } else { "" },
             coder.model.context_window,
             crate::utils::estimate_tokens(&coder.context_text()),
             coder.history_tokens(),

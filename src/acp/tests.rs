@@ -1663,6 +1663,7 @@ async fn with_session(factory: &TestSessions, root: &Path) -> String {
             assert_eq!((&context[0]["used"], &context[1]["used"]), (&json!(5100), &json!(6200)));
             assert!(context[0]["size"].as_u64().unwrap() > 100_000);
             assert_eq!(context[1]["cost"]["currency"], "USD");
+            assert_eq!(context[0]["_meta"]["persuader"]["usedEstimated"], false);
             let usage = &turn.updates_of("session_info_update").last().unwrap()["_meta"]["persuader"]["usage"];
             assert_eq!(usage["answer"]["promptTokens"], 11_000);
             assert_eq!(usage["answer"]["completionTokens"], 300);

@@ -36,7 +36,8 @@ use cli::shell::{add_output_to_chat, run_shell_command};
 use coders::Coder;
 use context::memory::{MemoryStore, PROJECT_INSTRUCTION_FILES};
 use context::skills::{SkillStore, project_dirs};
-use llm::models::ModelSettings;
+use llm::model_info::ServedWindow;
+use llm::models::{ModelSettings, WindowSource};
 use llm::{ChatMessage, ProviderBackend, claude_cli, connection, model_info};
 use mcp::project::ProjectMcp;
 use prompts::RUN_OUTPUT;
@@ -513,12 +514,10 @@ async fn run() -> Result<()> {
         })
     };
     let provider_context = match &connection {
-        Some(Err(_)) => None,
+        Some(Err(_)) => ServedWindow::Unreachable(None),
         _ => llm::served_context_window(&settings.name, &llm_config).await,
     };
-    if let Some(size) = provider_context {
-        settings.context_window = size;
-    }
+    settings.adopt_window(provider_context, false);
     if args.acp {
         // stdout carries the protocol; everything else goes to stderr, which
         // editors show in their agent logs.
@@ -569,15 +568,14 @@ async fn run() -> Result<()> {
         }
     }
     if args.verbose {
-        match provider_context {
-            Some(size) => io.tool_output(&format!(
-                "Context window reported by the model provider: {size} tokens"
-            )),
-            None => io.tool_output(&format!(
-                "Context window from model metadata: {} tokens",
-                settings.context_window
-            )),
-        }
+        let size = settings.context_window;
+        io.tool_output(&match settings.window_source {
+            WindowSource::Server => {
+                format!("Context window reported by the model provider: {size} tokens")
+            }
+            WindowSource::Known => format!("Context window from model metadata: {size} tokens"),
+            WindowSource::Guess => format!("Context window not known, assumed: {size} tokens"),
+        });
     }
     let mut coder = Coder::new(
         root.clone(),

@@ -10,10 +10,11 @@ use futures::{Stream, StreamExt};
 use liter_llm::types::{
     AssistantContent, AssistantMessage, ChatCompletionChunk, ChatCompletionRequest,
     ChatCompletionResponse, ChatCompletionTool, ChatStreamAccumulator, FinishReason, FunctionCall,
-    FunctionDefinition, InvalidToolArguments, Message, StreamChoice, SystemMessage, ToolCall,
-    ToolChoice, ToolChoiceMode, ToolMessage, ToolType, UserContent, UserMessage,
+    FunctionDefinition, InvalidToolArguments, Message, StreamChoice, StreamOptions, SystemMessage,
+    ToolCall, ToolChoice, ToolChoiceMode, ToolMessage, ToolType, UserContent, UserMessage,
 };
 use liter_llm::{DefaultClient, LiterLlmError, LlmClient, LlmConfig};
+use model_info::ServedWindow;
 use persuader_models::library::Library;
 use persuader_models::price::{Price, Tokens};
 #[cfg(test)]
@@ -161,6 +162,9 @@ pub struct ContextWindowExceeded {
     pub prompt_tokens: Option<usize>,
     /// Context size of the model/server, when the provider reported it.
     pub context_size: Option<usize>,
+    /// What takes how many tokens (estimated), when persuader itself found the
+    /// request too large and did not send it.
+    pub parts: Vec<(String, usize)>,
 }
 
 impl std::fmt::Display for ContextWindowExceeded {
@@ -194,6 +198,8 @@ const CONTEXT_ERROR_MARKERS: &[&str] = &[
     "prompt is too long",
     "input is too long",
     "reduce the length of the messages",
+    // FastFlowLM, which runs the FLM models of Lemonade
+    "max length reached",
 ];
 
 fn capture_number(text: &str, pattern: &str) -> Option<usize> {
@@ -228,6 +234,7 @@ fn context_window_details(lower: &str) -> ContextWindowExceeded {
     ContextWindowExceeded {
         prompt_tokens,
         context_size,
+        parts: Vec::new(),
     }
 }
 
@@ -680,6 +687,11 @@ pub trait LlmBackend: Send + Sync {
         stream: bool,
         on_chunk: Option<Box<dyn FnMut(String) + Send>>,
     ) -> Result<LlmResponse>;
+
+    /// Asks the server of `model` for its context window.
+    async fn context_window(&self, _model: &str) -> ServedWindow {
+        ServedWindow::NotReported
+    }
 }
 
 /// Sends requests through liter-llm, configured by its own [`LlmConfig`]
@@ -700,10 +712,19 @@ impl LiterBackend {
         model: &str,
         messages: &[ChatMessage],
         tools: &[ToolSpec],
+        stream: bool,
     ) -> ChatCompletionRequest {
         let mut request = build_request(model, messages, tools);
         request.temperature = self.config.temperature;
         request.max_tokens = self.config.max_tokens;
+        // liter-llm asks only OpenAI, Azure and custom servers for the tokens of
+        // a streamed answer. Without them the size of a request stays a guess.
+        let hint = self.config.model_hint.as_deref().unwrap_or(model);
+        if stream && reports_usage_on_request(hint) {
+            request.stream_options = Some(StreamOptions {
+                include_usage: Some(true),
+            });
+        }
         request
     }
 }
@@ -726,7 +747,7 @@ impl LlmBackend for LiterBackend {
         let hint = self.config.model_hint.as_deref().unwrap_or(model);
         let client = DefaultClient::new(builder.build(), Some(hint))
             .context("could not initialize LLM client")?;
-        let request = self.request(model, messages, tools);
+        let request = self.request(model, messages, tools, stream);
         let response = if stream {
             let chunks = client
                 .chat_stream(request)
@@ -743,6 +764,16 @@ impl LlmBackend for LiterBackend {
         };
         Ok(convert_response(response))
     }
+}
+
+/// Servers that are known to accept `stream_options`; others may refuse it.
+fn reports_usage_on_request(model: &str) -> bool {
+    model.split_once('/').is_some_and(|(provider, _)| {
+        matches!(
+            provider,
+            "lemonade" | "lmstudio" | "llamacpp" | "vllm" | "hosted_vllm"
+        )
+    })
 }
 
 /// Picks the backend by the model's provider: the Claude Code CLI for `claude-cli` models
@@ -788,6 +819,10 @@ impl LlmBackend for ProviderBackend {
             Ok(response)
         }
     }
+
+    async fn context_window(&self, model: &str) -> ServedWindow {
+        served_context_window(model, &self.liter.config).await
+    }
 }
 
 /// The price of `model`, if the model library or the metadata know it.
@@ -819,18 +854,21 @@ fn known_provider(model: &str) -> bool {
 
 /// The context window the server of `model` reports, see
 /// [`model_info::query_provider_context_window`].
-pub async fn served_context_window(model: &str, base: &LlmConfig) -> Option<usize> {
+pub async fn served_context_window(model: &str, base: &LlmConfig) -> ServedWindow {
     if claude_cli::is_claude_cli(model) {
         // The Claude Code CLI is no HTTP server to ask; model metadata applies.
-        return None;
+        return ServedWindow::NotReported;
     }
-    let (model, config) = route(model, base).ok()?;
-    model_info::query_provider_context_window(
-        &model,
-        config.base_url.as_deref(),
-        config.api_key.as_deref(),
-    )
-    .await
+    let Ok((model, config)) = route(model, base) else {
+        return ServedWindow::NotReported;
+    };
+    let url = config.base_url.as_deref();
+    let served =
+        model_info::query_provider_context_window(&model, url, config.api_key.as_deref()).await;
+    match persuader_config::state_dir() {
+        Some(dir) => model_info::with_memory(served, &model, url, &dir),
+        None => served,
+    }
 }
 
 #[cfg(test)]
@@ -843,6 +881,8 @@ pub struct MockBackend {
     pub error: Mutex<Option<String>>,
     /// Provider error returned (once) for the request with the given index.
     pub error_at: Mutex<Option<(usize, String)>>,
+    /// What the server says about its context window, one per question.
+    pub windows: Mutex<VecDeque<ServedWindow>>,
 }
 
 #[cfg(test)]
@@ -921,6 +961,11 @@ impl LlmBackend for MockBackend {
         }
         Ok(response)
     }
+
+    async fn context_window(&self, _model: &str) -> ServedWindow {
+        let mut windows = self.windows.lock().unwrap();
+        windows.pop_front().unwrap_or(ServedWindow::NotReported)
+    }
 }
 
 #[cfg(test)]
@@ -937,6 +982,10 @@ impl<T: LlmBackend> LlmBackend for std::sync::Arc<T> {
         self.as_ref()
             .send(model, messages, tools, stream, on_chunk)
             .await
+    }
+
+    async fn context_window(&self, model: &str) -> ServedWindow {
+        self.as_ref().context_window(model).await
     }
 }
 
@@ -1286,11 +1335,12 @@ mod tests {
             max_tokens: Some(512),
             ..Default::default()
         });
-        let request = backend.request("openai/gpt-4o", &[], &[]);
+        let request = backend.request("openai/gpt-4o", &[], &[], true);
         assert_eq!(request.temperature, Some(0.2));
         assert_eq!(request.max_tokens, Some(512));
 
-        let request = LiterBackend::new(LlmConfig::default()).request("openai/gpt-4o", &[], &[]);
+        let request =
+            LiterBackend::new(LlmConfig::default()).request("openai/gpt-4o", &[], &[], true);
         assert_eq!(request.temperature, None);
         assert_eq!(request.max_tokens, None);
     }
@@ -1358,5 +1408,32 @@ mod tests {
         let error = error.downcast_ref::<ContextWindowExceeded>().unwrap();
         assert_eq!(error.prompt_tokens, Some(94_066));
         assert_eq!(error.context_size, Some(65_536));
+    }
+
+    #[test]
+    fn local_servers_are_asked_for_the_tokens_of_streams() {
+        let backend = LiterBackend::new(LlmConfig::default());
+        let asked = |model: &str, stream| {
+            let request = backend.request(model, &[], &[], stream);
+            request.stream_options.and_then(|it| it.include_usage)
+        };
+        assert_eq!(asked("lemonade/qwen", true), Some(true));
+        assert_eq!(asked("lemonade/qwen", false), None);
+        assert_eq!(asked("mistral/large", true), None);
+    }
+
+    #[tokio::test]
+    async fn reads_the_tokens_lemonade_reports_at_the_end_of_a_stream() {
+        let chunks = [
+            serde_json::json!({"id": "a", "object": "chat.completion.chunk", "created": 1, "model": "m",
+                "choices": [{"index": 0, "delta": {"content": "OK"}, "finish_reason": "stop"}], "usage": null}),
+            serde_json::json!({"id": "a", "object": "chat.completion.chunk", "created": 1, "model": "m",
+                "choices": [], "usage": {"prompt_tokens": 29, "completion_tokens": 18, "total_tokens": 47,
+                "prompt_tokens_details": {"cached_tokens": 0}, "max_kv_token_capacity": 131072}}),
+        ];
+        let chunks = chunks.map(|chunk| serde_json::from_value(chunk).unwrap());
+        let stream = futures::stream::iter(chunks.into_iter().map(Ok));
+        let response = convert_response(collect_stream(stream, &mut None).await.unwrap());
+        assert_eq!((response.tokens.input, response.tokens.output), (29, 18));
     }
 }

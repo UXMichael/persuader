@@ -250,21 +250,29 @@ pub fn evict_stale_tool_context(
             message.content = offload_reference(&id, &message.content, STALE_PREVIEW_TOKENS);
             evicted += 1;
         }
-        for call in &mut message.tool_calls {
-            if estimate_tokens(&call.arguments) <= STALE_TOKENS {
-                continue;
-            }
-            let id = store.save("args", &call.arguments)?;
-            // Keep the arguments valid JSON for providers that parse them.
-            call.arguments = serde_json::json!({
-                "offloaded_arguments": id,
-                "preview": preview(&call.arguments, STALE_PREVIEW_TOKENS / 2),
-            })
-            .to_string();
-            evicted += 1;
-        }
+        evicted += offload_arguments(message, store)?;
     }
     Ok(evicted)
+}
+
+/// Offloads the large arguments of the calls in `message`, which must have run:
+/// the text of a written file is of no more use then, it can be read again.
+pub fn offload_arguments(message: &mut ChatMessage, store: &mut OffloadStore) -> Result<usize> {
+    let mut offloaded = 0;
+    for call in &mut message.tool_calls {
+        if estimate_tokens(&call.arguments) <= STALE_TOKENS {
+            continue;
+        }
+        let id = store.save("args", &call.arguments)?;
+        // Keep the arguments valid JSON for providers that parse them.
+        call.arguments = serde_json::json!({
+            "offloaded_arguments": id,
+            "preview": preview(&call.arguments, STALE_PREVIEW_TOKENS / 2),
+        })
+        .to_string();
+        offloaded += 1;
+    }
+    Ok(offloaded)
 }
 
 #[cfg(test)]
