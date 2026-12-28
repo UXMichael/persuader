@@ -5,7 +5,7 @@ default-members = [".", "crates/persuader-boards", "crates/persuader-config", "c
 
 [package]
 name = "Persuader"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -38,7 +38,7 @@ open = "5"
 persuader-boards = { path = "crates/persuader-boards" }
 # Signs in to persuader-servers and sends their requests. Pinned, so that an update is a decision; the server
 # includes this repository as a submodule, so the crate must not depend on one from here.
-persuader-client = { git = "https://github.com/UXMichael/persuader-server", rev = "09f0c4a425b3dd6e65eddc104a6326efab7d47a0" }
+persuader-client = { git = "https://github.com/UXMichael/persuader-server", rev = "18fcf5cf2b2c27234a0f7336d19cb06bee8c7184" }
 persuader-config = { path = "crates/persuader-config" }
 persuader-extensions = { path = "crates/persuader-extensions" }
 # Database of the documents (LanceDB); optional, see [features].

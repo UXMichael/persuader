@@ -9,25 +9,25 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::commands::CommandOutput;
 
-fn file() -> Result<PathBuf> {
+pub fn file() -> Result<PathBuf> {
     let state = persuader_config::state_dir().context("could not find the home directory")?;
     Ok(state.join("servers.json"))
 }
 
 /// Commands are not async, but run inside of the runtime: the requests get their own thread.
-fn wait<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+pub fn wait<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
     std::thread::scope(|scope| scope.spawn(work).join())
         .map_err(|_| anyhow!("the request has failed"))?
 }
 
-fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+pub fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(future)
 }
 
-fn known(url: &str) -> Result<Server> {
+pub fn known(url: &str) -> Result<Server> {
     let url = server_url(url)?;
     let servers = Servers::load(&file()?)?;
     let server = servers.find(&url).filter(|server| server.token.is_some());

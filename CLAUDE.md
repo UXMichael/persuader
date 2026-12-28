@@ -178,6 +178,8 @@ src/extensions.rs     what an allowed extension adds to a session (servers, skil
                       prompts are read in main.rs
 src/servers.rs        persuader-servers of the user (`/servers`) and the extensions they offer; the requests, sign-in and
                       tokens are in the crate `persuader-client` of the repository persuader-server (pinned Git dependency)
+src/topics.rs         knowledge areas connected to a topic of a persuader-server (`/docs topics`, `sync`, `upload`);
+                      the sync is `persuader_client::sync`, uploads only on a command of the user
 src/prompts.rs        prompt loading: `prompts!` list of built-ins, user override dirs, examples parser
 src/prompts/          built-in prompt texts (*.txt, compiled in with include_str!); examples/
 src/utils.rs          small helpers (token estimate, fences, paths)

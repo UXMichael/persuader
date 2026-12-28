@@ -14,6 +14,7 @@ mod prompts;
 mod repo;
 mod servers;
 mod team;
+mod topics;
 mod tools;
 mod utils;
 mod workspace;
@@ -339,6 +340,7 @@ fn setup_memory(args: &Args, coder: &mut Coder) {
         if let Some(embedder) = &embedder {
             index = index.with_embedder(embedder.clone());
         }
+        topics::pull_in_background(&index);
         coder.rag = Some(std::sync::Arc::new(index));
         profiles::apply_knowledge(coder);
         coder.rag_context_tokens = args.rag_context_tokens;
