@@ -356,9 +356,15 @@ Lookups try the full name, the name without the provider prefix and the bare mod
 
 If the model provider reports its context window, that value takes precedence over the metadata. With
 `--api-base` (and for `openrouter/` models) persuader asks the server at startup: llama.cpp `/props`
-(`n_ctx`), the OpenAI compatible `/v1/models` list (`context_length`, vLLM `max_model_len`), LM Studio
-`/api/v0/models` (`loaded_context_length`) and Ollama `/api/ps` / `/api/show` (`num_ctx`). `--verbose`
-shows which value is used.
+(`n_ctx`), Lemonade `/v1/health` (`ctx_size` of the loaded model), the OpenAI compatible `/v1/models` list
+(`context_length`, vLLM `max_model_len`), LM Studio `/api/v0/models` (`loaded_context_length`) and Ollama
+`/api/ps` / `/api/show` (`num_ctx`). `--verbose` shows which value is used.
+
+A server that does not answer in time is asked again before the next message; until then the size it last
+reported applies (`context-windows.json` in the state directory). After the first answer of a model
+persuader asks once more, because some servers know the size only when the model is loaded. If nobody names a
+size, persuader assumes one by the name of the model (32,000 tokens for most) and says so: such a guess
+makes requests smaller, but does not refuse any.
 
 The context window bounds the chat history before it is summarized; `/tokens` shows the current value
 and how much of it goes to files, chat history and tool definitions. When the chat crosses
@@ -378,13 +384,16 @@ step is reported:
    titles removed. Names, parameters and types stay, so every tool can still be called. MCP servers
    with many verbose tools (Tableau, IDE servers) often take 20,000 tokens or more otherwise.
 4. The repository map is left out of this request.
-5. Only after the server rejected the request: files added in earlier turns are removed from the
+5. Files added in earlier turns are removed from the
    chat, largest first, until it fits. Files attached to the current message stay. This matters in
    ACP mode, where every prompt can attach files and the editor has no `/drop`.
 
-Steps 1 to 4 already run before sending when the known context window is too small for the estimated
-request (keeping 1/8 of the window for the reply). If nothing is left to remove, persuader reports the
-request and context sizes, keeps the chat without the rejected message and suggests what to reduce.
+The steps already run before sending when the context window is too small for the estimated request
+(keeping 1/8 of the window for the reply); step 5 only when the size of the window is known, else after the
+server rejected the request. Between tool calls the same limit applies: old tool results and the text of
+finished calls, such as written files, are offloaded, then the latest results are truncated. If nothing is
+left to remove, persuader does not send the request. It shows what takes how many tokens, keeps the chat
+without the message and suggests what to reduce.
 
 ## Edit formats
 

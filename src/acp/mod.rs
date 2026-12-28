@@ -75,8 +75,8 @@ use crate::boards::{Request, work_next};
 use crate::cli::args::Args;
 use crate::cli::commands::skill_message;
 use crate::cli::errors::describe_send_error;
-use crate::coders::{Coder, CoderObserver};
-use crate::llm::models::ModelSettings;
+use crate::coders::{Coder, CoderObserver, ContextFill};
+use crate::llm::models::{ModelSettings, WindowSource};
 use crate::llm::usage::{UsageLog, UsageMeter};
 use crate::llm::{ProviderBackend, ToolCallRequest};
 use crate::mcp::project::{Choice, FILE, ProjectMcp, ProjectServer};
@@ -327,9 +327,11 @@ impl SessionFactory for AgentSetup {
         let own = self.library().models.get(&settings.name).cloned();
         let own = own.and_then(|model| usize::try_from(model.context_window?).ok());
         let served = crate::llm::served_context_window(&settings.name, &self.llm_config).await;
-        if let Some(size) = served.or(own) {
+        if let Some(size) = own {
             settings.context_window = size;
+            settings.window_source = WindowSource::Known;
         }
+        settings.adopt_window(served, false);
         coder.model = settings;
     }
 
@@ -416,8 +418,7 @@ impl Session {
 
     fn send_context(&self) {
         if self.coder.context_used > 0 {
-            let size = self.coder.model.context_window;
-            self.updates.context(self.coder.context_used, size);
+            self.updates.context(self.coder.context_fill());
         }
     }
 
@@ -1227,12 +1228,21 @@ impl SessionUpdates {
         self.update(json!({"sessionUpdate": "plan", "entries": entries}));
     }
 
-    fn context(&self, used: usize, size: usize) {
+    fn context(&self, context: ContextFill) {
+        let ContextFill { used, size, .. } = context;
         // The protocol has no way to say that the size is not known.
         if size == 0 {
             return;
         }
-        let mut update = json!({"sessionUpdate": "usage_update", "used": used, "size": size});
+        let mut update = json!({
+            "sessionUpdate": "usage_update",
+            "used": used,
+            "size": size,
+            "_meta": {"persuader": {
+                "usedEstimated": context.used_estimated,
+                "sizeGuessed": context.size_guessed,
+            }},
+        });
         let session = self.usage.session();
         // A sum with gaps would look like the whole.
         if let Some(cost) = session.cost.filter(|_| session.unpriced == 0) {
@@ -1538,8 +1548,8 @@ impl CoderObserver for EditorObserver {
         self.updates.todos(todos);
     }
 
-    fn context(&self, used: usize, size: usize) {
-        self.updates.context(used, size);
+    fn context(&self, context: ContextFill) {
+        self.updates.context(context);
     }
 }
 

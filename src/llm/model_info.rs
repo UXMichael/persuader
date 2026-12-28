@@ -8,6 +8,7 @@ pub use persuader_models::info::ModelInfo;
 use persuader_models::info::{load_litellm_database, token_count};
 use persuader_models::library::Library;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -89,7 +90,9 @@ pub async fn load(
     (info, warnings)
 }
 
-const PROVIDER_TIMEOUT: Duration = Duration::from_secs(3);
+/// A server that computes or loads a model can take seconds to answer.
+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
 const CONTEXT_KEYS: &[&str] = &[
     "loaded_context_length",
@@ -103,8 +106,8 @@ const CONTEXT_KEYS: &[&str] = &[
 fn provider_model_name(model: &str) -> &str {
     match model.split_once('/') {
         Some((
-            "openai" | "ollama" | "ollama_chat" | "lm_studio" | "hosted_vllm" | "openrouter"
-            | "llamacpp" | "llama.cpp",
+            "openai" | "ollama" | "ollama_chat" | "lm_studio" | "lmstudio" | "lemonade"
+            | "hosted_vllm" | "openrouter" | "llamacpp" | "llama.cpp",
             rest,
         )) => rest,
         _ => model,
@@ -179,23 +182,70 @@ pub fn context_from_ollama_show(value: &Value) -> Option<usize> {
         .filter(|size| *size > 0)
 }
 
-async fn fetch_json(request: reqwest::RequestBuilder) -> Option<Value> {
-    let response = request.send().await.ok()?.error_for_status().ok()?;
-    response.json::<Value>().await.ok()
+/// What the server of a model says about its context window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServedWindow {
+    Reported(usize),
+    /// It answered, but names no size, or there is no server to ask.
+    NotReported,
+    /// It did not answer in time; with the size it named some time ago.
+    Unreachable(Option<usize>),
+}
+
+/// `Err` when there was no answer at all, `None` for one that is of no use.
+async fn fetch_json(request: reqwest::RequestBuilder) -> Result<Option<Value>, ()> {
+    let response = request.send().await.map_err(|_| ())?;
+    if !response.status().is_success() {
+        // A busy server or a proxy in front of it; "not found" is an answer.
+        return if response.status().is_server_error() {
+            Err(())
+        } else {
+            Ok(None)
+        };
+    }
+    match response.json::<Value>().await {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_timeout() => Err(()),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Lemonade `GET /v1/health`: the models that are loaded and their options. It
+/// answers at once, while the list of all models can take seconds.
+pub fn context_from_health(value: &Value, model: &str) -> Option<usize> {
+    let loaded = value.get("all_models_loaded")?.as_array()?;
+    let entry = loaded.iter().find(|entry| {
+        let name = entry.get("model_name").and_then(Value::as_str);
+        name.is_some_and(|name| model_matches(name, model))
+    })?;
+    ["/parallel/context_tokens", "/recipe_options/ctx_size"]
+        .iter()
+        // -1 means that the server chooses.
+        .find_map(|path| entry.pointer(path).and_then(token_count))
+        .filter(|size| *size > 0)
 }
 
 /// Asks the model provider for the context window of `model`. Supported are
-/// llama.cpp (`/props`), OpenAI compatible model lists (vLLM, OpenRouter, ...),
-/// LM Studio and Ollama. Returns `None` when the provider does not tell.
+/// llama.cpp (`/props`), Lemonade (`/v1/health`), OpenAI compatible model lists
+/// (vLLM, OpenRouter, ...), LM Studio and Ollama.
 pub async fn query_provider_context_window(
     model: &str,
     api_base: Option<&str>,
     api_key: Option<&str>,
-) -> Option<usize> {
+) -> ServedWindow {
+    query_within(PROVIDER_TIMEOUT, model, api_base, api_key).await
+}
+
+async fn query_within(
+    timeout: Duration,
+    model: &str,
+    api_base: Option<&str>,
+    api_key: Option<&str>,
+) -> ServedWindow {
     let base = match api_base {
         Some(base) => base.trim().trim_end_matches('/').to_string(),
         None if model.starts_with("openrouter/") => OPENROUTER_API_BASE.to_string(),
-        None => return None,
+        None => return ServedWindow::NotReported,
     };
     let root = base
         .strip_suffix("/v1")
@@ -203,47 +253,112 @@ pub async fn query_provider_context_window(
         .trim_end_matches('/')
         .to_string();
     let client = reqwest::Client::builder()
-        .timeout(PROVIDER_TIMEOUT)
-        .build()
-        .ok()?;
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(timeout)
+        .build();
+    let Ok(client) = client else {
+        return ServedWindow::NotReported;
+    };
     let get = |url: String| {
         let request = client.get(url);
-        match api_key {
+        fetch_json(match api_key {
             Some(key) if !key.is_empty() => request.bearer_auth(key),
             _ => request,
-        }
+        })
     };
-    if let Some(size) = fetch_json(get(format!("{root}/props")))
-        .await
-        .as_ref()
-        .and_then(context_from_props)
+    let found = |answer: &Result<Option<Value>, ()>, read: &dyn Fn(&Value) -> Option<usize>| {
+        answer.as_ref().ok()?.as_ref().and_then(read)
+    };
+    let in_list = |value: &Value| context_from_model_list(value, model);
+
+    // At the same time, so that a busy server costs the timeout only once.
+    let (props, health, models) = tokio::join!(
+        get(format!("{root}/props")),
+        get(format!("{base}/health")),
+        get(format!("{base}/models")),
+    );
+    if let Some(size) = found(&props, &context_from_props)
+        .or_else(|| found(&health, &|value| context_from_health(value, model)))
+        .or_else(|| found(&models, &in_list))
     {
-        return Some(size);
+        return ServedWindow::Reported(size);
     }
-    if let Some(size) = fetch_json(get(format!("{base}/models")))
-        .await
-        .and_then(|value| context_from_model_list(&value, model))
-    {
-        return Some(size);
+    // The list every server has; without it the others would not answer either.
+    if models.is_err() {
+        return ServedWindow::Unreachable(None);
     }
     if model.starts_with("openrouter/") {
-        return None;
-    }
-    for url in [format!("{root}/api/v0/models"), format!("{root}/api/ps")] {
-        if let Some(size) = fetch_json(get(url))
-            .await
-            .and_then(|value| context_from_model_list(&value, model))
-        {
-            return Some(size);
-        }
+        return ServedWindow::NotReported;
     }
     let show = client
         .post(format!("{root}/api/show"))
         .json(&serde_json::json!({ "model": provider_model_name(model) }));
-    fetch_json(show)
-        .await
-        .as_ref()
-        .and_then(context_from_ollama_show)
+    let (lm_studio, running, show) = tokio::join!(
+        get(format!("{root}/api/v0/models")),
+        get(format!("{root}/api/ps")),
+        fetch_json(show),
+    );
+    match found(&lm_studio, &in_list)
+        .or_else(|| found(&running, &in_list))
+        .or_else(|| found(&show, &context_from_ollama_show))
+    {
+        Some(size) => ServedWindow::Reported(size),
+        None => ServedWindow::NotReported,
+    }
+}
+
+/// The context windows servers have reported, in the state dir: they still
+/// apply when a server is too busy to say it again.
+const WINDOWS_FILE: &str = "context-windows.json";
+
+/// `base` can hold a password, which must not get into a file.
+fn window_key(model: &str, base: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(base.trim()).ok()?;
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.set_query(None);
+    let url = url.as_str().trim_end_matches('/');
+    Some(format!("{url} {}", provider_model_name(model)))
+}
+
+fn read_windows(dir: &Path) -> BTreeMap<String, usize> {
+    std::fs::read_to_string(dir.join(WINDOWS_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Remembers a reported size in `dir`, and adds the last one to a missing answer.
+pub fn with_memory(
+    served: ServedWindow,
+    model: &str,
+    api_base: Option<&str>,
+    dir: &Path,
+) -> ServedWindow {
+    let Some(key) = api_base.and_then(|base| window_key(model, base)) else {
+        return served;
+    };
+    let mut windows = read_windows(dir);
+    match served {
+        ServedWindow::Reported(size) if windows.get(&key) != Some(&size) => {
+            windows.insert(key, size);
+            // Without the file only the next failure is worse off.
+            if let Err(error) = write_windows(dir, &windows) {
+                eprintln!("Warning: could not remember the context window: {error}");
+            }
+            served
+        }
+        ServedWindow::Unreachable(None) => ServedWindow::Unreachable(windows.get(&key).copied()),
+        _ => served,
+    }
+}
+
+fn write_windows(dir: &Path, windows: &BTreeMap<String, usize>) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    // Several agents run at the same time; none may read half a file.
+    let draft = dir.join(format!("{WINDOWS_FILE}.{}", std::process::id()));
+    std::fs::write(&draft, serde_json::to_string_pretty(windows)?)?;
+    std::fs::rename(&draft, dir.join(WINDOWS_FILE))
 }
 
 #[cfg(test)]
@@ -311,7 +426,7 @@ mod tests {
     async fn providers_are_only_queried_with_a_known_base_url() {
         assert_eq!(
             query_provider_context_window("gpt-4o", None, None).await,
-            None
+            ServedWindow::NotReported
         );
     }
 
@@ -375,5 +490,97 @@ mod tests {
         let paths = default_metadata_files(&cwd, Some(root));
         assert_eq!(paths[paths.len() - 2], root.join(METADATA_FILE));
         assert_eq!(paths[paths.len() - 1], cwd.join(METADATA_FILE));
+    }
+
+    /// A server that answers the paths in `answers` and nothing else; `None` hangs.
+    fn serve(answers: Vec<(&'static str, Option<Value>)>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (mut stream, answers) = (stream.unwrap(), answers.clone());
+                std::thread::spawn(move || {
+                    let mut request = [0; 4096];
+                    let length = stream.read(&mut request).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..length]).into_owned();
+                    let path = request.split_whitespace().nth(1).unwrap_or_default();
+                    let (status, body) = match answers.iter().find(|(known, _)| *known == path) {
+                        Some((_, Some(body))) => ("200 OK", body.to_string()),
+                        Some((_, None)) => {
+                            std::thread::sleep(Duration::from_secs(5));
+                            return;
+                        }
+                        None => ("404 Not Found", String::new()),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        format!("http://{address}/v1")
+    }
+
+    #[tokio::test]
+    async fn lemonade_reports_its_window_even_when_its_model_list_is_slow() {
+        let model = "lemonade/qwen4-dflash2-35b-a3b-FLM";
+        let ask = async |answers| {
+            let base = serve(answers);
+            query_within(Duration::from_millis(500), model, Some(&base), None).await
+        };
+        let loaded = json!({"all_models_loaded": [
+            {"model_name": "other", "recipe_options": {"ctx_size": 1}},
+            {"model_name": "qwen4-dflash2-35b-a3b-FLM", "recipe_options": {"ctx_size": 131072}},
+        ]});
+        let list = json!({"data": [
+            {"id": "qwen4-dflash2-35b-a3b-FLM", "context_length": 131072, "max_context_window": 1048576},
+            {"id": "other"},
+        ]});
+        let reported = ServedWindow::Reported(131_072);
+        let health = |value| ("/v1/health", Some(value));
+        assert_eq!(
+            ask(vec![health(loaded), ("/v1/models", None)]).await,
+            reported
+        );
+        // Not loaded yet: the list says what it will be.
+        let idle = json!({"all_models_loaded": []});
+        assert_eq!(
+            ask(vec![health(idle), ("/v1/models", Some(list))]).await,
+            reported
+        );
+        // Too busy to answer is not the same as having nothing to say.
+        assert_eq!(
+            ask(vec![("/v1/models", None)]).await,
+            ServedWindow::Unreachable(None)
+        );
+        let nothing = json!({"data": [{"id": "a"}, {"id": "b"}]});
+        let answer = ask(vec![("/v1/models", Some(nothing))]).await;
+        assert_eq!(answer, ServedWindow::NotReported);
+    }
+
+    #[test]
+    fn a_reported_window_is_remembered_for_the_next_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = Some("http://me:secret@lab:1/v1/");
+        let ask = |served, model, base| with_memory(served, model, base, temp.path());
+        let failed = ServedWindow::Unreachable(None);
+        assert_eq!(ask(failed, "lemonade/a", base), failed);
+        ask(ServedWindow::Reported(5), "lemonade/a", base);
+        assert_eq!(
+            ask(failed, "lemonade/a", Some("http://lab:1/v1")),
+            ServedWindow::Unreachable(Some(5))
+        );
+        assert_eq!(ask(failed, "lemonade/b", base), failed);
+        assert_eq!(ask(failed, "lemonade/a", Some("http://other/v1")), failed);
+        // The server answered, so that the old size may be wrong.
+        assert_eq!(
+            ask(ServedWindow::NotReported, "lemonade/a", base),
+            ServedWindow::NotReported
+        );
+        let text = std::fs::read_to_string(temp.path().join(WINDOWS_FILE)).unwrap();
+        assert!(!text.contains("secret"));
     }
 }
