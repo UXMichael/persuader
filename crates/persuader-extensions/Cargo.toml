@@ -13,7 +13,7 @@ persuader-config = { path = "../persuader-config" }
 serde = { version = "1", features = ["derive"] }
 # What the user is asked shows the order of the manifest, also where LanceDB is not in the program.
 serde_json = { version = "1", features = ["preserve_order"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [dev-dependencies]
 tempfile = "3"
