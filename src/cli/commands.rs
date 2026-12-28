@@ -83,7 +83,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     command("memory", "[query]", "List or search the memory notes"),
     command("remember", "[--user] <text>", "Save a memory note"),
     command("forget", "<name>", "Delete a memory note"),
-    command("docs", "[add|remove|search]", "List, add, remove or search documents"),
+    command("docs", "[command]", "List, add, remove or search documents, or sync them with a server"),
     terminal("servers", "[login|logout]", "List your persuader-servers, sign in to one or forget it"),
     terminal("brave", "[on|off]", "Run tool calls without confirmation"),
     command("help", "", "List the commands"),
@@ -617,6 +617,17 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
             _ => break,
         }
     }
+    if crate::topics::ACTIONS.contains(&action) {
+        if agent.is_some() {
+            io.tool_warning("Only the documents that all agents share can come from a server.");
+            return;
+        }
+        let options = crate::topics::Options { global, area, rest };
+        if let Err(error) = crate::topics::command(action, &options, rag.shared_index(), io) {
+            io.tool_warning(&crate::utils::visible(&format!("{error:#}")));
+        }
+        return;
+    }
     // The chat's agent may lead a team and have documents of its own.
     let rag = &match agent {
         Some(name) => std::sync::Arc::new(rag.for_agent(name, Areas::none())),
@@ -669,6 +680,7 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
                 "Add documents with /docs add [--global] [--agent <name>] [--area <name>] <file or folder> ({}).",
                 supported_formats()
             ));
+            io.tool_output("/docs topics shows the knowledge of your persuader-servers.");
         }
         "add" => {
             if rest.is_empty() {
@@ -737,7 +749,7 @@ fn docs_command(arguments: &str, coder: &Coder, io: &dyn CommandOutput) {
             io.tool_output(&crate::tools::builtin::rag::format_search(rest, &result));
         }
         other => io.tool_warning(&format!(
-            "Unknown /docs action `{other}`; use /docs, /docs add, /docs remove or /docs search."
+            "Unknown /docs action `{other}`; use /docs, /docs add, /docs remove, /docs search or /docs topics."
         )),
     }
 }

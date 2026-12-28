@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Persuader"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1829,6 +1829,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "data-encoding"
+version = "2.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+
+[[package]]
 name = "datafusion"
 version = "55.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3554,7 +3560,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.17.2",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -6839,11 +6845,12 @@ dependencies = [
 
 [[package]]
 name = "persuader-client"
-version = "0.3.0"
-source = "git+https://github.com/UXMichael/persuader-server?rev=09f0c4a425b3dd6e65eddc104a6326efab7d47a0#09f0c4a425b3dd6e65eddc104a6326efab7d47a0"
+version = "0.5.0"
+source = "git+https://github.com/UXMichael/persuader-server?rev=18fcf5cf2b2c27234a0f7336d19cb06bee8c7184#18fcf5cf2b2c27234a0f7336d19cb06bee8c7184"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "futures-util",
  "httpdate",
  "keyring",
  "p256",
@@ -6855,6 +6862,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "url",
 ]
 
@@ -6908,7 +6916,7 @@ dependencies = [
 [[package]]
 name = "persuader-package"
 version = "0.1.0"
-source = "git+https://github.com/UXMichael/persuader-server?rev=09f0c4a425b3dd6e65eddc104a6326efab7d47a0#09f0c4a425b3dd6e65eddc104a6326efab7d47a0"
+source = "git+https://github.com/UXMichael/persuader-server?rev=18fcf5cf2b2c27234a0f7336d19cb06bee8c7184#18fcf5cf2b2c27234a0f7336d19cb06bee8c7184"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8459,6 +8467,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
 name = "sha1_smol"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9154,6 +9173,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite",
+]
+
+[[package]]
 name = "tokio-util"
 version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9451,6 +9482,22 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.5",
+ "sha1",
+ "thiserror 2.0.24",
+]
 
 [[package]]
 name = "twox-hash"

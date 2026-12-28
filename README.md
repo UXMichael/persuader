@@ -1156,6 +1156,24 @@ with `knowledge`, in an [agent profile](#agent-profiles) or for an agent of a [t
 - persuader says so when an area has no documents, for example because its name is misspelled.
 - Areas keep the search on topic. They do not protect documents: an agent can still read files with its tools.
 
+### Knowledge of a server
+
+An area can have the documents of a topic on a [persuader-server](https://github.com/UXMichael/persuader-server), so
+that everybody works with the same ones. Sign in with `/servers login <address>`, then:
+
+- `/docs topics` shows the topics, `/docs connect [--global] [--area <name>] <topic>` connects one with an area, which
+  has the name of the topic unless you give another.
+- What is new, changed or deleted on the server comes by itself at every start, and with `/docs sync`. That also lists
+  what you changed yourself.
+- Your changes go to the server only with `/docs upload --area <name> <document>`, or `--all` for all of the area, and
+  only when you may edit the topic there. A document that somebody else has changed in the meantime is never
+  overwritten: `/docs keep --area <name> mine|theirs <document>` settles it.
+- `/docs disconnect --area <name>` ends the connection. The documents stay on both sides.
+
+Memory notes, the documents of team agents and areas without a connection are never uploaded. What is connected is in
+`~/.persuader/topics/`, not in the project, so everybody connects for themselves. The desktop app has the same on the
+page "Knowledge".
+
 Settings: `"rag": false` turns the semantic search off, `"rag-context-tokens": 0` keeps the
 search as a tool only.
 
@@ -1191,7 +1209,7 @@ search as a tool only.
 | `/memory [query]`             | List the memory notes, or search them by meaning                    |
 | `/remember [--user] <text>`   | Save a memory note (project, or user with `--user`)                 |
 | `/forget <name>`              | Delete a memory note                                                |
-| `/docs [add\|remove\|search]` | List, add (`--global` for all projects), remove or search documents; `--agent <name>` for those of a team agent, `--area <name>` for a [knowledge area](#knowledge-areas) |
+| `/docs [add\|remove\|search\|topics\|sync\|upload]` | List, add (`--global` for all projects), remove or search documents, or [sync them with a server](#knowledge-of-a-server); `--agent <name>` for those of a team agent, `--area <name>` for a [knowledge area](#knowledge-areas) |
 | `/board [next\|watch]`        | Show the [Kanban board](#kanban-boards) of `--board`; `next` lets the team do the next work item, `watch` all that become ready |
 | `/help`                       | List the commands                                                   |
 | `/exit`, `/quit`              | Leave (Ctrl-C and Ctrl-D also work)                                 |
