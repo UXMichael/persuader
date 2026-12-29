@@ -4,6 +4,7 @@ mod cli;
 mod coders;
 mod context;
 mod extensions;
+mod folders;
 #[cfg(test)]
 mod live_tests;
 mod llm;
@@ -225,10 +226,20 @@ fn setup_lsp(args: &Args, coder: &mut Coder, warn: &dyn Fn(&str)) {
         .map(|repo| repo.root.clone())
         .unwrap_or_else(|| coder.root.clone());
     let timeout = Duration::from_secs(args.lsp_timeout.max(1));
-    let manager = lsp::LspManager::new(&root, specs, timeout);
+    let manager =
+        lsp::LspManager::new(&root, specs, timeout).with_folders(coder.folders.paths());
     if manager.has_servers() {
         coder.lsp = Some(Arc::new(manager));
     }
+}
+
+/// Opens the folders of `--add-dir` and `more` besides the project folder. Before the
+/// language servers, instruction files and the team are set up, which need them.
+fn open_folders(args: &Args, coder: &mut Coder, more: &[PathBuf]) {
+    let paths: Vec<PathBuf> = args.add_dir.iter().chain(more).cloned().collect();
+    let (folders, problems) = folders::Folders::open(&coder.root, &paths, !args.no_git);
+    coder.folders = folders;
+    coder.notices.extend(problems);
 }
 
 /// Applies the settings shared by the terminal REPL and ACP sessions.
@@ -347,11 +358,13 @@ fn setup_memory(args: &Args, coder: &mut Coder) {
         coder.rag_context_tokens = args.rag_context_tokens;
     }
     if args.project_instructions {
-        for name in PROJECT_INSTRUCTION_FILES {
-            let path = root.join(name);
-            if path.is_file() {
-                coder.add_file(&path, true);
-            }
+        let folders = std::iter::once(&root).chain(coder.folders.paths());
+        let files: Vec<PathBuf> = folders
+            .flat_map(|folder| PROJECT_INSTRUCTION_FILES.map(|name| folder.join(name)))
+            .filter(|path| path.is_file())
+            .collect();
+        for file in files {
+            coder.add_file(file, true);
         }
     }
 }
@@ -584,6 +597,7 @@ async fn run() -> Result<()> {
         repo,
     );
     configure_coder(&mut coder, &args);
+    open_folders(&args, &mut coder, &[]);
     setup_profiles(&mut coder, &args)?;
     // Terminal mode only (ACP configures its own coders); the spinner draws on stderr.
     coder.spinner = std::io::stderr().is_terminal();
@@ -671,6 +685,9 @@ async fn run() -> Result<()> {
         io.tool_output(&format!("Git repository: {}", repo.root.display()));
     } else {
         io.tool_warning("Git repository unavailable or disabled; continuing without git.");
+    }
+    for folder in coder.folders.paths() {
+        io.tool_output(&format!("Folder: {}", folder.display()));
     }
     if let Some(mcp) = coder
         .tools

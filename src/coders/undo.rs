@@ -8,7 +8,9 @@
 //! those files but not committed yet. It also works without Git.
 //!
 //! Undoing changes nothing at all unless every file still has the content
-//! persuader wrote and the commit is still the latest one and not pushed.
+//! persuader wrote and the commit is still the latest one and not pushed. A step with
+//! files of several folders ([`crate::folders`]) has a commit in each of their
+//! repositories, and all of them have to be.
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::collections::VecDeque;
@@ -19,6 +21,7 @@ use std::{fs, io};
 use super::Coder;
 use crate::llm::ChatMessage;
 use crate::prompts::UNDONE;
+use crate::repo::GitRepo;
 use crate::utils::model_path;
 
 /// Older steps are forgotten; they hold whole files.
@@ -32,6 +35,7 @@ pub struct FileChange {
 }
 
 struct Commit {
+    repo: GitRepo,
     id: String,
     files: Vec<PathBuf>,
     message: String,
@@ -40,7 +44,8 @@ struct Commit {
 struct Step {
     id: u64,
     files: Vec<FileChange>,
-    commit: Option<Commit>,
+    /// One for each Git repository with files of the step.
+    commits: Vec<Commit>,
 }
 
 /// What a step changed, for the user.
@@ -49,8 +54,8 @@ pub struct Change {
     pub id: u64,
     /// Relative to the root of the chat.
     pub files: Vec<String>,
-    /// Id and message of the commit, if there is one.
-    pub commit: Option<(String, String)>,
+    /// Id and message of each commit: one for every Git repository it changed.
+    pub commits: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -77,7 +82,7 @@ impl UndoLog {
         let joined = log
             .steps
             .iter()
-            .rposition(|step| Some(step.id) == join && step.commit.is_none())
+            .rposition(|step| Some(step.id) == join && step.commits.is_empty())
             .and_then(|index| log.steps.remove(index));
         let id = if let Some(step) = joined {
             for earlier in step.files {
@@ -102,22 +107,23 @@ impl UndoLog {
         log.steps.push_back(Step {
             id,
             files,
-            commit: None,
+            commits: Vec::new(),
         });
         Some(id)
     }
 
     /// Notes that `files` were committed, and the latest step with them, which
     /// becomes the last one.
-    pub fn committed(&self, id: String, files: Vec<PathBuf>, message: &str) {
+    pub fn committed(&self, repo: GitRepo, id: String, files: Vec<PathBuf>, message: &str) {
         let mut log = self.lock();
         let step = log.steps.iter().rposition(|step| {
-            step.commit.is_none()
+            step.commits.iter().all(|commit| commit.repo.root != repo.root)
                 // Files that Git ignores are in the step, but not in the commit.
                 && step.files.iter().any(|file| files.contains(&file.path))
         });
         if let Some(mut step) = step.and_then(|index| log.steps.remove(index)) {
-            step.commit = Some(Commit {
+            step.commits.push(Commit {
+                repo,
                 id,
                 files,
                 message: message.to_string(),
@@ -145,10 +151,11 @@ impl Coder {
                 .iter()
                 .map(|file| model_path(file.path.strip_prefix(&self.root).unwrap_or(&file.path)))
                 .collect(),
-            commit: step
-                .commit
-                .as_ref()
-                .map(|commit| (commit.id.clone(), commit.message.clone())),
+            commits: step
+                .commits
+                .iter()
+                .map(|commit| (commit.id.clone(), commit.message.clone()))
+                .collect(),
         }
     }
 
@@ -176,10 +183,22 @@ impl Coder {
                 bail!("{shown} was changed after this edit; nothing was undone");
             }
         }
-        if let Some(commit) = &step.commit {
-            let repo = self.repo.as_ref().context("Git is unavailable")?;
-            repo.undo_commit(&commit.id, &commit.files)
+        // All or nothing, also when they are in several repositories.
+        for commit in &step.commits {
+            commit
+                .repo
+                .check_undo(&commit.id)
                 .context("nothing was undone")?;
+        }
+        for (index, commit) in step.commits.iter().enumerate() {
+            let undone = commit.repo.undo_commit(&commit.id, &commit.files);
+            undone.with_context(|| match index {
+                0 => "nothing was undone".to_string(),
+                _ => format!(
+                    "the commit in {} was not taken back",
+                    commit.repo.root.display()
+                ),
+            })?;
         }
         for file in &step.files {
             match &file.before {

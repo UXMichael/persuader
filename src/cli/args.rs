@@ -36,6 +36,11 @@ pub struct Args {
     /// Directory with custom prompt files; overrides the user and project prompt directories
     #[arg(long, env = "PERSUADER_PROMPTS_DIR", value_name = "DIR")]
     pub prompts_dir: Option<String>,
+    /// Another folder the agent works in besides the project folder, for example a library or
+    /// a design system; can be given several times. Not in config files: a project must not
+    /// open folders of the computer by itself.
+    #[arg(long, value_name = "DIR")]
+    pub add_dir: Vec<PathBuf>,
     /// Write the built-in prompts to the prompt directory (`--prompts-dir` or the user one) for editing
     #[arg(long, action = ArgAction::SetTrue)]
     pub init_prompts: bool,

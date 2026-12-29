@@ -5,12 +5,12 @@
 //! and keeps the undo steps, commits and language server checks
 //! (`Coder::edit_with_tool`).
 //!
-//! Unlike an edit block, a tool call cannot leave the project folder or
+//! Unlike an edit block, a tool call cannot leave the folders the user has opened or
 //! change `.git`. Files that steer persuader or Claude ask even when the
 //! user's rules let the tool run without a question: otherwise the model
 //! could, for example, write itself a memory note or an MCP server.
 
-use super::files::{ProjectPath, is_private, read_text, shown};
+use super::files::{ProjectPath, is_private, read_text};
 use super::{BuiltinTool, parse_args, string};
 use crate::context::memory::PROJECT_INSTRUCTION_FILES;
 use crate::llm::{ToolCallRequest, ToolSpec};
@@ -42,7 +42,8 @@ pub fn is_edit(name: &str) -> bool {
 #[derive(Debug)]
 pub struct Edit {
     pub path: PathBuf,
-    /// The path in the project, with `/` on every system.
+    /// The path in the project, or the absolute one in another folder, with `/` on every
+    /// system.
     pub shown: String,
     /// `None`: the file is created.
     pub old: Option<String>,
@@ -53,7 +54,8 @@ pub struct Edit {
 
 impl Edit {
     /// Prepares the change without writing anything.
-    pub fn plan(root: &Path, call: &ToolCallRequest) -> Result<Self> {
+    /// `others`: the folders the user has opened besides the project folder `root`.
+    pub fn plan(root: &Path, others: &[PathBuf], call: &ToolCallRequest) -> Result<Self> {
         let args = parse_args(&call.arguments)
             .map_err(|error| anyhow!("{}", error.trim_start_matches("Error: ")))?;
         let text = |key: &str| {
@@ -62,11 +64,11 @@ impl Edit {
                 .with_context(|| format!("missing `{key}`"))
         };
         let name = string(&args, "path").context("missing `path`")?;
-        let path = ProjectPath::resolve_new(root, name)?;
+        let path = ProjectPath::resolve_new(root, others, name)?;
         let exists = path.full.exists();
         let relative = path.relative().to_path_buf();
         if relative.as_os_str().is_empty() {
-            bail!("`{name}` is the project folder");
+            bail!("`{name}` is a folder");
         }
         if has_part(&relative, &[".git"]) {
             bail!("files in `.git` cannot be changed");
@@ -102,8 +104,8 @@ impl Edit {
             || (exists && path.is_protected());
         Ok(Self {
             // Not the resolved root: the files in the chat are named with this one.
-            path: root.join(&relative),
-            shown: shown(&relative),
+            path: path.opened(root),
+            shown: path.name(),
             old,
             new,
             sensitive: private || steers(&relative),
@@ -120,8 +122,8 @@ impl Edit {
 
     /// Whether Git ignores the written file or it may hold secrets, so that it
     /// must not be committed.
-    pub fn is_private(&self, root: &Path) -> bool {
-        ProjectPath::resolve(root, &self.shown).map_or(true, |path| path.is_protected())
+    pub fn is_private(&self, root: &Path, others: &[PathBuf]) -> bool {
+        ProjectPath::resolve(root, others, &self.shown).map_or(true, |path| path.is_protected())
     }
 }
 
@@ -197,7 +199,7 @@ impl BuiltinTool for EditFile {
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Path relative to the project folder"},
+                    "path": {"type": "string", "description": "Path relative to the project folder, or absolute in another open folder"},
                     "old_text": {"type": "string", "description": "The text to replace, copied from the file"},
                     "new_text": {"type": "string", "description": "The text that takes its place"},
                     "replace_all": {"type": "boolean", "description": "Replace every occurrence (default false)"}
@@ -236,7 +238,7 @@ impl BuiltinTool for WriteFile {
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Path relative to the project folder"},
+                    "path": {"type": "string", "description": "Path relative to the project folder, or absolute in another open folder"},
                     "content": {"type": "string", "description": "The whole content of the file"}
                 },
                 "required": ["path", "content"]
@@ -266,6 +268,7 @@ mod tests {
     fn plan(root: &Path, name: &str, arguments: Value) -> Result<Edit> {
         Edit::plan(
             root,
+            &[],
             &ToolCallRequest {
                 id: "1".to_string(),
                 name: name.to_string(),
@@ -369,5 +372,28 @@ mod tests {
             assert!(sensitive(path), "{path}");
         }
         assert!(!sensitive("src/main.rs") && !sensitive(".env.example"));
+    }
+
+    #[test]
+    fn files_of_other_open_folders_are_changed_by_their_absolute_path() {
+        let (temp, library) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folders = [library.path().to_path_buf()];
+        let plan = |name: &str| {
+            let path = library.path().join(name);
+            let arguments = json!({"path": path, "content": "x"}).to_string();
+            let call = ToolCallRequest {
+                id: "1".to_string(),
+                name: WRITE_TOOL.to_string(),
+                arguments,
+            };
+            Edit::plan(temp.path(), &folders, &call)
+        };
+        let edit = plan("new.rs").unwrap();
+        assert_eq!(edit.path, library.path().join("new.rs"));
+        assert_eq!(edit.shown, crate::utils::model_path(&edit.path));
+        assert!(!edit.sensitive);
+        // The same files as in the project folder ask in spite of the rules.
+        assert!(plan("AGENTS.md").unwrap().sensitive);
+        assert!(plan(".git/config").is_err() && plan("../other.rs").is_err());
     }
 }

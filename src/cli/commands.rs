@@ -429,7 +429,7 @@ pub fn run_command(
         )),
         "undo" => if coder.last_change().is_some() {
             let change = coder.undo(None)?;
-            let commit = change.commit.map(|(id, _)| format!(" (commit {})", &id[..7])).unwrap_or_default();
+            let commit: String = change.commits.iter().map(|(id, _)| format!(" (commit {})", &id[..7])).collect();
             io.tool_output(&format!("Undid the last change{commit}: {}", change.files.join(", ")));
         } else if let Some(repo) = &coder.repo {
             // A commit of an earlier session: only the commit is taken back.
@@ -438,12 +438,19 @@ pub fn run_command(
         } else {
             io.tool_warning("There is no change to undo.");
         },
-        "diff" => match &coder.repo {
-            Some(repo) => {
+        "diff" => if coder.repos().next().is_some() {
+            let mut diffs = String::new();
+            for repo in coder.repos() {
                 let diff = repo.diff()?;
-                io.tool_output(if diff.trim().is_empty() { "There are no uncommitted changes." } else { &diff });
+                // The paths of the others are relative to their own root.
+                if !diff.trim().is_empty() && coder.repo.as_ref().is_none_or(|main| main.root != repo.root) {
+                    diffs.push_str(&format!("In {}:\n", repo.root.display()));
+                }
+                diffs.push_str(&diff);
             }
-            None => io.tool_warning("Git is unavailable."),
+            io.tool_output(if diffs.trim().is_empty() { "There are no uncommitted changes." } else { &diffs });
+        } else {
+            io.tool_warning("Git is unavailable.");
         },
         "commit" => match &coder.repo {
             Some(repo) => {

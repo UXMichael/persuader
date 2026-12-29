@@ -170,6 +170,8 @@ src/repo/             GitRepo via gix (mod.rs); repo map with tree-sitter tags +
                       ABAP via a statement scanner (map/abap.rs)
 src/boards.rs         a team works on a Kanban board (`--board`, `/board next`): one work item per turn; its
                       tools are in src/tools/builtin/board.rs
+src/folders.rs        folders the user has opened besides the project (`--add-dir`, ACP `additionalDirectories`):
+                      `Coder::folders`; their files have absolute names, `Coder::repo_of` finds the repository
 src/workspace.rs      files and commits shared by agents that work at the same time: who edits a file has
                       it until the change is committed
 src/profiles.rs       agent profiles (config `profiles`, `agent-profile`): model, mode, prompt and rules on
@@ -273,6 +275,8 @@ DEVELOP.md            longer build/run/debug guide for humans
   brave mode, and editors get no "Always allow" for them; only `allow_commands` patterns that the user
   wrote into their own config let `run_command` run without a question. Memory notes persist into every later session, so a write without approval
   would let injected text from tool results become a permanent instruction.
+- Only the user opens folders besides the project (`src/folders.rs`): reading in them asks nobody, so a config
+  file must never name one. The file tools stay inside of the open folders.
 - Nothing in a project may loosen `approvals`: its config only tightens them, also in agent profiles and
   by naming one of the user's profiles (`src/profiles.rs`), and edits of files that
   steer the agent ask in spite of `always` (`steers` in `src/tools/builtin/edit.rs`).

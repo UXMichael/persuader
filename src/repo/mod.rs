@@ -309,28 +309,18 @@ impl GitRepo {
         Ok(())
     }
 
+    /// Fails when [`Self::undo_commit`] would refuse to take back the commit `id`.
+    pub fn check_undo(&self, id: &str) -> Result<()> {
+        self.undoable(&self.open()?, id).map(|_| ())
+    }
+
     /// Removes the commit `id` if it is the latest one and not pushed, and
     /// resets the index entries of `files` to its parent. The files themselves
     /// are left alone.
     pub fn undo_commit(&self, id: &str, files: &[PathBuf]) -> Result<()> {
         let mut repo = self.open()?;
         ensure_identity(&mut repo)?;
-        let head = repo.head_commit()?;
-        if head.id != gix::ObjectId::from_hex(id.as_bytes())? {
-            return Err(anyhow!("the commit of this change is not the latest one"));
-        }
-        if repo.state().is_some() {
-            return Err(anyhow!("a merge, rebase or similar is in progress"));
-        }
-        for branch in repo.references()?.remote_branches()? {
-            let branch = branch.map_err(|error| anyhow!("could not read the branches: {error}"))?;
-            if branch.target().try_id() == Some(&head.id) {
-                return Err(anyhow!(
-                    "the commit was already pushed to {}",
-                    branch.name().shorten()
-                ));
-            }
-        }
+        let head = self.undoable(&repo, id)?;
         let parent = self.move_to_parent(&repo, &head)?;
         let (new, old) = (repo.find_commit(parent)?.tree()?, head.tree()?);
         let snapshot = repo.index_or_empty()?;
@@ -366,20 +356,35 @@ impl GitRepo {
         Ok(())
     }
 
+    /// The commit `id` if it is the latest one, not pushed and has one parent.
+    fn undoable<'r>(&self, repo: &'r gix::Repository, id: &str) -> Result<gix::Commit<'r>> {
+        let head = repo.head_commit()?;
+        if head.id != gix::ObjectId::from_hex(id.as_bytes())? {
+            return Err(anyhow!("the commit of this change is not the latest one"));
+        }
+        if repo.state().is_some() {
+            return Err(anyhow!("a merge, rebase or similar is in progress"));
+        }
+        for branch in repo.references()?.remote_branches()? {
+            let branch = branch.map_err(|error| anyhow!("could not read the branches: {error}"))?;
+            if branch.target().try_id() == Some(&head.id) {
+                return Err(anyhow!(
+                    "the commit was already pushed to {}",
+                    branch.name().shorten()
+                ));
+            }
+        }
+        parent_of(&head)?;
+        Ok(head)
+    }
+
     /// Moves the current branch from `head` to its parent, which is returned.
     fn move_to_parent(
         &self,
         repo: &gix::Repository,
         head: &gix::Commit<'_>,
     ) -> Result<gix::ObjectId> {
-        if head.parent_ids().count() > 1 {
-            return Err(anyhow!("the latest commit is a merge"));
-        }
-        let parent = head
-            .parent_ids()
-            .next()
-            .ok_or_else(|| anyhow!("the latest commit has no parent to reset to"))?
-            .detach();
+        let parent = parent_of(head)?;
         let reference = repo
             .head_name()?
             .map(|name| name.as_bstr().to_string())
@@ -411,6 +416,18 @@ impl GitRepo {
         let platform = excludes.at_entry(Path::new(&relative), mode)?;
         Ok(platform.is_excluded())
     }
+}
+
+/// The parent that undoing the commit goes back to.
+fn parent_of(commit: &gix::Commit<'_>) -> Result<gix::ObjectId> {
+    let mut parents = commit.parent_ids();
+    let parent = parents
+        .next()
+        .ok_or_else(|| anyhow!("the latest commit has no parent to reset to"))?;
+    if parents.next().is_some() {
+        return Err(anyhow!("the latest commit is a merge"));
+    }
+    Ok(parent.detach())
 }
 
 fn worktree_content(

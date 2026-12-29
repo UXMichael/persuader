@@ -31,6 +31,7 @@ use client::{CONTENT_MODIFIED, LspClient, ResponseError};
 use config::ServerSpec;
 use uri::{path_key, path_to_uri, uri_to_path};
 
+use crate::folders::innermost;
 use crate::utils::model_path;
 
 /// Diagnostics wait when `--lsp-timeout` is not given.
@@ -67,6 +68,8 @@ pub struct Baseline {
 /// Starts language servers on demand and talks to them.
 pub struct LspManager {
     root: PathBuf,
+    /// Other folders the user works in ([`crate::folders`]).
+    folders: Vec<PathBuf>,
     available: Vec<Available>,
     missing: Vec<ServerSpec>,
     clients: Mutex<HashMap<ClientKey, Arc<LspClient>>>,
@@ -99,6 +102,7 @@ impl LspManager {
         }
         Self {
             root: root.to_path_buf(),
+            folders: Vec::new(),
             available,
             missing,
             clients: Mutex::new(HashMap::new()),
@@ -108,6 +112,18 @@ impl LspManager {
             notices: Mutex::new(Vec::new()),
             reported_missing: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Also checks the files in `folders`. Programs in them are not used.
+    pub fn with_folders(mut self, folders: &[PathBuf]) -> Self {
+        self.folders = folders.to_vec();
+        self
+    }
+
+    /// The workspace root or other folder that `path` is in.
+    fn folder_of(&self, path: &Path) -> Option<&Path> {
+        let folders = std::iter::once(&self.root).chain(&self.folders);
+        innermost(folders.map(PathBuf::as_path), path)
     }
 
     /// Whether any language server is installed.
@@ -195,30 +211,24 @@ impl LspManager {
 
     /// The project root for `file`: the outermost directory with a root
     /// marker between the file and the workspace root, else the workspace
-    /// root (or, outside of it, the nearest marker or the file's directory).
+    /// root (the same for another open folder; or, outside of them, the nearest marker or the file's directory).
     fn project_root(&self, index: usize, file: &Path) -> PathBuf {
         let markers = &self.available[index].spec.root_markers;
         let parent = file.parent().unwrap_or(&self.root);
-        let inside = file.starts_with(&self.root);
+        let folder = self.folder_of(file);
         let mut best = None;
         for dir in parent.ancestors() {
             if markers.iter().any(|marker| dir.join(marker).exists()) {
                 best = Some(dir.to_path_buf());
-                if !inside {
+                if folder.is_none() {
                     break;
                 }
             }
-            if dir == self.root {
+            if Some(dir) == folder {
                 break;
             }
         }
-        best.unwrap_or_else(|| {
-            if inside {
-                self.root.clone()
-            } else {
-                parent.to_path_buf()
-            }
-        })
+        best.unwrap_or_else(|| folder.unwrap_or(parent).to_path_buf())
     }
 
     /// The running server for `index` in `root`, started when needed.
@@ -391,7 +401,7 @@ impl LspManager {
             let edited: HashSet<String> = files.iter().map(|file| path_key(file)).collect();
             let mut texts = HashMap::new();
             for diagnostic in client.all_diagnostics() {
-                if diagnostic.severity != 1 || !diagnostic.path.starts_with(&self.root) {
+                if diagnostic.severity != 1 || self.folder_of(&diagnostic.path).is_none() {
                     continue;
                 }
                 // Without a snapshot, only the edited files are trusted.
@@ -1006,6 +1016,16 @@ mod tests {
         std::fs::remove_file(root.join("Cargo.toml")).unwrap();
         std::fs::remove_file(root.join("crates/a/Cargo.toml")).unwrap();
         assert_eq!(manager.project_root(0, &file), root);
+        // Outside of it the nearest one counts, unless the user has opened that folder.
+        let library = tempfile::tempdir().unwrap();
+        let library = library.path();
+        std::fs::create_dir_all(library.join("b/src")).unwrap();
+        std::fs::write(library.join("b/Cargo.toml"), "").unwrap();
+        std::fs::write(library.join("Cargo.toml"), "").unwrap();
+        let file = library.join("b/src/lib.rs");
+        assert_eq!(manager.project_root(0, &file), library.join("b"));
+        let manager = manager.with_folders(&[library.to_path_buf()]);
+        assert_eq!(manager.project_root(0, &file), library);
     }
 
     #[tokio::test]

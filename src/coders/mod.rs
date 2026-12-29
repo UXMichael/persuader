@@ -30,6 +30,7 @@ use crate::prompts::{
     self, COMMIT_MESSAGE, CONTINUE_STEPS, EDITS_APPLIED_BEFORE_TOOLS, EDITS_FAILED_BEFORE_TOOLS,
     EDITS_ONLY_WITH_TOOLS, LSP_ERRORS, SUMMARY_PREFIX, TOOLS_FORMAT, fmt_system_parts,
 };
+use crate::folders::{Folders, innermost};
 use crate::repo::GitRepo;
 use crate::repo::map::{RepoMapCache, mentioned_words};
 use crate::team;
@@ -228,6 +229,8 @@ pub struct Coder {
     pub files: Vec<PathBuf>,
     pub read_only_files: HashSet<PathBuf>,
     pub repo: Option<GitRepo>,
+    /// The folders the user has opened besides `root`.
+    pub folders: Folders,
     pub backend: Box<dyn LlmBackend>,
     pub messages: Vec<ChatMessage>,
     pub stream: bool,
@@ -384,6 +387,7 @@ impl Coder {
             files: Vec::new(),
             read_only_files: HashSet::new(),
             repo,
+            folders: Folders::default(),
             backend,
             messages: Vec::new(),
             stream: true,
@@ -499,12 +503,35 @@ impl Coder {
         context
     }
 
-    /// The files of the repository (tracked by Git), relative to the root.
+    /// The Git repositories of the project and the other open folders, each one once.
+    pub fn repos(&self) -> impl Iterator<Item = &GitRepo> {
+        let main = self.repo.as_ref();
+        let others = self.folders.repos().iter();
+        main.into_iter()
+            .chain(others.filter(move |repo| main.is_none_or(|main| main.root != repo.root)))
+    }
+
+    /// The Git repository that `path` is in.
+    pub fn repo_of(&self, path: &Path) -> Option<&GitRepo> {
+        let root = innermost(self.repos().map(|repo| repo.root.as_path()), path)?;
+        self.repos().find(|repo| repo.root == root)
+    }
+
+    /// The files of the repository (tracked by Git), relative to the root, and those of
+    /// the other open folders with their absolute path.
     pub fn repo_files(&self) -> Vec<PathBuf> {
-        self.repo
-            .as_ref()
-            .and_then(|repo| repo.tracked_files().ok())
-            .unwrap_or_default()
+        let tracked = |repo: &GitRepo| repo.tracked_files().unwrap_or_default();
+        let mut files = self.repo.as_ref().map(tracked).unwrap_or_default();
+        let main = self.repo.as_ref().map(|repo| &repo.root);
+        for repo in self.repos().filter(|repo| Some(&repo.root) != main) {
+            let others = tracked(repo).into_iter().map(|file| repo.root.join(file));
+            // Only the folders are open, which can be a part of the repository.
+            files.extend(others.filter(|file| {
+                let folders = self.folders.paths().iter();
+                innermost(folders.map(PathBuf::as_path), file).is_some()
+            }));
+        }
+        files
     }
 
     fn repo_map_text(&self) -> String {
@@ -644,6 +671,18 @@ impl Coder {
                     .trim_end()
                     .replace("{memory_index}", &memory_index)
                     .as_str(),
+            );
+        }
+        if !self.folders.paths().is_empty() {
+            let list = |path: &PathBuf| format!("- {}", model_path(path));
+            let folders: Vec<String> = self.folders.paths().iter().map(list).collect();
+            system.push_str("\n\n");
+            system.push_str(
+                &prompts::FOLDERS
+                    .text()
+                    .trim_end()
+                    .replace("{root}", &model_path(&self.root))
+                    .replace("{folders}", &folders.join("\n")),
             );
         }
         if self.offers_agent_tools() {
@@ -1435,6 +1474,7 @@ impl Coder {
             offload: &self.offload,
             lsp: self.lsp.as_deref(),
             root: &self.root,
+            folders: self.folders.paths(),
             memory: self.memory.as_ref(),
             rag: self.rag.as_ref(),
             agent_tools: self.agent_tools,
@@ -1828,6 +1868,7 @@ impl Coder {
             offload: &self.offload,
             lsp: self.lsp.as_deref(),
             root: &self.root,
+            folders: self.folders.paths(),
             memory: self.memory.as_ref(),
             rag: self.rag.as_ref(),
             agent_tools: self.agent_tools,
@@ -1977,10 +2018,10 @@ impl Coder {
     }
 
     async fn try_edit_with_tool(&mut self, call: &ToolCallRequest) -> Result<String> {
-        let path = Edit::plan(&self.root, call)?.path;
+        let path = Edit::plan(&self.root, self.folders.paths(), call)?.path;
         self.claim(std::slice::from_ref(&path)).await;
         // Another agent may have changed the file before it was claimed.
-        let edit = Edit::plan(&self.root, call)?;
+        let edit = Edit::plan(&self.root, self.folders.paths(), call)?;
         self.ensure_writable(&edit.path)?;
         if let Decision::Refused(message) = self.tools.decide_edit(call, &edit).await {
             return Ok(message);
@@ -2008,7 +2049,7 @@ impl Coder {
             ));
         }
         // Secrets and build output stay out of the repository.
-        if !edit.is_private(&self.root) && !self.tool_edits.files.contains(&edit.path) {
+        if !edit.is_private(&self.root, self.folders.paths()) && !self.tool_edits.files.contains(&edit.path) {
             self.tool_edits.files.push(edit.path.clone());
         }
         let done = if edit.old.is_some() {
@@ -2244,10 +2285,68 @@ impl Coder {
         Ok(())
     }
 
+    /// Commits `changed`, in every Git repository that has some of these files.
     async fn auto_commit(&self, changed: &[PathBuf], request: &str) -> Result<()> {
-        let Some(repo) = &self.repo else {
+        let mut parts: Vec<(&GitRepo, Vec<PathBuf>)> = Vec::new();
+        for path in changed {
+            let folders = self.folders.paths().iter().map(PathBuf::as_path);
+            let repo = match self.repo_of(path) {
+                Some(repo) => repo,
+                // In a folder without Git there is nothing to commit.
+                None if innermost(folders, path).is_some() => continue,
+                None => match &self.repo {
+                    Some(repo) => repo,
+                    None => continue,
+                },
+            };
+            match parts.iter_mut().find(|(other, _)| other.root == repo.root) {
+                Some((_, files)) => files.push(path.clone()),
+                None => parts.push((repo, vec![path.clone()])),
+            }
+        }
+        if parts.is_empty() {
             return Ok(());
-        };
+        }
+        let mut commits = Vec::new();
+        for (repo, mut files) in parts {
+            let message = self.commit_message(repo, &files, request).await;
+            if self.dirty_commits {
+                for path in repo.dirty_files()? {
+                    let full_path = repo.root.join(path);
+                    if !files.contains(&full_path) && !self.claims.is_foreign(&full_path) {
+                        files.push(full_path);
+                    }
+                }
+            }
+            commits.push((repo.clone(), files, message));
+        }
+        // Held for all of them: the steps to undo are in the order of the commits in
+        // every repository.
+        let lock = self.claims.workspace.lock_repo().await;
+        let undo_log = self.undo_log.clone();
+        let verify = self.git_commit_verify;
+        // Git hooks can take long; other agents go on meanwhile. A commit that has
+        // begun is completed, also when the turn is cancelled.
+        tokio::task::spawn_blocking(move || {
+            let _lock = lock;
+            let mut result = Ok(());
+            for (repo, files, message) in commits {
+                match repo.commit_with_verify(&files, &message, verify) {
+                    Ok(Some(id)) => undo_log.committed(repo, id, files, &message),
+                    Ok(None) => {}
+                    // The other repositories get their commit all the same.
+                    Err(error) if result.is_ok() => result = Err(error),
+                    Err(_) => {}
+                }
+            }
+            result
+        })
+        .await
+        .context("the commit was interrupted")?
+    }
+
+    /// Lets the model describe the changes in `repo`.
+    async fn commit_message(&self, repo: &GitRepo, changed: &[PathBuf], request: &str) -> String {
         let diff = repo
             .diff_where(|path| !self.claims.is_foreign(path))
             .unwrap_or_default();
@@ -2284,38 +2383,11 @@ impl Coder {
         } else {
             message
         };
-        let message = if self.attribute_commit_message_author {
+        if self.attribute_commit_message_author {
             format!("persuader: {message}")
         } else {
             format!("persuader: {message}")
-        };
-        let mut files = changed.to_vec();
-        if self.dirty_commits {
-            for path in repo.dirty_files()? {
-                let full_path = if path.is_absolute() {
-                    path
-                } else {
-                    self.root.join(path)
-                };
-                if !files.contains(&full_path) && !self.claims.is_foreign(&full_path) {
-                    files.push(full_path);
-                }
-            }
         }
-        let lock = self.claims.workspace.lock_repo().await;
-        let (repo, undo_log) = (repo.clone(), self.undo_log.clone());
-        let verify = self.git_commit_verify;
-        // Git hooks can take long; other agents go on meanwhile. A commit that has
-        // begun is completed, also when the turn is cancelled.
-        tokio::task::spawn_blocking(move || {
-            let _lock = lock;
-            if let Some(id) = repo.commit_with_verify(&files, &message, verify)? {
-                undo_log.committed(id, files, &message);
-            }
-            Ok(())
-        })
-        .await
-        .context("the commit was interrupted")?
     }
 
     /// Messages for the user, including those of the language servers.

@@ -15,6 +15,8 @@
 //!   `session/request_permission`, unless the user's rules (`approvals`),
 //!   `--yes-always` or `--brave` decide. The question carries the kind of the
 //!   call and, for an edit, its diff.
+//! - `additionalDirectories` of `session/new` and `session/load` are folders the agent
+//!   works in besides `cwd` ([`crate::folders`]).
 //! - MCP servers the editor passes in `session/new` are connected in
 //!   addition to `[mcp_servers]` from the config (config entries win on a
 //!   name clash).
@@ -126,9 +128,14 @@ pub struct AgentSetup {
 /// Creates the coder for a new session.
 #[async_trait(?Send)]
 pub trait SessionFactory {
-    /// A coder working in `cwd`. `editor_mcp_servers` are the MCP servers the
+    /// A coder working in `cwd` and the other `folders`. `editor_mcp_servers` are the MCP servers the
     /// editor passed, in the `[mcp_servers]` config format.
-    async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder>;
+    async fn create(
+        &self,
+        cwd: &Path,
+        folders: &[PathBuf],
+        editor_mcp_servers: Map<String, Value>,
+    ) -> Result<Coder>;
     /// Completes the coder once the session's observer and approver are set,
     /// which the team members share (see [`crate::team`]).
     async fn finish(&self, _coder: &mut Coder) -> Result<()> {
@@ -196,7 +203,12 @@ impl AgentSetup {
 
 #[async_trait(?Send)]
 impl SessionFactory for AgentSetup {
-    async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
+    async fn create(
+        &self,
+        cwd: &Path,
+        folders: &[PathBuf],
+        editor_mcp_servers: Map<String, Value>,
+    ) -> Result<Coder> {
         let args = &self.args;
         let repo = if args.no_git {
             None
@@ -210,6 +222,7 @@ impl SessionFactory for AgentSetup {
             repo,
         );
         crate::configure_coder(&mut coder, args);
+        crate::open_folders(args, &mut coder, folders);
         crate::setup_profiles(&mut coder, args)?;
         let servers = self.configured_servers(&editor_mcp_servers);
         crate::connect_mcp(
@@ -604,9 +617,9 @@ where
 
 fn initialize_result(stores_sessions: bool) -> Value {
     let session_capabilities = if stores_sessions {
-        json!({"list": {}, "delete": {}})
+        json!({"list": {}, "delete": {}, "additionalDirectories": {}})
     } else {
-        json!({})
+        json!({"additionalDirectories": {}})
     };
     json!({
         "protocolVersion": PROTOCOL_VERSION,
@@ -689,6 +702,24 @@ fn session_for<'a>(
         .ok_or_else(|| RpcError::invalid_params(format!("unknown session `{id}`")))
 }
 
+/// The other folders of the session. A client sends them each time it opens one.
+fn additional_directories(params: &Value) -> Result<Vec<PathBuf>, RpcError> {
+    let invalid =
+        || RpcError::invalid_params("`additionalDirectories` must be a list of absolute paths");
+    match params.get("additionalDirectories") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(value) => value
+            .as_array()
+            .ok_or_else(invalid)?
+            .iter()
+            .map(|path| {
+                let path = path.as_str().map(PathBuf::from);
+                path.filter(|path| path.is_absolute()).ok_or_else(invalid)
+            })
+            .collect(),
+    }
+}
+
 /// Opens a new session, or continues a `stored` one.
 async fn open_session(
     params: &Value,
@@ -709,13 +740,14 @@ async fn open_session(
             cwd.display()
         )));
     }
+    let folders = additional_directories(params)?;
     let servers = editor_mcp_servers(params.get("mcpServers").unwrap_or(&Value::Null));
     let project = factory.project_mcp(&cwd, &servers);
     let is_open =
         !project.undecided().is_empty() || !factory.extensions(&cwd).undecided().is_empty();
     let incomplete = is_open.then_some(project);
     let mut coder = factory
-        .create(&cwd, servers)
+        .create(&cwd, &folders, servers)
         .await
         .map_err(|error| RpcError::internal(format!("{error:#}")))?;
     let next_tool_call = stored.as_ref().map_or(0, Stored::next_tool_call);

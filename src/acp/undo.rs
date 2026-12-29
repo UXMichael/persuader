@@ -1,8 +1,8 @@
 //! ACP extension `_persuader/undo/*`: takes back the edits of the session, see
 //! [`crate::coders::undo`]. Announced as `agentCapabilities._meta.persuader.undo`.
 //!
-//! - `next`: the change that would be undone, `{"change": {id, files, commit}}`
-//!   or `{"change": null}`
+//! - `next`: the change that would be undone, `{"change": {id, files, commit, commits}}`,
+//!   with a commit for each Git repository it changed (`commit` is the first), or `{"change": null}`
 //! - `run` (`id`): undoes the change with this id if it is still the latest, so
 //!   a repeated request cannot take back more than the user saw. Answers with
 //!   what was undone and the `next` one.
@@ -37,9 +37,16 @@ pub fn handle(coder: &mut Coder, action: &str, params: &Value) -> Result<Value, 
 
 fn change(change: Option<Change>) -> Value {
     change.map_or(Value::Null, |change| {
-        let commit = change
-            .commit
-            .map(|(id, message)| json!({"id": id, "message": message}));
-        json!({"id": change.id, "files": change.files, "commit": commit})
+        let commits: Vec<Value> = change
+            .commits
+            .into_iter()
+            .map(|(id, message)| json!({"id": id, "message": message}))
+            .collect();
+        json!({
+            "id": change.id,
+            "files": change.files,
+            "commit": commits.first(),
+            "commits": commits,
+        })
     })
 }

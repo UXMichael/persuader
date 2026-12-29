@@ -1141,6 +1141,7 @@ impl Shared {
     ) -> Coder {
         let mut coder = Coder::new(lead.root.clone(), settings, backend, lead.repo.clone());
         crate::configure_coder(&mut coder, args);
+        coder.folders = lead.folders.clone();
         // Nobody would run the commands a member suggests.
         coder.suggest_shell_commands = false;
         // The list shown is the one of the lead.

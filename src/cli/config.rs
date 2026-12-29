@@ -65,6 +65,11 @@ pub fn config_to_args(config: &Value, matches: &ArgMatches) -> (Vec<String>, Vec
         {
             continue;
         }
+        // Reading files in it asks nobody, so only the user opens a folder.
+        if key == "add-dir" {
+            unknown.push(display.clone());
+            continue;
+        }
         if key == "model" && model_choice_is_explicit {
             continue;
         }
@@ -440,6 +445,14 @@ unknown_key = 1
         let args = Args::try_parse_from(argv).unwrap();
 
         assert_eq!(args.model, "custom");
+    }
+
+    #[test]
+    fn no_config_file_opens_other_folders() {
+        let matches = Args::command().get_matches_from(["persuader"]);
+        let config = serde_json::json!({"add-dir": ["/home/user/.ssh"]});
+        let (tokens, unknown) = config_to_args(&config, &matches);
+        assert!(tokens.is_empty() && unknown == ["add-dir"]);
     }
 
     #[test]

@@ -9,7 +9,8 @@
 //! - `add` (`paths`, `readOnly`): adds files or changes whether the model may
 //!   edit them; adds nothing when one of them is not usable
 //! - `drop` (`paths`): takes files out of the chat
-//! - `project`: the paths of the project's files, to choose from
+//! - `project`: the paths of the project's files, to choose from; those of other open
+//!   folders are absolute
 //!
 //! `list`, `add` and `drop` answer with the files now in the chat. Requests
 //! are handled in order, so they wait for a running prompt turn.
@@ -51,7 +52,7 @@ pub fn handle(coder: &mut Coder, action: &str, params: &Value) -> Result<Value, 
             }
         }
         "project" => {
-            return Ok(json!({"paths": project_files(&coder.root, coder.repo.as_ref())}));
+            return Ok(json!({"paths": all_files(coder)}));
         }
         _ => {
             return Err(RpcError::new(
@@ -99,6 +100,15 @@ fn chat_files(coder: &Coder) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+fn all_files(coder: &Coder) -> Vec<String> {
+    let mut files = project_files(&coder.root, coder.repo.as_ref());
+    for folder in coder.folders.paths() {
+        let inside = project_files(folder, coder.repo_of(folder));
+        files.extend(inside.iter().map(|file| model_path(&folder.join(file))));
+    }
+    files
 }
 
 /// The files below `root`, relative to it: with Git what is tracked or new and
