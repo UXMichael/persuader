@@ -1,0 +1,5 @@
+# More folders
+The project folder is {root}. The user has also opened these folders, for example with libraries or a design system the project uses:
+{folders}
+You can find, read, search and change files there just like in the project folder. Name a file in them by its absolute path; a relative path always means the project folder. When a change is needed in one of these folders, make it there instead of working around it in the project.
+Commands start in the project folder: change to the other folder first when a command belongs there. Changes are committed in the Git repository of the folder they are in. Instruction files such as AGENTS.md or CLAUDE.md in one of these folders apply only to the files of that folder.

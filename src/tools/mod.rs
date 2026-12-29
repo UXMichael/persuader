@@ -52,6 +52,8 @@ pub struct ToolContext<'a> {
     pub lsp: Option<&'a LspManager>,
     /// Workspace root that relative paths in tool arguments refer to.
     pub root: &'a std::path::Path,
+    /// The other folders the user has opened ([`crate::folders`]).
+    pub folders: &'a [std::path::PathBuf],
     /// Notes kept across sessions, when memory is enabled.
     pub memory: Option<&'a MemoryStore>,
     /// The semantic search over code and documents, when enabled.

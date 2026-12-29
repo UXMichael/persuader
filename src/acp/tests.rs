@@ -125,7 +125,12 @@ impl SessionFactory for TestSessions {
         Extensions::read(&[(dir, persuader_extensions::Scope::Project)], Some(state))
     }
 
-    async fn create(&self, cwd: &Path, editor_mcp_servers: Map<String, Value>) -> Result<Coder> {
+    async fn create(
+        &self,
+        cwd: &Path,
+        folders: &[PathBuf],
+        editor_mcp_servers: Map<String, Value>,
+    ) -> Result<Coder> {
         self.editor_servers.lock().unwrap().push(editor_mcp_servers);
         let backend: Box<dyn LlmBackend> = match &self.backend {
             Some(backend) => Box::new(Arc::clone(backend)),
@@ -137,6 +142,7 @@ impl SessionFactory for TestSessions {
             backend,
             None,
         );
+        coder.folders = crate::folders::Folders::open(cwd, folders, true).0;
         coder.auto_commits = false;
         coder.stream = true;
         coder.agent_tools = self.agent_tools;
@@ -995,6 +1001,35 @@ fn project_files_follow_git() {
         files::project_files(&root.join("sub"), Some(&repo)),
         ["new.rs", "tracked.rs"]
     );
+}
+
+#[tokio::test]
+async fn a_session_works_in_additional_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let button = library.path().join("button.rs");
+    fs::write(&button, "x").unwrap();
+    let factory = TestSessions::new(None);
+    with_agent(&factory, |mut client| async move {
+        client.request(1, "initialize", json!({"protocolVersion": 1})).await;
+        let answer = client.exchange(1, None).await.response;
+        let session = &answer["result"]["agentCapabilities"]["sessionCapabilities"];
+        assert!(session["additionalDirectories"].is_object());
+        let mut open = async |id: u64, folders: Value| {
+            let params =
+                json!({"cwd": temp.path(), "mcpServers": [], "additionalDirectories": folders});
+            client.request(id, "session/new", params).await;
+            client.exchange(id, None).await.response
+        };
+        let refused = open(2, json!(["library"])).await;
+        assert_eq!(refused["error"]["code"], rpc::INVALID_PARAMS);
+        let opened = open(3, json!([library.path()])).await;
+        let params = json!({"sessionId": opened["result"]["sessionId"]});
+        client.request(4, "_persuader/files/project", params).await;
+        let files = client.exchange(4, None).await.response;
+        assert_eq!(files["result"]["paths"], json!([model_path(&button)]));
+    })
+    .await;
 }
 
 #[tokio::test]

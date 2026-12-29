@@ -238,6 +238,28 @@ Files passed with `--read` are shown to the model, but it may not edit them:
 persuader --read docs/CONVENTIONS.md src/main.rs
 ```
 
+### Several folders
+
+Open other folders besides the project when you work on a library of your own or a design system at the
+same time:
+
+```sh
+persuader --add-dir ../design-system --add-dir ../shared-library
+```
+
+- The agent finds, reads, searches and edits files there with the same tools and [approvals](#approvals) as
+  in the project, and names them by their absolute path. The repository map and the semantic search
+  cover them, too.
+- Each folder keeps its own Git repository. An edit in several of them makes a commit in each, and `/undo`
+  takes back all of them or none. `/diff` shows all repositories, `/commit` and `/git` only that of the project.
+- The `AGENTS.md`, `CONVENTIONS.md` and `CLAUDE.md` of a folder are read for the work in it.
+- Commands start in the project folder. Config, prompts, skills, MCP servers, extensions, notes and documents
+  come from the project only.
+- `add-dir` in a config file is ignored: reading files asks nobody, so no project may open folders by itself.
+
+The [workbench](https://github.com/UXMichael/persuader-workbench) keeps the folders of each workspace. In ACP they are
+`additionalDirectories`.
+
 ## Models
 
 Choose a model with `--model`. The default is `ollama/qwen2.5-coder:7b`, a local model that needs no
@@ -467,7 +489,8 @@ terminal, in the desktop app and in editors:
 | `fetch_url`   | reads a web page (as Markdown) or a text file from the web          | yes                  |
 | `update_todos` | shows you the steps of a longer task and how far it is             | no                   |
 
-- The file tools never leave the project folder, not through symlinks either. Files that Git
+- The file tools never leave the project folder and the [other folders](#several-folders) you have opened, not
+  through symlinks either. Files that Git
   ignores, `.env` files and `.git` count as private: finding and searching skip them, and reading
   one asks.
 - `run_command` asks for every single command, also with `--yes-always true` and in brave mode,
@@ -602,7 +625,7 @@ in use; unknown file names (typos) and malformed example files are reported at s
 
 Some prompts contain placeholders that persuader fills in, for example `{fence[0]}`/`{fence[1]}` (code
 fence), `{final_reminders}`, `{shell_cmd_prompt}`, `{platform}`, `{language}`, `{command}`/`{output}`
-(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{skills}` (`SKILLS_INDEX`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
+(`RUN_OUTPUT`), `{fnames}` (`ADDED_FILES`), `{errors}` (`LSP_ERRORS`), `{memory_index}` (`MEMORY_INDEX`), `{skills}` (`SKILLS_INDEX`), `{root}`/`{folders}` (`FOLDERS`), `{excerpts}` (`RAG_CONTEXT_PREFIX`), `{tools}` (`CLAUDE_CLI_TOOLS`), `{name}`/`{lead}`/`{members}`/`{prompt}`
 (`TEAM_LEAD`, `TEAM_MEMBER`, `SUBAGENT`), `{from}`/`{message}` (`TEAM_REQUEST`), `{board}`/`{item}` (`BOARD_ITEM`), `{id}` (`BOARD_UNFINISHED`), `{files}`
 (`EDITS_APPLIED_BEFORE_TOOLS`, `UNDONE`) `{error}` (`EDITS_FAILED_BEFORE_TOOLS`) or `{edits_in_reply}` (`AGENT_TOOLS`). Keep them in your version where you want that part to
 appear. Example files contain alternating `[user]` and `[assistant]` messages separated by a line
@@ -626,6 +649,7 @@ appear. Example files contain alternating `[user]` and `[assistant]` messages se
 | `LSP_ERRORS`                                           | language server errors sent back after an edit    |
 | `CLAUDE_CLI_SYSTEM`, `CLAUDE_CLI_TOOLS`                | system prompt and tool format for `claude-cli` models |
 | `TEAM_LEAD`, `TEAM_MEMBER`, `TEAM_REQUEST`             | roles in team mode and how a request reaches a member |
+| `FOLDERS`                                              | which folders are open besides the project ([Several folders](#several-folders)) |
 | `BOARD_ITEM`, `BOARD_UNFINISHED`                       | how a team gets a work item of a [Kanban board](#kanban-boards), and the question when it ends without a report |
 | `SUBAGENT`                                             | role of an [agent profile](#agent-profiles) that works as a subagent |
 | `EDITS_APPLIED_BEFORE_TOOLS`, `EDITS_FAILED_BEFORE_TOOLS` | note to the model when a reply with tool calls also held edits |
@@ -1298,6 +1322,8 @@ How it behaves:
   with `_persuader/memory/*` and `_persuader/docs/*` (see `src/acp/knowledge.rs`);
   `_persuader/team/get` describes the team with prompts, servers and documents, with `team` one of `teams`. The
   [desktop app](https://github.com/UXMichael/persuader-workbench) uses them.
+- `additionalDirectories` in `session/new` and `session/load` are [folders](#several-folders) the agent works in
+  besides the working directory. The client sends them every time.
 - Sessions are stored in `~/.persuader/sessions/` (`PERSUADER_STATE_DIR`), so editors that support it
   can list, continue and delete them. A continued session has its messages, mode and files again, but
   not its undo steps, "Always allow" decisions or the team members' memory of it. The files hold the
@@ -1560,6 +1586,7 @@ Boolean behavior options take an explicit value, for example `--stream false`. O
 | `--sap-adt-edit <BOOL>`                    | `PERSUADER_SAP_ADT_EDIT`                    | `true`                         |
 | `--team <BOOL>`                            | `PERSUADER_TEAM`                            | `false` (`team.enabled`)       |
 | `--board <BOARD>`                          | `PERSUADER_BOARD`                           | –                              |
+| `--add-dir <DIR>`                          | –                                           | – (command line only)          |
 | `--lsp <BOOL>`                             | `PERSUADER_LSP`                             | `true`                         |
 | `--lsp-timeout <SECONDS>`                  | `PERSUADER_LSP_TIMEOUT`                     | `30`                           |
 | `--memory <BOOL>`                          | `PERSUADER_MEMORY`                          | `true`                         |
@@ -1637,6 +1664,7 @@ src/
     claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)
   team/            team mode and subagents: config, lead and members, the `team_ask` tool
   boards.rs        a team works on a Kanban board (`--board`)
+  folders.rs       folders opened besides the project (`--add-dir`)
   tools/           Toolbox: one entry point to offer and run tools, approval policy
     builtin/       built-in tools (read_offloaded_context, memory_read/search, semantic_search,
                    lsp_*, read_file, find_files, search_text, run_command, fetch_url,

@@ -635,6 +635,7 @@ async fn agents_have_servers_and_documents_of_their_own() {
         offload: &offload,
         lsp: None,
         root: temp.path(),
+        folders: &[],
         memory: None,
         rag: None,
         agent_tools: false,
@@ -980,7 +981,7 @@ async fn changes_of_the_same_file_are_all_kept_in_commits_of_their_own() {
     // The steps are in the order of the commits, so all of them can be taken back.
     let mut left = 3;
     while let Some(change) = lead.last_change() {
-        assert!(change.commit.is_some(), "{change:?}");
+        assert!(!change.commits.is_empty(), "{change:?}");
         lead.undo(Some(change.id)).unwrap();
         assert!(repo.dirty_files().unwrap().is_empty());
         if change.files.iter().any(|file| file == "list.txt") {

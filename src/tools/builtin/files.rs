@@ -1,12 +1,14 @@
 //! `read_file`, `find_files` and `search_text`: the model looks at the
 //! project itself instead of asking the user to add files to the chat.
 //!
-//! They run without approval, so they never leave the project folder, not
-//! through symlinks either. Files that Git ignores, `.env` files and `.git`
+//! They run without approval, so they never leave the project folder and the
+//! other folders the user has opened ([`crate::folders`]), not through symlinks
+//! either. Files that Git ignores, `.env` files and `.git`
 //! often hold secrets or build output: finding and searching skip them, and
 //! reading one asks the user first.
 
 use super::{Approval, BuiltinTool, integer, parse_args, string};
+use crate::folders::{innermost, normalize};
 use crate::llm::ToolSpec;
 use crate::tools::ToolContext;
 use anyhow::{Context, Result, anyhow, bail};
@@ -14,7 +16,7 @@ use async_trait::async_trait;
 use ignore::WalkBuilder;
 use ignore::overrides::{Override, OverrideBuilder};
 use serde_json::Value;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const DEFAULT_LINES: usize = 1_000;
@@ -37,34 +39,83 @@ pub struct ReadFile;
 pub struct FindFiles;
 pub struct SearchText;
 
-/// A path inside the project with symlinks resolved.
-pub(super) struct ProjectPath {
-    /// The project folder, resolved.
+/// The project folder or another one the user has opened.
+#[derive(Clone)]
+struct Folder {
+    /// With symlinks resolved.
     root: PathBuf,
+    /// The path the user has opened it with, which names its files. `None` for the
+    /// project folder: its files are named relative to it.
+    opened: Option<PathBuf>,
+}
+
+impl Folder {
+    /// The project folder and those of `others` that can be opened.
+    fn all(root: &Path, others: &[PathBuf]) -> Result<Vec<Self>> {
+        let project = Self {
+            root: root
+                .canonicalize()
+                .with_context(|| format!("cannot open the project folder {}", root.display()))?,
+            opened: None,
+        };
+        let others = others.iter().filter_map(|path| {
+            Some(Self {
+                root: path.canonicalize().ok()?,
+                opened: Some(path.clone()),
+            })
+        });
+        Ok(std::iter::once(project).chain(others).collect())
+    }
+
+    /// How the model and the user see the file `relative` in this folder.
+    fn name(&self, relative: &Path) -> String {
+        match &self.opened {
+            Some(opened) if relative.as_os_str().is_empty() => shown(opened),
+            Some(opened) => shown(&opened.join(relative)),
+            None => shown(relative),
+        }
+    }
+
+    /// The rest of a glob that names this folder with its absolute path.
+    fn glob_inside<'a>(&self, pattern: &'a str) -> Option<&'a str> {
+        let opened = shown(self.opened.as_deref()?);
+        pattern
+            .strip_prefix(opened.trim_end_matches('/'))?
+            .strip_prefix('/')
+    }
+}
+
+/// A path inside of a folder the user has opened, with symlinks resolved.
+pub(super) struct ProjectPath {
+    folder: Folder,
     pub(super) full: PathBuf,
 }
 
 impl ProjectPath {
-    pub(super) fn resolve(root: &Path, name: &str) -> Result<Self> {
-        Self::find(root, name, false)
+    pub(super) fn resolve(root: &Path, others: &[PathBuf], name: &str) -> Result<Self> {
+        Self::find(root, others, name, false)
     }
 
     /// Also a file that does not exist yet.
-    pub(super) fn resolve_new(root: &Path, name: &str) -> Result<Self> {
-        Self::find(root, name, true)
+    pub(super) fn resolve_new(root: &Path, others: &[PathBuf], name: &str) -> Result<Self> {
+        Self::find(root, others, name, true)
     }
 
-    fn find(root: &Path, name: &str, new: bool) -> Result<Self> {
-        let outside = || anyhow!("`{name}` is outside the project folder");
-        let resolved_root = root
-            .canonicalize()
-            .with_context(|| format!("cannot open the project folder {}", root.display()))?;
+    fn find(root: &Path, others: &[PathBuf], name: &str, new: bool) -> Result<Self> {
+        let outside = || match others {
+            [] => anyhow!("`{name}` is outside the project folder"),
+            _ => anyhow!("`{name}` is outside the project folder and the other open folders"),
+        };
+        let folders = Folder::all(root, others)?;
         // Compared as text first: on Windows even looking at a network path
         // (`\\server\share`) signs in to that server.
         let path = normalize(&root.join(name)).ok_or_else(outside)?;
-        if !path.starts_with(normalize(root).unwrap_or_default())
-            && !path.starts_with(&resolved_root)
-        {
+        let inside = folders.iter().any(|folder| {
+            let opened = folder.opened.as_deref().unwrap_or(root);
+            path.starts_with(normalize(opened).unwrap_or_default())
+                || path.starts_with(&folder.root)
+        });
+        if !inside {
             return Err(outside());
         }
         let full = match path.canonicalize() {
@@ -74,17 +125,32 @@ impl ProjectPath {
             }
             Err(error) => return Err(error).with_context(|| format!("cannot open `{name}`")),
         };
-        if !full.starts_with(&resolved_root) {
-            return Err(outside());
-        }
-        Ok(Self {
-            root: resolved_root,
-            full,
-        })
+        let root = innermost(folders.iter().map(|folder| folder.root.as_path()), &full);
+        let folder = folders
+            .iter()
+            .find(|folder| Some(folder.root.as_path()) == root)
+            .ok_or_else(outside)?
+            .clone();
+        Ok(Self { folder, full })
     }
 
+    /// The path in its folder.
     pub(super) fn relative(&self) -> &Path {
-        self.full.strip_prefix(&self.root).unwrap_or(&self.full)
+        self.full
+            .strip_prefix(&self.folder.root)
+            .unwrap_or(&self.full)
+    }
+
+    /// The path without symlinks resolved, as the files in the chat are named.
+    /// `project` is the project folder.
+    pub(super) fn opened(&self, project: &Path) -> PathBuf {
+        let folder = self.folder.opened.as_deref().unwrap_or(project);
+        folder.join(self.relative())
+    }
+
+    /// The path for the model and the user.
+    pub(super) fn name(&self) -> String {
+        self.folder.name(self.relative())
     }
 
     /// Whether finding and searching skip this path.
@@ -95,7 +161,7 @@ impl ProjectPath {
         // Walks only the folders that lead to the path, so that the same
         // rules apply as in `walk`.
         let target = self.full.clone();
-        !walker(&self.root, &self.root)
+        !walker(&self.folder.root, &self.folder.root)
             .filter_entry(move |entry| {
                 target.starts_with(entry.path()) && !is_private(entry.path())
             })
@@ -130,23 +196,6 @@ fn resolve_new(path: &Path) -> Result<PathBuf> {
     Ok(parent.join(name))
 }
 
-/// Removes `.` and `..` without looking at the disk.
-fn normalize(path: &Path) -> Option<PathBuf> {
-    let mut normal = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normal.pop() {
-                    return None;
-                }
-            }
-            other => normal.push(other),
-        }
-    }
-    Some(normal)
-}
-
 /// `.git` and `.env` files, but not templates such as `.env.example`.
 pub(super) fn is_private(path: &Path) -> bool {
     let name = path
@@ -173,28 +222,75 @@ fn walker(root: &Path, start: &Path) -> WalkBuilder {
     builder
 }
 
-/// The files under `start` that match `glob`, as (path, path in the project).
+/// The files under `start` in `folder` that match `glob`, as (path, name). `others` are
+/// folders to leave out, because they are walked on their own.
 fn walk(
-    root: PathBuf,
+    folder: Folder,
     start: &Path,
     glob: Option<Override>,
-) -> impl Iterator<Item = (PathBuf, String)> {
-    walker(&root, start)
-        .filter_entry(|entry| !is_private(entry.path()))
+    others: Vec<PathBuf>,
+) -> impl Iterator<Item = (PathBuf, String)> + use<> {
+    walker(&folder.root, start)
+        .filter_entry(move |entry| {
+            !is_private(entry.path())
+                && (entry.depth() == 0 || !others.iter().any(|other| other == entry.path()))
+        })
         .build()
         .flatten()
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .filter_map(move |entry| {
             let path = entry.into_path();
-            let relative = path.strip_prefix(&root).ok()?;
+            let relative = path.strip_prefix(&folder.root).ok()?;
             if let Some(glob) = &glob
                 && !glob.matched(relative, false).is_whitelist()
             {
                 return None;
             }
-            let shown = shown(relative);
-            Some((path, shown))
+            let name = folder.name(relative);
+            Some((path, name))
         })
+}
+
+/// What finding and searching go through in one of the folders.
+struct Search {
+    folder: Folder,
+    start: PathBuf,
+    glob: Option<Override>,
+    /// Folders in it that have a search of their own.
+    others: Vec<PathBuf>,
+}
+
+/// Goes through all folders, or through the one that `pattern` names.
+fn searches(root: &Path, others: &[PathBuf], pattern: Option<&str>) -> Result<Vec<Search>> {
+    let folders = Folder::all(root, others)?;
+    let all: Vec<PathBuf> = folders.iter().map(|folder| folder.root.clone()).collect();
+    let named = pattern.and_then(|pattern| {
+        folders
+            .iter()
+            .filter_map(|folder| Some((folder.clone(), folder.glob_inside(pattern)?)))
+            // The innermost one leaves the shortest rest.
+            .min_by_key(|(_, rest)| rest.len())
+    });
+    let searches = match named {
+        Some((folder, rest)) => vec![(folder, Some(rest))],
+        None => folders
+            .into_iter()
+            .map(|folder| (folder, pattern))
+            .collect(),
+    };
+    searches
+        .into_iter()
+        .map(|(folder, pattern)| {
+            Ok(Search {
+                start: folder.root.clone(),
+                glob: pattern
+                    .map(|pattern| glob(&folder.root, pattern))
+                    .transpose()?,
+                others: all.clone(),
+                folder,
+            })
+        })
+        .collect()
 }
 
 /// Only used as a matcher: as the walk's own override, a glob would bring
@@ -264,7 +360,7 @@ impl BuiltinTool for ReadFile {
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Path relative to the project folder"},
+                    "path": {"type": "string", "description": "Path relative to the project folder, or absolute in another open folder"},
                     "offset": {"type": "integer", "description": "1-based first line (default 1)"},
                     "limit": {"type": "integer", "description": "Number of lines (default 1000)"}
                 },
@@ -283,9 +379,11 @@ impl BuiltinTool for ReadFile {
 
     fn approval(&self, context: &ToolContext<'_>, args: &Value) -> Approval {
         // A path that cannot be resolved is not read either.
-        match string(args, "path").map(|name| ProjectPath::resolve(context.root, name)) {
+        match string(args, "path")
+            .map(|name| ProjectPath::resolve(context.root, context.folders, name))
+        {
             Some(Ok(path)) if path.is_protected() => {
-                Approval::AskAnyway(format!("read_file {}", shown(path.relative())))
+                Approval::AskAnyway(format!("read_file {}", path.name()))
             }
             _ => Approval::NotNeeded,
         }
@@ -302,10 +400,11 @@ impl BuiltinTool for ReadFile {
         let offset = integer(&args, "offset").unwrap_or(1).max(1);
         let limit = integer(&args, "limit").unwrap_or(DEFAULT_LINES).max(1);
         let root = context.root.to_path_buf();
+        let others = context.folders.to_vec();
         blocking(move || {
-            let path = ProjectPath::resolve(&root, &name)?;
+            let path = ProjectPath::resolve(&root, &others, &name)?;
             let text = read_text(&path.full).with_context(|| format!("cannot read `{name}`"))?;
-            excerpt(&shown(path.relative()), &text, offset, limit)
+            excerpt(&path.name(), &text, offset, limit)
         })
         .await
     }
@@ -390,26 +489,36 @@ impl BuiltinTool for FindFiles {
             return "Error: missing `pattern`".to_string();
         };
         let root = context.root.to_path_buf();
+        let others = context.folders.to_vec();
         blocking(move || {
-            let root = root.canonicalize()?;
-            let glob = glob(&root, &pattern)?;
+            let searches = searches(&root, &others, Some(&pattern))?;
             let deadline = Instant::now() + TIME_LIMIT;
             let mut found = Vec::new();
             let mut total = 0;
             let mut stopped = false;
             // The time limit also counts for files that do not match.
-            for (path, name) in walk(root.clone(), &root, None) {
-                if Instant::now() > deadline {
-                    stopped = true;
-                    break;
-                }
-                let relative = path.strip_prefix(&root).unwrap_or(&path);
-                if !glob.matched(relative, false).is_whitelist() {
-                    continue;
-                }
-                total += 1;
-                if found.len() < MAX_FILES {
-                    found.push(name);
+            'searches: for search in searches {
+                let (root, glob) = (search.folder.root, search.glob);
+                let folder = Folder {
+                    root: root.clone(),
+                    ..search.folder
+                };
+                for (path, name) in walk(folder, &root, None, search.others) {
+                    if Instant::now() > deadline {
+                        stopped = true;
+                        break 'searches;
+                    }
+                    let relative = path.strip_prefix(&root).unwrap_or(&path);
+                    if glob
+                        .as_ref()
+                        .is_some_and(|glob| !glob.matched(relative, false).is_whitelist())
+                    {
+                        continue;
+                    }
+                    total += 1;
+                    if found.len() < MAX_FILES {
+                        found.push(name);
+                    }
                 }
             }
             let mut text = if found.is_empty() {
@@ -480,25 +589,38 @@ impl BuiltinTool for SearchText {
             return "Error: missing `pattern`".to_string();
         };
         let root = context.root.to_path_buf();
-        blocking(move || search(&root, &pattern, &args)).await
+        let others = context.folders.to_vec();
+        blocking(move || search(&root, &others, &pattern, &args)).await
     }
 }
 
-fn search(root: &Path, pattern: &str, args: &Value) -> Result<String> {
+fn search(root: &Path, others: &[PathBuf], pattern: &str, args: &Value) -> Result<String> {
     let regex = regex::RegexBuilder::new(pattern)
         .case_insensitive(args.get("ignore_case").and_then(Value::as_bool) == Some(true))
         .build()
         .context("invalid `pattern`")?;
-    let start = ProjectPath::resolve(root, string(args, "path").unwrap_or("."))?;
-    if start.is_protected() {
-        bail!(
-            "`{}` is ignored by Git or private and is not searched",
-            shown(start.relative())
-        );
-    }
-    let glob = string(args, "glob")
-        .map(|pattern| glob(&start.root, pattern))
-        .transpose()?;
+    let files = string(args, "glob");
+    let searches = match string(args, "path") {
+        None => searches(root, others, files)?,
+        Some(path) => {
+            let start = ProjectPath::resolve(root, others, path)?;
+            if start.is_protected() {
+                bail!(
+                    "`{}` is ignored by Git or private and is not searched",
+                    start.name()
+                );
+            }
+            let files = files.map(|files| start.folder.glob_inside(files).unwrap_or(files));
+            vec![Search {
+                glob: files
+                    .map(|files| glob(&start.folder.root, files))
+                    .transpose()?,
+                start: start.full,
+                folder: start.folder,
+                others: Vec::new(),
+            }]
+        }
+    };
     let context = integer(args, "context").unwrap_or(0).min(MAX_CONTEXT_LINES);
     let limit = integer(args, "limit")
         .unwrap_or(DEFAULT_MATCHES)
@@ -509,7 +631,10 @@ fn search(root: &Path, pattern: &str, args: &Value) -> Result<String> {
     let mut matches = 0;
     let mut too_large = 0;
     let mut note = None;
-    for (path, name) in walk(start.root.clone(), &start.full, glob) {
+    let files = searches
+        .into_iter()
+        .flat_map(|search| walk(search.folder, &search.start, search.glob, search.others));
+    for (path, name) in files {
         if Instant::now() > deadline {
             note = Some("Stopped at the time limit; the result is incomplete.");
             break;
@@ -632,6 +757,7 @@ mod tests {
             offload,
             lsp: None,
             root,
+            folders: &[],
             memory: None,
             rag: None,
             agent_tools: true,
@@ -781,5 +907,54 @@ mod tests {
         );
         let invalid = search(serde_json::json!({"pattern": "("})).await;
         assert!(invalid.starts_with("Error: invalid `pattern`"), "{invalid}");
+    }
+
+    #[tokio::test]
+    async fn other_open_folders_are_read_and_searched_by_their_absolute_path() {
+        let temp = project();
+        let library = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(library.path().join("src")).unwrap();
+        fs::write(library.path().join("src/button.rs"), "needle\n").unwrap();
+        fs::write(library.path().join(".env"), "KEY=needle\n").unwrap();
+        fs::write(outside.path().join("a.txt"), "needle\n").unwrap();
+        // One more folder inside of the project must not list its files twice.
+        let folders = [library.path().to_path_buf(), temp.path().join("src/deep")];
+        let offload = OffloadStore::default();
+        let context = ToolContext {
+            folders: &folders,
+            ..context(&offload, temp.path())
+        };
+        let run = async |tool: &dyn BuiltinTool, args: Value| {
+            tool.call(&context, &args.to_string()).await
+        };
+        let button = shown(&library.path().join("src/button.rs"));
+        let args = |path: &str| serde_json::json!({ "path": path });
+        let read = run(&ReadFile, args(&button)).await;
+        assert!(read.starts_with(&format!("{button}, lines 1-1")), "{read}");
+        let secret = shown(&library.path().join(".env"));
+        assert_eq!(
+            ReadFile.approval(&context, &args(&secret)),
+            Approval::AskAnyway(format!("read_file {secret}"))
+        );
+        let read = run(&ReadFile, args(&shown(&outside.path().join("a.txt")))).await;
+        assert!(read.contains("outside"), "{read}");
+
+        let deep = shown(&temp.path().join("src/deep/lib.rs"));
+        let found = run(&FindFiles, serde_json::json!({"pattern": "*.rs"})).await;
+        assert_eq!(found, format!("src/main.rs\n{button}\n{deep}"));
+        let pattern = format!("{}/**/*.rs", shown(library.path()));
+        let found = run(&FindFiles, serde_json::json!({ "pattern": pattern })).await;
+        assert_eq!(found, button);
+
+        let all = run(&SearchText, serde_json::json!({"pattern": "needle"})).await;
+        assert!(
+            all.contains("src/main.rs\n") && all.contains(&button),
+            "{all}"
+        );
+        let args = serde_json::json!({"pattern": "needle", "path": "."});
+        assert!(!run(&SearchText, args).await.contains(&button));
+        let args = serde_json::json!({"pattern": "needle", "path": shown(library.path())});
+        assert_eq!(run(&SearchText, args).await, format!("{button}\n1: needle"));
     }
 }

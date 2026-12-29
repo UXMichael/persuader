@@ -1302,7 +1302,7 @@ async fn undo_restores_files_and_commits_step_by_step() {
     assert_eq!(fs::read_to_string(&main).unwrap(), "1\n2\nmine\n");
 
     let change = coder.last_change().unwrap();
-    assert_eq!(change.commit.as_ref().unwrap().1, "persuader: Second");
+    assert_eq!(change.commits[0].1, "persuader: Second");
     assert_eq!(coder.undo(Some(change.id)).unwrap(), change);
     // The same request again does not undo the change before.
     assert!(coder.undo(Some(change.id)).is_err());
@@ -1369,8 +1369,8 @@ async fn undo_works_without_commits() {
     coder.send("go").await.unwrap();
     let change = coder.undo(None).unwrap();
     assert_eq!(
-        (change.files, change.commit),
-        (vec!["main.rs".into()], None)
+        (change.files, change.commits),
+        (vec!["main.rs".into()], Vec::new())
     );
     let content = fs::read_to_string(temp.path().join("main.rs")).unwrap();
     assert_eq!(content, "one\ntwo\n");
@@ -1511,7 +1511,7 @@ async fn edits_by_tools_are_one_commit_and_one_undo_step() {
 
     let change = coder.undo(None).unwrap();
     assert_eq!(change.files, ["local.txt", "main.rs", "src/new.rs"]);
-    assert!(change.commit.is_some());
+    assert!(!change.commits.is_empty());
     assert_eq!(read("main.rs"), "fn old() {}\n");
     assert!(!root.join("src/new.rs").exists() && !root.join("local.txt").exists());
     assert_eq!(coder.repo.as_ref().unwrap().last_commit().unwrap(), start);
@@ -1953,4 +1953,86 @@ async fn the_editor_model_has_its_own_window() {
     coder.implement_architect_plan("plan").await.unwrap();
     assert_eq!(coder.model.context_window, 1_000);
     assert_eq!(coder.model.window_source, WindowSource::Guess);
+}
+
+/// `app` with `library` opened besides it, both Git repositories.
+fn coder_with_library(temp: &Path, replies: Vec<String>) -> (Coder, GitRepo) {
+    let (app, library) = (temp.join("app"), temp.join("library"));
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&library).unwrap();
+    let mut coder = coder_with_repo(&app, replies);
+    gix::init(&library).unwrap();
+    let repo = GitRepo::discover(&library).unwrap();
+    fs::write(library.join("button.rs"), "pub fn button() {}\n").unwrap();
+    repo.commit(&[library.join("button.rs")], "initial")
+        .unwrap();
+    coder.folders = Folders::open(&app, &[library], true).0;
+    (coder, repo)
+}
+
+#[tokio::test]
+async fn an_edit_in_two_folders_is_committed_and_undone_in_both_repositories() {
+    let temp = tempfile::tempdir().unwrap();
+    let button = temp.path().join("library/button.rs");
+    let replies = vec![
+        edit("main.rs", "one\n", "1\n")
+            + "\n\n"
+            + &edit(
+                &model_path(&button),
+                "pub fn button() {}\n",
+                "pub fn button(label: &str) {}\n",
+            ),
+        "First".to_string(),
+        "Second".to_string(),
+        "ok".to_string(),
+    ];
+    let (mut coder, library) = coder_with_library(temp.path(), replies);
+    let app = coder.repo.clone().unwrap();
+    let before = (app.last_commit().unwrap(), library.last_commit().unwrap());
+    coder.send("go").await.unwrap();
+    for repo in [&app, &library] {
+        assert!(repo.dirty_files().unwrap().is_empty());
+    }
+    let change = coder.last_change().unwrap();
+    assert_eq!(change.commits.len(), 2);
+    assert!(change.files.contains(&model_path(&button)));
+
+    // The user has worked on in the library: nothing at all is taken back.
+    let last = library.last_commit().unwrap();
+    fs::write(temp.path().join("library/new.rs"), "x\n").unwrap();
+    library
+        .commit(&[temp.path().join("library/new.rs")], "mine")
+        .unwrap();
+    assert!(coder.undo(None).is_err());
+    assert_ne!(app.last_commit().unwrap(), before.0);
+    let mine = library.last_commit().unwrap();
+    library
+        .undo_commit(&mine, &[temp.path().join("library/new.rs")])
+        .unwrap();
+    assert_eq!(library.last_commit().unwrap(), last);
+
+    coder.undo(None).unwrap();
+    let after = (app.last_commit().unwrap(), library.last_commit().unwrap());
+    assert_eq!(after, before);
+    assert_eq!(fs::read_to_string(&button).unwrap(), "pub fn button() {}\n");
+}
+
+#[tokio::test]
+async fn the_model_knows_the_other_folders_and_their_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let (coder, _) = coder_with_library(temp.path(), Vec::new());
+    let system = &coder.format_messages()[0].content;
+    let library = temp.path().join("library");
+    assert!(system.contains(&format!("- {}", model_path(&library))));
+    assert_eq!(
+        coder.repo_files(),
+        [PathBuf::from("main.rs"), library.join("button.rs")]
+    );
+    let alone = tempfile::tempdir().unwrap();
+    let alone = coder_with_repo(alone.path(), Vec::new());
+    assert!(
+        !alone.format_messages()[0]
+            .content
+            .contains("# More folders")
+    );
 }

@@ -193,6 +193,7 @@ mod tests {
             offload: &offload,
             lsp: None,
             root: temp.path(),
+            folders: &[],
             memory: Some(&store),
             rag: None,
             agent_tools: false,
