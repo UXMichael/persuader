@@ -15,11 +15,12 @@ This guide explains what persuader does and how to use it, topic by topic.
 4. [Chat and edits](chat-and-edits.md) — chat modes, edit formats, git integration, long sessions
 5. [Tools and approvals](tools-and-approvals.md) — agent tools, approval rules, agent profiles
 6. [MCP servers and extensions](mcp-and-extensions.md) — MCP tools, OAuth, SAP ADT, extensions, hooks
-7. [Language servers](language-servers.md) — automatic edit checking, LSP tools
-8. [Knowledge](knowledge.md) — memory, semantic search, documents, Claude skills
-9. [Teams and Kanban boards](teams-and-boards.md) — team mode, subagents, boards
-10. [Editor integration](editor-integration.md) — ACP mode in JetBrains, Zed, VS Code
-11. [Commands and options](commands-and-options.md) — slash commands, CLI options, files written by the tool
+7. [Creating extensions](creating-extensions.md) — build, test and share an extension of your own
+8. [Language servers](language-servers.md) — automatic edit checking, LSP tools
+9. [Knowledge](knowledge.md) — memory, semantic search, documents, Claude skills
+10. [Teams and Kanban boards](teams-and-boards.md) — team mode, subagents, boards
+11. [Editor integration](editor-integration.md) — ACP mode in JetBrains, Zed, VS Code
+12. [Commands and options](commands-and-options.md) — slash commands, CLI options, files written by the tool
 
 ## The idea in one paragraph
 

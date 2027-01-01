@@ -994,6 +994,7 @@ name clash the personal skill wins, then the nearest one.
 An extension is a folder that bundles MCP servers, skills, slash commands, agent profiles, prompts and hooks,
 so that they are installed, allowed and switched off together. It is in `extensions/` next to the user config
 (for all projects) or in `.persuader/extensions/` of a project, where you can commit it for everyone.
+[Creating extensions](docs/user-guide/creating-extensions.md) shows step by step how to build one.
 
 ```
 my-kit/

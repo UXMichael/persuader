@@ -120,6 +120,8 @@ can commit it for everyone. The only required file is the manifest:
 }
 ```
 
+[Creating extensions](creating-extensions.md) shows step by step how to build one.
+
 Beside the manifest it can hold `commands/<name>.md` (a slash command), `skills/<name>/SKILL.md`
 (as in Claude Code) and `prompts/` (replaces built-in prompts).
 
@@ -131,8 +133,9 @@ Beside the manifest it can hold `commands/<name>.md` (a slash command), `skills/
 - **`/extensions`** lists them. `/extensions catalog` shows those that come with persuader (code
   review, tests, release notes, a browser with Playwright, documentation with Context7, and two with
   hooks), and `/extensions install [--project] <source>` installs one from the catalog, a folder or
-  a Git repository. Then `enable`, `disable`, `show` and `remove`. Changes apply to new sessions.
-  The desktop app has a page for all of this.
+  a Git repository. Then `enable`, `disable`, `show` and `remove`. Running
+  sessions take over changes with your next message; only prompts need a new start. The desktop app has a
+  page for all of this.
 - **Tool calls still ask.** Allowing an extension starts its servers, it does not approve their
   tools. The servers are named `<extension>-<server>`, which is also the name for rules in
   `approvals` (`"my-kit-db/*": "always"`).
