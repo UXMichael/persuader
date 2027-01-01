@@ -7,8 +7,12 @@
 
 pub mod alias;
 pub mod config;
+#[cfg(feature = "connect")]
+pub mod connect;
 pub mod info;
 pub mod library;
+pub mod list;
 pub mod price;
 pub mod providers;
+pub mod target;
 pub mod usage;

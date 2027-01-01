@@ -300,57 +300,27 @@ mod tests {
         assert!(!priced("claude-cli/Qwen", Some("http://lab/v1")));
     }
 
-    /// persuader's own calculation replaces that of liter-llm.
     #[test]
-    fn costs_are_the_same_as_before() {
-        use liter_llm::cost::{ModelPricing, PricingSource, PricingTier, usage_cost_with_source};
-        use liter_llm::{PromptTokensDetails, Usage};
-        struct Source(ModelPricing);
-        impl PricingSource for Source {
-            fn price(&self, _model: &str) -> Option<ModelPricing> {
-                Some(self.0.clone())
-            }
-        }
-        let mut before = ModelPricing::default();
-        before.input_cost_per_token = 2e-6;
-        before.output_cost_per_token = 1e-5;
-        before.cache_read_input_token_cost = Some(5e-7);
-        before.cache_creation_input_token_cost = Some(2.5e-6);
-        let mut tier = PricingTier::default();
-        tier.min_context_tokens = 200_001;
-        tier.input_cost_per_token = 4e-6;
-        tier.output_cost_per_token = 1e-5;
-        before.tiers = vec![tier];
+    fn cached_tokens_are_part_of_the_input() {
         let entry = json!({"input_cost_per_token": 2e-6, "output_cost_per_token": 1e-5,
             "cache_read_input_token_cost": 5e-7, "cache_creation_input_token_cost": 2.5e-6,
             "input_cost_per_token_above_200k_tokens": 4e-6});
-        let now = Price::from_entry(entry.as_object().unwrap()).unwrap();
-        for (input, output, cache_read, cache_write) in [
-            (1000, 500, 0, 0),
-            (1000, 500, 400, 300),
-            (1000, 0, 800, 900),
-            (200_000, 10, 0, 0),
-            (200_001, 10, 100_000, 50_000),
+        let price = Price::from_entry(entry.as_object().unwrap()).unwrap();
+        for (input, output, cache_read, cache_write, usd) in [
+            (1000, 500, 400, 300, 0.00655),
+            // More cached tokens than there are.
+            (1000, 0, 800, 900, 0.0009),
+            (200_000, 10, 0, 0, 0.4001),
+            (200_001, 10, 100_000, 50_000, 0.375104),
         ] {
-            let usage = Usage {
-                prompt_tokens: input,
-                completion_tokens: output,
-                total_tokens: input + output,
-                prompt_tokens_details: Some(PromptTokensDetails {
-                    cached_tokens: cache_read,
-                    cache_creation_tokens: cache_write,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            let before = usage_cost_with_source(Some(&Source(before.clone())), "", &usage).unwrap();
-            let now = now.cost(Tokens {
+            let tokens = Tokens {
                 input,
                 output,
                 cache_read,
                 cache_write,
-            });
-            assert!((before - now).abs() < 1e-12, "{input}: {before} != {now}");
+            };
+            let cost = price.cost(tokens);
+            assert!((cost - usd).abs() < 1e-12, "{input}: {cost}");
         }
     }
 

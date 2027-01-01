@@ -5,7 +5,7 @@ default-members = [".", "crates/persuader-boards", "crates/persuader-config", "c
 
 [package]
 name = "Persuader"
-version = "0.22.0"
+version = "0.23.0"
 edition = "2024"
 description = "AI pair programming in your terminal"
 license = "Apache-2.0"
@@ -17,6 +17,8 @@ name = "persuader"
 path = "src/main.rs"
 
 [dependencies]
+# The same version as in crates/persuader-models.
+adk-core = { version = "=3.1.0", default-features = false }
 anyhow = "1"
 base64 = "0.23.1"
 async-trait = "0.1"
@@ -31,7 +33,6 @@ htmd = "0.8"
 http = "1"
 # Walks the project like ripgrep (`find_files`, `search_text`).
 ignore = "0.4"
-liter-llm = "3"
 # Text of PDF documents for the semantic search; optional, see [features].
 pdf-extract = { version = "0.12", optional = true }
 open = "5"
@@ -43,7 +44,7 @@ persuader-config = { path = "crates/persuader-config" }
 persuader-extensions = { path = "crates/persuader-extensions" }
 # Database of the documents (LanceDB); optional, see [features].
 persuader-knowledge = { path = "crates/persuader-knowledge", optional = true }
-persuader-models = { path = "crates/persuader-models" }
+persuader-models = { path = "crates/persuader-models", features = ["connect"] }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "rustls", "stream"] }
 rmcp = { version = "=3.17.1", default-features = false, features = ["auth", "client", "reqwest", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "which-command"] }

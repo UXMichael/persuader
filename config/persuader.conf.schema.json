@@ -484,7 +484,8 @@
           }
         },
         "bedrock": {
-          "description": "AWS Bedrock. Unset values fall back to AWS_DEFAULT_REGION / AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and BEDROCK_CROSS_REGION.",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "object",
           "additionalProperties": false,
           "properties": {

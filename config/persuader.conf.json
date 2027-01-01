@@ -102,11 +102,6 @@
         //         "model_prefixes": ["my-provider/"],
         //     },
         // ],
-
-        // "bedrock": {
-        //     "region": "us-east-1",
-        //     "cross_region_prefix": "us",
-        // },
     },
 
     // --- Integrated MCP server -----------------------------------------------

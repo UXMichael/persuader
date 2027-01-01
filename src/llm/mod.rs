@@ -1,19 +1,13 @@
+pub mod adk;
 pub mod claude_cli;
 pub mod connection;
 pub mod model_info;
 pub mod models;
 pub mod usage;
 
-use anyhow::{Context, Result, anyhow};
+use adk::AdkBackend;
+use anyhow::{Result, anyhow};
 use async_trait::async_trait;
-use futures::{Stream, StreamExt};
-use liter_llm::types::{
-    AssistantContent, AssistantMessage, ChatCompletionChunk, ChatCompletionRequest,
-    ChatCompletionResponse, ChatCompletionTool, ChatStreamAccumulator, FinishReason, FunctionCall,
-    FunctionDefinition, InvalidToolArguments, Message, StreamChoice, StreamOptions, SystemMessage,
-    ToolCall, ToolChoice, ToolChoiceMode, ToolMessage, ToolType, UserContent, UserMessage,
-};
-use liter_llm::{DefaultClient, LiterLlmError, LlmClient};
 use model_info::ServedWindow;
 use persuader_models::config::LlmConfig;
 use persuader_models::library::Library;
@@ -246,180 +240,6 @@ fn llm_error(prefix: &str, error: impl std::fmt::Display) -> anyhow::Error {
         Some(error) => anyhow::Error::new(error),
         None => anyhow!("{prefix}: {message}"),
     }
-}
-
-/// Converts a liter-llm error, using its native context window classification
-/// and the provider's reply body for the token counts.
-fn liter_error(prefix: &str, error: LiterLlmError) -> anyhow::Error {
-    if let LiterLlmError::ContextWindowExceeded { .. } = &error {
-        let detail = match error.upstream() {
-            Some(upstream) => format!("{error} {}", upstream.body),
-            None => error.to_string(),
-        };
-        return anyhow::Error::new(context_window_details(&detail.to_ascii_lowercase()));
-    }
-    llm_error(prefix, error)
-}
-
-pub fn convert_message(message: &ChatMessage) -> Message {
-    match message.role.as_str() {
-        "system" => Message::System(SystemMessage {
-            content: UserContent::Text(message.content.clone()),
-            name: None,
-            cache_control: None,
-        }),
-        "assistant" => {
-            let tool_calls = (!message.tool_calls.is_empty()).then(|| {
-                message
-                    .tool_calls
-                    .iter()
-                    .map(|call| ToolCall {
-                        id: call.id.clone(),
-                        call_type: ToolType::Function,
-                        function: FunctionCall {
-                            name: call.name.clone(),
-                            arguments: call.arguments.clone(),
-                        },
-                    })
-                    .collect()
-            });
-            let content = if tool_calls.is_some() && message.content.is_empty() {
-                None
-            } else {
-                Some(AssistantContent::Text(message.content.clone()))
-            };
-            Message::Assistant(AssistantMessage {
-                content,
-                tool_calls,
-                ..Default::default()
-            })
-        }
-        "tool" => Message::Tool(ToolMessage {
-            content: UserContent::Text(message.content.clone()),
-            tool_call_id: message.tool_call_id.clone().unwrap_or_default(),
-            name: None,
-            is_error: None,
-        }),
-        _ => Message::User(UserMessage {
-            content: UserContent::Text(message.content.clone()),
-            name: None,
-        }),
-    }
-}
-
-pub fn convert_tools(tools: &[ToolSpec]) -> Option<Vec<ChatCompletionTool>> {
-    (!tools.is_empty()).then(|| {
-        tools
-            .iter()
-            .map(|tool| ChatCompletionTool {
-                tool_type: ToolType::Function,
-                function: FunctionDefinition {
-                    name: tool.name.clone(),
-                    description: tool.description.clone(),
-                    parameters: Some(tool.parameters.clone()),
-                    strict: None,
-                },
-                cache_control: None,
-            })
-            .collect()
-    })
-}
-
-pub fn build_request(
-    model: &str,
-    messages: &[ChatMessage],
-    tools: &[ToolSpec],
-) -> ChatCompletionRequest {
-    let tools = convert_tools(tools);
-    ChatCompletionRequest {
-        model: model.to_string(),
-        messages: messages.iter().map(convert_message).collect(),
-        tool_choice: tools
-            .as_ref()
-            .map(|_| ToolChoice::Mode(ToolChoiceMode::Auto)),
-        tools,
-        ..Default::default()
-    }
-}
-
-/// Converts a liter-llm response (streamed or not) into an [`LlmResponse`].
-/// Tool calls without a name are dropped, missing ids are generated.
-pub fn convert_response(response: ChatCompletionResponse) -> LlmResponse {
-    let usage = response.usage.unwrap_or_default();
-    let cache = usage.prompt_tokens_details.unwrap_or_default();
-    let choice = response.choices.into_iter().next();
-    let truncated = choice
-        .as_ref()
-        .is_some_and(|choice| choice.finish_reason == Some(FinishReason::Length));
-    let mut message = choice.map(|choice| choice.message).unwrap_or_default();
-    let tool_calls = message
-        .tool_calls
-        .take()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|call| !call.function.name.is_empty())
-        .enumerate()
-        .map(|(position, call)| ToolCallRequest {
-            id: if call.id.is_empty() {
-                format!("call_{position}")
-            } else {
-                call.id
-            },
-            name: call.function.name,
-            arguments: call.function.arguments,
-        })
-        .collect();
-    LlmResponse {
-        text: message.into_text().unwrap_or_default(),
-        tokens: Tokens {
-            input: usage.prompt_tokens,
-            output: usage.completion_tokens,
-            cache_read: cache.cached_tokens,
-            cache_write: cache.cache_creation_tokens,
-        },
-        price: None,
-        tool_calls,
-        truncated,
-    }
-}
-
-/// Drains a chat stream with liter-llm's [`ChatStreamAccumulator`], passing
-/// every content fragment to `on_chunk`. Tool call arguments are kept as
-/// streamed, and a stream that ends without a finish reason (some local
-/// servers omit it) is accepted.
-pub async fn collect_stream<S>(
-    stream: S,
-    on_chunk: &mut Option<Box<dyn FnMut(String) + Send>>,
-) -> std::result::Result<ChatCompletionResponse, LiterLlmError>
-where
-    S: Stream<Item = std::result::Result<ChatCompletionChunk, LiterLlmError>>,
-{
-    let mut stream = std::pin::pin!(stream);
-    let mut accumulator =
-        ChatStreamAccumulator::new().with_invalid_tool_arguments(InvalidToolArguments::Preserve);
-    let mut finished = false;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
-        for choice in &chunk.choices {
-            finished |= choice.finish_reason.is_some();
-            if let (Some(fragment), Some(callback)) = (&choice.delta.content, on_chunk.as_mut()) {
-                if !fragment.is_empty() {
-                    callback(fragment.clone());
-                }
-            }
-        }
-        accumulator.push(&chunk);
-    }
-    if !finished {
-        accumulator.push(&ChatCompletionChunk {
-            choices: vec![StreamChoice {
-                finish_reason: Some(FinishReason::Stop),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-    }
-    accumulator.finish()
 }
 
 fn normalize_tool_name(name: &str) -> String {
@@ -696,109 +516,21 @@ pub trait LlmBackend: Send + Sync {
     }
 }
 
-/// Sends requests through liter-llm, configured by the `llm` object
-/// of the config ([`LlmConfig`]).
-pub struct LiterBackend {
-    pub config: LlmConfig,
-}
-
-impl LiterBackend {
-    pub fn new(config: LlmConfig) -> Self {
-        Self { config }
-    }
-
-    /// Applies `temperature` and `max_tokens` from the config, which liter-llm
-    /// leaves to the caller as request parameters.
-    fn request(
-        &self,
-        model: &str,
-        messages: &[ChatMessage],
-        tools: &[ToolSpec],
-        stream: bool,
-    ) -> ChatCompletionRequest {
-        let mut request = build_request(model, messages, tools);
-        request.temperature = self.config.temperature;
-        request.max_tokens = self.config.max_tokens;
-        // liter-llm asks only OpenAI, Azure and custom servers for the tokens of
-        // a streamed answer. Without them the size of a request stays a guess.
-        let hint = self.config.model_hint.as_deref().unwrap_or(model);
-        if stream && reports_usage_on_request(hint) {
-            request.stream_options = Some(StreamOptions {
-                include_usage: Some(true),
-            });
-        }
-        request
-    }
-}
-
-#[async_trait]
-impl LlmBackend for LiterBackend {
-    async fn send(
-        &self,
-        model: &str,
-        messages: &[ChatMessage],
-        tools: &[ToolSpec],
-        stream: bool,
-        mut on_chunk: Option<Box<dyn FnMut(String) + Send>>,
-    ) -> Result<LlmResponse> {
-        let client = client(&self.config, model)?;
-        let request = self.request(model, messages, tools, stream);
-        let response = if stream {
-            let chunks = client
-                .chat_stream(request)
-                .await
-                .map_err(|error| liter_error("LLM stream failed", error))?;
-            collect_stream(chunks, &mut on_chunk)
-                .await
-                .map_err(|error| liter_error("LLM stream failed", error))?
-        } else {
-            client
-                .chat(request)
-                .await
-                .map_err(|error| liter_error("LLM request failed", error))?
-        };
-        Ok(convert_response(response))
-    }
-}
-
-/// A client of liter-llm for `model`. The only place that turns persuader's
-/// config into liter-llm's, which has the same keys.
-fn client(config: &LlmConfig, model: &str) -> Result<DefaultClient> {
-    let converted: liter_llm::LlmConfig = serde_json::to_value(config)
-        .and_then(serde_json::from_value)
-        .context("invalid [llm] configuration")?;
-    let builder = converted
-        .into_client_builder()
-        .map_err(|error| anyhow!("invalid [llm] configuration: {error}"))?;
-    let hint = config.model_hint.as_deref().unwrap_or(model);
-    DefaultClient::new(builder.build(), Some(hint)).context("could not initialize LLM client")
-}
-
-/// Servers that are known to accept `stream_options`; others may refuse it.
-fn reports_usage_on_request(model: &str) -> bool {
-    model.split_once('/').is_some_and(|(provider, _)| {
-        matches!(
-            provider,
-            "lemonade" | "lmstudio" | "llamacpp" | "vllm" | "hosted_vllm"
-        )
-    })
-}
-
 /// Picks the backend by the model's provider: the Claude Code CLI for `claude-cli` models
-/// (see [`claude_cli`]), liter-llm for all others. The model can change at runtime (`/model`),
+/// (see [`claude_cli`]), adk-rust for all others. The model can change at runtime (`/model`),
 /// so the choice is made per request.
 ///
 /// Models of a profile in the model library go to the server of the profile. The library is
 /// read again for every request, too: the desktop app can change it while the agent runs.
 pub struct ProviderBackend {
-    liter: LiterBackend,
+    config: LlmConfig,
     claude_cli: claude_cli::ClaudeCliBackend,
 }
 
 impl ProviderBackend {
     pub fn new(config: LlmConfig) -> Self {
         Self {
-            liter: LiterBackend::new(config),
+            config,
             claude_cli: claude_cli::ClaudeCliBackend,
         }
     }
@@ -819,17 +551,17 @@ impl LlmBackend for ProviderBackend {
                 .send(model, messages, tools, stream, on_chunk)
                 .await
         } else {
-            let (routed, config) = route(model, &self.liter.config)?;
-            let mut response = LiterBackend::new(config)
+            let (routed, config) = route(model, &self.config)?;
+            let mut response = AdkBackend { config }
                 .send(&routed, messages, tools, stream, on_chunk)
                 .await?;
-            response.price = price(model, &self.liter.config);
+            response.price = price(model, &self.config);
             Ok(response)
         }
     }
 
     async fn context_window(&self, model: &str) -> ServedWindow {
-        served_context_window(model, &self.liter.config).await
+        served_context_window(model, &self.config).await
     }
 }
 
@@ -841,7 +573,7 @@ fn price(model: &str, base: &LlmConfig) -> Option<Price> {
     library.price(info, model, base.base_url.as_deref())
 }
 
-/// The model id for liter-llm and the client configuration for `model`: those of its profile
+/// The model id with its provider and the configuration for `model`: those of its profile
 /// in the user's model library, else `base` (see [`Library::route`]).
 pub fn route(model: &str, base: &LlmConfig) -> Result<(String, LlmConfig)> {
     match Library::load_user() {
@@ -999,7 +731,6 @@ impl<T: LlmBackend> LlmBackend for std::sync::Arc<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use liter_llm::types::{StreamDelta, StreamFunctionCall, StreamToolCall};
 
     fn ide_tools() -> Vec<ToolSpec> {
         vec![ToolSpec {
@@ -1094,164 +825,6 @@ mod tests {
         )));
     }
 
-    fn spec() -> ToolSpec {
-        ToolSpec {
-            name: "fs__read".into(),
-            description: Some("Read a file".into()),
-            parameters: serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}}),
-        }
-    }
-
-    #[test]
-    fn request_without_tools_has_no_tool_fields() {
-        let request = build_request("m", &[ChatMessage::new("user", "hi")], &[]);
-        assert!(request.tools.is_none());
-        assert!(request.tool_choice.is_none());
-        let body = serde_json::to_value(&request).unwrap();
-        assert!(body.get("tools").is_none());
-        assert!(body.get("tool_choice").is_none());
-    }
-
-    #[test]
-    fn request_with_tools_sets_auto_choice() {
-        let request = build_request("m", &[ChatMessage::new("user", "hi")], &[spec()]);
-        let tools = request.tools.unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].function.name, "fs__read");
-        assert_eq!(
-            tools[0].function.description.as_deref(),
-            Some("Read a file")
-        );
-        assert_eq!(tools[0].function.parameters, Some(spec().parameters));
-        assert_eq!(
-            request.tool_choice,
-            Some(ToolChoice::Mode(ToolChoiceMode::Auto))
-        );
-    }
-
-    #[test]
-    fn converts_tool_call_and_result_messages() {
-        let call = ToolCallRequest {
-            id: "call_1".into(),
-            name: "fs__read".into(),
-            arguments: "{\"path\":\"a\"}".into(),
-        };
-        match convert_message(&ChatMessage::assistant_tool_calls("", vec![call])) {
-            Message::Assistant(message) => {
-                assert!(message.content.is_none());
-                let calls = message.tool_calls.unwrap();
-                assert_eq!(calls[0].id, "call_1");
-                assert_eq!(calls[0].function.name, "fs__read");
-                assert_eq!(calls[0].function.arguments, "{\"path\":\"a\"}");
-            }
-            other => panic!("unexpected message {other:?}"),
-        }
-        match convert_message(&ChatMessage::tool_result("call_1", "contents")) {
-            Message::Tool(message) => {
-                assert_eq!(message.tool_call_id, "call_1");
-                assert_eq!(message.content, UserContent::Text("contents".into()));
-            }
-            other => panic!("unexpected message {other:?}"),
-        }
-        match convert_message(&ChatMessage::new("assistant", "plain")) {
-            Message::Assistant(message) => {
-                assert_eq!(
-                    message.content,
-                    Some(AssistantContent::Text("plain".into()))
-                );
-                assert!(message.tool_calls.is_none());
-            }
-            other => panic!("unexpected message {other:?}"),
-        }
-    }
-
-    fn fragment(
-        index: u32,
-        id: Option<&str>,
-        name: Option<&str>,
-        args: Option<&str>,
-    ) -> StreamToolCall {
-        StreamToolCall {
-            index,
-            id: id.map(Into::into),
-            call_type: id.map(|_| ToolType::Function),
-            function: Some(StreamFunctionCall {
-                name: name.map(Into::into),
-                arguments: args.map(Into::into),
-            }),
-            thought_signature: None,
-        }
-    }
-
-    fn delta_chunk(delta: StreamDelta) -> ChatCompletionChunk {
-        ChatCompletionChunk {
-            choices: vec![StreamChoice {
-                delta,
-                ..Default::default()
-            }],
-            ..Default::default()
-        }
-    }
-
-    fn tool_chunk(fragment: StreamToolCall) -> ChatCompletionChunk {
-        delta_chunk(StreamDelta {
-            tool_calls: Some(vec![fragment]),
-            ..Default::default()
-        })
-    }
-
-    async fn collect(
-        chunks: Vec<ChatCompletionChunk>,
-        on_chunk: Option<Box<dyn FnMut(String) + Send>>,
-    ) -> LlmResponse {
-        let mut on_chunk = on_chunk;
-        let stream = futures::stream::iter(chunks.into_iter().map(Ok));
-        convert_response(collect_stream(stream, &mut on_chunk).await.unwrap())
-    }
-
-    #[tokio::test]
-    async fn accumulates_fragmented_stream_tool_calls() {
-        let chunks = vec![
-            tool_chunk(fragment(0, Some("call_a"), Some("fs__read"), Some(""))),
-            tool_chunk(fragment(1, Some("call_b"), Some("docs__search"), None)),
-            tool_chunk(fragment(0, None, None, Some("{\"pa"))),
-            tool_chunk(fragment(1, None, None, Some("{\"q\":\"x\"}"))),
-            tool_chunk(fragment(0, None, None, Some("th\":\"a\"}"))),
-        ];
-        let calls = collect(chunks, None).await.tool_calls;
-        assert_eq!(
-            calls,
-            vec![
-                ToolCallRequest {
-                    id: "call_a".into(),
-                    name: "fs__read".into(),
-                    arguments: "{\"path\":\"a\"}".into(),
-                },
-                ToolCallRequest {
-                    id: "call_b".into(),
-                    name: "docs__search".into(),
-                    arguments: "{\"q\":\"x\"}".into(),
-                },
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn deserialized_stream_chunks_accumulate() {
-        let chunks = [
-            r#"{"index":0,"id":"call_1","type":"function","function":{"name":"fs__read","arguments":""}}"#,
-            r#"{"index":0,"function":{"arguments":"{\"path\":"}}"#,
-            r#"{"index":0,"function":{"arguments":"\"src\"}"}}"#,
-        ]
-        .into_iter()
-        .map(|chunk| tool_chunk(serde_json::from_str::<StreamToolCall>(chunk).unwrap()))
-        .collect();
-        let calls = collect(chunks, None).await.tool_calls;
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].id, "call_1");
-        assert_eq!(calls[0].arguments, "{\"path\":\"src\"}");
-    }
-
     #[test]
     fn recognizes_llama_cpp_context_errors() {
         let message = r#"context window exceeded: Engine protocol predict request returned 400: {"error":{"code":400,"message":"request (94066 tokens) exceeds the available context size (65536 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":94066,"n_ctx":65536}}"#;
@@ -1271,85 +844,6 @@ mod tests {
         let error = llm_error("LLM request failed", "401 invalid api key");
         assert!(error.downcast_ref::<ContextWindowExceeded>().is_none());
         assert_eq!(error.to_string(), "LLM request failed: 401 invalid api key");
-    }
-
-    #[tokio::test]
-    async fn streams_cut_off_by_the_token_limit_are_marked_truncated() {
-        let mut cut = delta_chunk(StreamDelta {
-            content: Some("tableau/src/lib.rs\n```rust\nfn".into()),
-            ..Default::default()
-        });
-        cut.choices[0].finish_reason = Some(FinishReason::Length);
-        assert!(collect(vec![cut.clone()], None).await.truncated);
-
-        cut.choices[0].finish_reason = Some(FinishReason::Stop);
-        assert!(!collect(vec![cut], None).await.truncated);
-    }
-
-    #[tokio::test]
-    async fn missing_stream_ids_are_generated() {
-        let chunks = vec![tool_chunk(fragment(0, None, Some("fs__read"), Some("{}")))];
-        assert_eq!(collect(chunks, None).await.tool_calls[0].id, "call_0");
-    }
-
-    #[tokio::test]
-    async fn streams_text_usage_and_forwards_fragments() {
-        let text = |content: &str| {
-            delta_chunk(StreamDelta {
-                content: Some(content.into()),
-                ..Default::default()
-            })
-        };
-        let mut done = text("lo");
-        done.choices[0].finish_reason = Some(FinishReason::Stop);
-        done.usage = Some(liter_llm::types::Usage {
-            prompt_tokens: 7,
-            completion_tokens: 2,
-            total_tokens: 9,
-            ..Default::default()
-        });
-        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let sink = seen.clone();
-        let response = collect(
-            vec![text("Hel"), done],
-            Some(Box::new(move |chunk| sink.lock().unwrap().push(chunk))),
-        )
-        .await;
-        assert_eq!(response.text, "Hello");
-        assert_eq!(response.tokens.input, 7);
-        assert_eq!(response.tokens.output, 2);
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec!["Hel".to_string(), "lo".to_string()]
-        );
-    }
-
-    #[tokio::test]
-    async fn keeps_invalid_streamed_tool_arguments() {
-        let chunks = vec![tool_chunk(fragment(
-            0,
-            Some("c"),
-            Some("fs__read"),
-            Some("{\"pa"),
-        ))];
-        assert_eq!(collect(chunks, None).await.tool_calls[0].arguments, "{\"pa");
-    }
-
-    #[test]
-    fn llm_config_request_parameters_are_applied() {
-        let backend = LiterBackend::new(LlmConfig {
-            temperature: Some(0.2),
-            max_tokens: Some(512),
-            ..Default::default()
-        });
-        let request = backend.request("openai/gpt-4o", &[], &[], true);
-        assert_eq!(request.temperature, Some(0.2));
-        assert_eq!(request.max_tokens, Some(512));
-
-        let request =
-            LiterBackend::new(LlmConfig::default()).request("openai/gpt-4o", &[], &[], true);
-        assert_eq!(request.temperature, None);
-        assert_eq!(request.max_tokens, None);
     }
 
     #[test]
@@ -1402,45 +896,5 @@ mod tests {
             crate::coders::tool_specs_tokens(std::slice::from_ref(&compact))
                 < crate::coders::tool_specs_tokens(std::slice::from_ref(&spec)) / 3
         );
-    }
-
-    #[test]
-    fn native_context_window_errors_are_converted() {
-        let error = LiterLlmError::ContextWindowExceeded {
-            message: "request (94066 tokens) exceeds the available context size (65536 tokens)"
-                .into(),
-            upstream: None,
-        };
-        let error = liter_error("LLM request failed", error);
-        let error = error.downcast_ref::<ContextWindowExceeded>().unwrap();
-        assert_eq!(error.prompt_tokens, Some(94_066));
-        assert_eq!(error.context_size, Some(65_536));
-    }
-
-    #[test]
-    fn local_servers_are_asked_for_the_tokens_of_streams() {
-        let backend = LiterBackend::new(LlmConfig::default());
-        let asked = |model: &str, stream| {
-            let request = backend.request(model, &[], &[], stream);
-            request.stream_options.and_then(|it| it.include_usage)
-        };
-        assert_eq!(asked("lemonade/qwen", true), Some(true));
-        assert_eq!(asked("lemonade/qwen", false), None);
-        assert_eq!(asked("mistral/large", true), None);
-    }
-
-    #[tokio::test]
-    async fn reads_the_tokens_lemonade_reports_at_the_end_of_a_stream() {
-        let chunks = [
-            serde_json::json!({"id": "a", "object": "chat.completion.chunk", "created": 1, "model": "m",
-                "choices": [{"index": 0, "delta": {"content": "OK"}, "finish_reason": "stop"}], "usage": null}),
-            serde_json::json!({"id": "a", "object": "chat.completion.chunk", "created": 1, "model": "m",
-                "choices": [], "usage": {"prompt_tokens": 29, "completion_tokens": 18, "total_tokens": 47,
-                "prompt_tokens_details": {"cached_tokens": 0}, "max_kv_token_capacity": 131072}}),
-        ];
-        let chunks = chunks.map(|chunk| serde_json::from_value(chunk).unwrap());
-        let stream = futures::stream::iter(chunks.into_iter().map(Ok));
-        let response = convert_response(collect_stream(stream, &mut None).await.unwrap());
-        assert_eq!((response.tokens.input, response.tokens.output), (29, 18));
     }
 }

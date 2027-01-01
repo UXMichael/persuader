@@ -10,7 +10,7 @@ change. It also runs MCP tools, including an integrated SAP ADT server and the h
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.89+).
 - Workspace: root crate (binary only, **no lib target**) plus the `tableau` crate in
   `src/mcp/tableau/` (its own Cargo package, not a module of the root crate).
-- LLM calls go through `liter-llm` 3; MCP through `rmcp`, pinned to `=3.17.1` in **both** crates.
+- LLM calls go through adk-rust (`adk-core`, `adk-model` `=3.1.0`); MCP through `rmcp`, pinned to `=3.17.1` in **both** crates.
   Bump the pin in both `Cargo.toml` files together.
 - The desktop app is a repository of its own, [persuader-workbench](https://github.com/UXMichael/persuader-workbench). It
   includes this one as a Git submodule and uses the crates in `crates/`, the config schema and
@@ -50,9 +50,9 @@ src/cli/           args.rs (clap; every flag has a PERSUADER_* env var), config.
                    approver.rs (tool-call approval)
 src/coders/        Coder: chat/edit/reflect loop (mod.rs); edit formats editblock.rs, udiff.rs,
                    wholefile.rs; shell.rs
-src/llm/           ChatMessage/ToolSpec types, liter-llm backend, streaming (mod.rs); model
+src/llm/           ChatMessage/ToolSpec types, backends (mod.rs), adk-rust backend, streaming (adk.rs); model
                    aliases + per-model settings (models.rs); LiteLLM metadata (model_info.rs);
-                   claude_cli.rs: claude-cli/<model> provider outside liter-llm; ProviderBackend
+                   claude_cli.rs: claude-cli/<model> provider outside adk-rust; ProviderBackend
 src/context/       OffloadStore (large tool output to files), history summarization; memory.rs
                    (notes across sessions); embeddings.rs (fastembed, feature `embeddings`)
 src/team/          team mode (--team): member Coders sharing the lead's tools/approver; team_ask
