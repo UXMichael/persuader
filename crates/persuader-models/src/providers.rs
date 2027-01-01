@@ -55,10 +55,8 @@ pub fn find(name: &str) -> Option<&'static Provider> {
 /// The provider a model id belongs to, and the provider's own name of the
 /// model. A known name is found without its provider, too (`claude-…`, `gpt-…`).
 pub fn of_model(model: &str) -> Option<(&'static Provider, &str)> {
-    if let Some((prefix, name)) = model.split_once('/')
-        && let Some(provider) = find(prefix)
-    {
-        return Some((provider, name));
+    if let Some((prefix, name)) = model.split_once('/') {
+        return find(prefix).map(|provider| (provider, name));
     }
     all()
         .iter()
@@ -118,6 +116,7 @@ mod tests {
             Some(("groq", "openai/gpt-oss"))
         );
         assert_eq!(owner("work/gpt-5"), None);
+        assert_eq!(owner("claude-cli/opus"), None);
         assert_eq!(owner("qwen3"), None);
     }
 }

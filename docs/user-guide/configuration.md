@@ -50,8 +50,8 @@ rules such as `always` and `allow_commands` count only in the user config or a f
 Top-level keys are named like the command-line options: `"map-tokens"` sets `--map-tokens`. The
 `llm` object says where requests go:
 `model`, `api_key`, `base_url`, `model_hint`, `timeout_secs` (60), `connect_timeout_secs` (10),
-`max_retries` (3), `load_env` (true), `temperature`, `max_tokens`, `headers`, `providers`,
-`bedrock`. A top-level `model` or `--model` takes precedence over `llm.model`.
+`max_retries` (3), `load_env` (true), `temperature`, `max_tokens`, `headers`, `providers`.
+A top-level `model` or `--model` takes precedence over `llm.model`.
 
 Example — a project that uses a local model and adds files to the chat:
 
@@ -69,7 +69,7 @@ Example — a project that uses a local model and adds files to the chat:
 
 ## API keys
 
-LLM requests go through [liter-llm](https://crates.io/crates/liter-llm). Set the environment
+LLM requests go through [adk-rust](https://crates.io/crates/adk-rust). Set the environment
 variable for your provider:
 
 ```sh

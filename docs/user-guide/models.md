@@ -7,8 +7,7 @@ Choose a model with `--model` or `/model` during a session. The default is
 [Ollama](https://ollama.com), run `ollama pull qwen2.5-coder:7b`, and persuader reaches it at
 `http://localhost:11434`.
 
-Model ids follow the `<provider>/<model>` pattern of
-[liter-llm](https://crates.io/crates/liter-llm); the provider names come from persuader's
+Model ids follow the `<provider>/<model>` pattern; the provider names come from persuader's
 [provider list](../../crates/persuader-models/src/providers.json).
 Built-in aliases save typing:
 

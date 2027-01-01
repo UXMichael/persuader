@@ -14,7 +14,7 @@ What it does:
 
 - **Chat and edit**: add files to the chat, the model answers with edits in one of several
   [edit formats](#edit-formats), persuader applies them and auto-commits each change in git.
-- **Any model**: 300+ providers through [liter-llm](https://crates.io/crates/liter-llm), local servers
+- **Any model**: 300+ providers through [adk-rust](https://crates.io/crates/adk-rust), local servers
   (Ollama, LM Studio, llama.cpp, Lemonade, ...) and Claude through a
   [Claude subscription](#claude-subscription-without-an-api-key-claude-code-cli) without an API key.
 - **Repository map**: a tree-sitter and PageRank summary of the code base, so the model finds
@@ -136,8 +136,8 @@ next to it; the TOML file stays but is no longer read.
 Top-level keys are named like the command-line options (`map-tokens` sets `--map-tokens`). The `llm`
 object says where requests go: `model`, `api_key`, `base_url`, `model_hint`, `timeout_secs` (60),
 `connect_timeout_secs` (10), `max_retries` (3), `load_env` (true), `max_response_bytes`,
-`blocked_networks`, `temperature`, `max_tokens`, `headers`, `providers` and
-`bedrock`. A top-level `model` or `--model` takes precedence over `llm.model`; `--api-key`,
+`blocked_networks`, `temperature`, `max_tokens`, `headers` and
+`providers`. A top-level `model` or `--model` takes precedence over `llm.model`; `--api-key`,
 `--api-base` and `--timeout` take precedence over `api_key`, `base_url` and `timeout_secs`.
 
 For example, a project can choose a local model and add files to the chat:
@@ -156,10 +156,10 @@ For example, a project can choose a local model and add files to the chat:
 
 ## Configuring an API key
 
-LLM requests go through [`liter-llm`](https://crates.io/crates/liter-llm), which supports more than 300 providers
-(the [provider list](crates/persuader-models/src/providers.json) has their names, addresses and environment variables). One without an address,
-such as `azure`, needs a `base_url`. Set the environment variable
-for your provider:
+LLM requests go through [adk-rust](https://crates.io/crates/adk-rust): Anthropic and Gemini in their own way, all other providers with the protocol of
+OpenAI. persuader knows more than 300 of them (the [provider list](crates/persuader-models/src/providers.json) has their names, addresses and
+environment variables). One without an address, such as `azure`, `vertex_ai` or `bedrock`, needs a `base_url` that speaks the protocol of
+OpenAI. Set the environment variable for your provider:
 
 ```sh
 # Linux / macOS
@@ -263,7 +263,7 @@ The [workbench](https://github.com/UXMichael/persuader-workbench) keeps the fold
 
 Choose a model with `--model`. The default is `ollama/qwen2.5-coder:7b`, a local model that needs no
 API key: install [Ollama](https://ollama.com), run `ollama pull qwen2.5-coder:7b`, and persuader
-reaches it at Ollama's default URL `http://localhost:11434`. Any liter-llm model id with provider
+reaches it at Ollama's default URL `http://localhost:11434`. Any model id with provider
 prefix works (`<provider>/<model>`, provider names from the [provider list](crates/persuader-models/src/providers.json)), and these
 aliases are built in:
 
@@ -1654,14 +1654,14 @@ src/
     rpc.rs         newline-delimited JSON-RPC transport on stdin/stdout
   cli/             terminal front end
     args.rs        command-line options (clap)
-    config.rs      merged config to options, liter-llm `llm` table, precedence
+    config.rs      merged config to options, `llm` object, precedence
     spinner.rs     "Thinking" spinner while waiting for the model
     io.rs          terminal input/output, completion, history
     commands.rs    slash-command parsing, glob expansion and handlers
     shell.rs       running /run, /test and suggested shell commands
     approver.rs    console confirmation of MCP tool calls
     errors.rs      user-facing descriptions of request errors
-  llm/             LLM backend trait, liter-llm backend, provider routing, test mock, tool-call parsing
+  llm/             LLM backend trait, adk-rust backend, provider routing, test mock, tool-call parsing
     models.rs      model aliases and per-model settings
     model_info.rs  model metadata (context windows) from litellm and providers
     claude_cli.rs  `claude-cli/<model>`: Claude through the Claude Code CLI (subscription)

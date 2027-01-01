@@ -1,7 +1,6 @@
 //! The `llm` object of the config: where requests go and how they are sent.
 //!
-//! The keys are those of liter-llm's `LlmConfig`, which persuader used at first,
-//! so that config files stay valid. Keys without an effect are ignored.
+//! Older config files can have more keys, which are ignored.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -43,8 +42,6 @@ pub struct LlmConfig {
     pub headers: Option<HashMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub providers: Option<Vec<CustomProvider>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bedrock: Option<Bedrock>,
 }
 
 /// A provider with the protocol of OpenAI that only the config knows.
@@ -57,22 +54,6 @@ pub struct CustomProvider {
     pub auth_header: Option<String>,
     #[serde(default)]
     pub model_prefixes: Vec<String>,
-}
-
-/// AWS Bedrock. Values that are missing come from the variables of AWS.
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Bedrock {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub region: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cross_region_prefix: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub access_key_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub secret_access_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_token: Option<String>,
 }
 
 const REDACTED: &str = "[redacted]";
@@ -100,20 +81,6 @@ impl fmt::Debug for LlmConfig {
             .field("load_env", &self.load_env)
             .field("headers", &headers)
             .field("providers", &self.providers)
-            .field("bedrock", &self.bedrock)
-            .finish()
-    }
-}
-
-impl fmt::Debug for Bedrock {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let hidden = |value: &Option<String>| value.as_ref().map(|_| REDACTED);
-        f.debug_struct("Bedrock")
-            .field("region", &self.region)
-            .field("cross_region_prefix", &self.cross_region_prefix)
-            .field("access_key_id", &hidden(&self.access_key_id))
-            .field("secret_access_key", &hidden(&self.secret_access_key))
-            .field("session_token", &hidden(&self.session_token))
             .finish()
     }
 }
@@ -132,7 +99,7 @@ mod tests {
         let config = read(json!({
             "model": "openai/gpt-5", "api_key": "top-secret",
             "extra_headers": {"x-team": "top-secret"},
-            "bedrock": {"region": "eu-central-1", "secret_access_key": "top-secret"},
+            "bedrock": {"region": "eu-central-1", "secret_access_key": "secret"},
             "providers": [{"name": "own", "base_url": "http://own/v1"}],
             "cost_tracking": true, "cache": {"max_entries": 3}, "budget": {"global_limit": 1.0},
         }));
@@ -140,7 +107,7 @@ mod tests {
         assert_eq!(config.headers.as_ref().unwrap()["x-team"], "top-secret");
         let shown = format!("{config:?}");
         assert!(!shown.contains("top-secret"), "{shown}");
-        assert!(shown.contains("x-team") && shown.contains("eu-central-1"));
+        assert!(shown.contains("x-team"));
     }
 
     #[test]

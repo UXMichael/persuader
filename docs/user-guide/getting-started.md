@@ -2,8 +2,8 @@
 
 ## What you need
 
-- A large language model to talk to. persuader works with 170+ providers through
-  [liter-llm](https://crates.io/crates/liter-llm): cloud APIs (Anthropic, OpenAI, ...), local
+- A large language model to talk to. persuader works with 300+ providers through
+  [adk-rust](https://crates.io/crates/adk-rust): cloud APIs (Anthropic, OpenAI, ...), local
   servers (Ollama, LM Studio, llama.cpp, Lemonade, ...) or Claude through your
   [Claude subscription](models.md#claude-subscription-without-an-api-key).
 - Git is optional but recommended: persuader commits every change it makes, so you can review and

@@ -1,4 +1,4 @@
-//! Claude through the Claude Code CLI (`claude`), as a provider outside liter-llm.
+//! Claude through the Claude Code CLI (`claude`), as a provider outside adk-rust.
 //!
 //! Anthropic does not allow third-party tools to use the OAuth token of a Claude subscription
 //! (Pro/Max) for their own API requests. Running the unmodified `claude` binary, signed in by the

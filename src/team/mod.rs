@@ -1004,7 +1004,7 @@ pub struct Defaults<'a> {
 pub type BackendFactory =
     dyn Fn(&str, persuader_models::config::LlmConfig) -> Box<dyn LlmBackend> + Sync;
 
-/// The real backend: liter-llm, or the Claude Code CLI for `claude-cli` models.
+/// The real backend: adk-rust, or the Claude Code CLI for `claude-cli` models.
 pub fn provider_backend(
     _agent: &str,
     llm: persuader_models::config::LlmConfig,

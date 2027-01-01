@@ -173,7 +173,7 @@ fn schema_uses_draft_2020_12_and_describes_every_key() {
             check(format!("{section}.{key}"), property);
         }
     }
-    // The fields of this object are explained in its description.
+    // This object has no effect any more.
     undescribed.retain(|path| !path.starts_with("llm.bedrock"));
     assert!(
         undescribed.is_empty(),
@@ -408,8 +408,6 @@ fn the_llm_settings_and_their_schema_have_the_same_keys() {
         "headers": {"a": "b"},
         "providers": [{"name": "a", "base_url": "http://a/v1", "auth_header": "x-key",
             "model_prefixes": ["a/"]}],
-        "bedrock": {"region": "a", "cross_region_prefix": "a", "access_key_id": "a",
-            "secret_access_key": "a", "session_token": "a"},
     });
     let config = llm_config(&json!({ "llm": filled })).unwrap();
     // Nothing is lost on the way.

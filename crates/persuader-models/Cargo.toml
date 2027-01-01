@@ -1,6 +1,6 @@
 [package]
 name = "persuader-models"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Model library and model metadata of persuader"
 license = "Apache-2.0"
@@ -8,16 +8,23 @@ repository = "https://github.com/UXMichael/persuader"
 publish = false
 
 [dependencies]
-# The same version in persuader, persuader-server and persuader-workbench.
+# The same versions in persuader, persuader-server and persuader-workbench.
+adk-core = { version = "=3.1.0", default-features = false, optional = true }
 adk-model = { version = "=3.1.0", default-features = false }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+futures = { version = "0.3", optional = true }
 persuader-config = { path = "../persuader-config" }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["net"] }
 
 [dev-dependencies]
-# Compares prices until requests no longer go through it.
-liter-llm = "3"
+futures = "0.3"
 tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+[features]
+# Sends requests to models (`connect`). Who only shows models does not need it.
+connect = ["dep:adk-core", "dep:futures", "adk-model/anthropic", "adk-model/gemini", "adk-model/openai"]

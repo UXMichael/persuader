@@ -21,7 +21,7 @@ code and documents semantically (RAG) and has a team mode with several agents, w
   includes this one as a Git submodule at a fixed commit and uses the crates in `crates/`, the config schema,
   `persuader --acp`, and in its tests some sources (`src/cli/commands.rs`, `src/acp/mod.rs`, `src/acp/options.rs`,
   `src/boards.rs`, `src/extensions.rs`, `src/lsp/config.rs`). Keep their public interfaces and paths in mind.
-- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.17.1`.
+- LLM calls go through adk-rust (`adk-core` and `adk-model`, the same exact version here and in `crates/persuader-models`), MCP through `rmcp` pinned to `=3.17.1`.
 - Supported LLM providers (the `<provider>/` prefix of a model id, default URLs, variables of the API keys) are listed
   in `crates/persuader-models/src/providers.json`, a list of persuader that was taken from liter-llm. Check it before claiming a
   provider is (un)supported. One without `base_url` needs an address from the config or a profile.
@@ -68,7 +68,7 @@ crates/persuader-boards/
                       Kanban boards: lib.rs (lanes, items and all rules: what the team takes, plans, hands
                       over), store.rs (files in `boards/` of the state dir, locks between processes)
 crates/persuader-config/
-                      config files without clap/liter-llm: lib.rs (paths, defaults, loading/merging,
+                      config files without clap: lib.rs (paths, defaults, loading/merging,
                       embedded default config + schema), jsonc.rs (JSON with comments), edit.rs
                       (`update_file`: changes single values and keeps the user's comments), worktree.rs (linked Git
                       worktrees use config, notes and documents of the main checkout)
@@ -83,6 +83,7 @@ crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
                       download/cache/lookup), alias.rs (model aliases),
+                      target.rs (address and key of a model), list.rs (models a server offers), connect.rs (feature `connect`: the client),
                       config.rs (`LlmConfig`, the `llm` object), providers.rs + providers.json (all
                       providers), price.rs (what a request costs), usage.rs (log of all
                       requests and its overview)
@@ -105,14 +106,14 @@ src/cli/              args.rs (clap, every flag has a PERSUADER_* env var), conf
 src/coders/           Coder: the chat/edit/reflect loop (mod.rs); edit formats editblock.rs (diff,
                       SEARCH/REPLACE), udiff.rs, wholefile.rs; shell.rs; undo.rs (steps of the
                       session for `/undo` and ACP); Coder tests in tests.rs
-src/llm/              ChatMessage/ToolSpec types, liter-llm backend, streaming, context-window
-                      errors (mod.rs); model aliases + per-model settings (models.rs); LiteLLM
+src/llm/              ChatMessage/ToolSpec types, backends, context-window errors (mod.rs); requests over
+                      adk-rust, streaming (adk.rs); model aliases + per-model settings (models.rs); LiteLLM
                       metadata download/cache + server context probing (model_info.rs): a guessed window
                       (`WindowSource::Guess`) never refuses a request, `Coder::check_window` asks again;
                       usage.rs: tokens and costs per answer and session, log of all requests
                       (`usage/` in the state dir); send requests only through `Coder::metered`
                       connection.rs: startup check that the LLM is reachable
-                      claude_cli.rs: `claude-cli/<model>` provider outside liter-llm (runs
+                      claude_cli.rs: `claude-cli/<model>` provider outside adk-rust (runs
                       `claude -p`, uses the user's Claude subscription); ProviderBackend routes
 src/context/          OffloadStore: large tool output offloaded to files (mod.rs); trim.rs drops
                       <think> and old edit blocks before history.rs summarizes the history;

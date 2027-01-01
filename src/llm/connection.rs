@@ -2,13 +2,12 @@
 //!
 //! Without it, a stopped local server (Ollama, LM Studio, ...) or a wrong API
 //! key only shows up as an opaque error after the user typed the first
-//! message. The check lists the provider's models through liter-llm (the same
-//! client, base URL and credentials as the chat requests) and turns the result
-//! into a message that says what to fix.
+//! message. The check lists the provider's models (at the address and with the
+//! key of the chat requests) and turns the result into a message that says what
+//! to fix.
 
-use liter_llm::types::ModelsListResponse;
-use liter_llm::{LiterLlmError, LlmClient};
 use persuader_models::config::LlmConfig;
+use persuader_models::list::{self, ListError};
 
 use super::model_info::model_matches;
 
@@ -34,8 +33,7 @@ pub fn target(model: &str, base_url: Option<&str>) -> String {
 /// the user when the LLM cannot be reached or rejects the credentials.
 pub async fn check_connection(config: &LlmConfig, model: &str) -> Result<Connected, String> {
     let target = target(model, config.base_url.as_deref());
-    let client = super::client(config, model).map_err(|error| format!("{error:#}"))?;
-    let result = client.list_models().await;
+    let result = list::models(model, config).await;
     classify(result, model, &target, config.base_url.is_some())
 }
 
@@ -44,76 +42,63 @@ pub async fn check_connection(config: &LlmConfig, model: &str) -> Result<Connect
 /// looked up in the list (hosted providers list ids that differ from
 /// persuader's aliases).
 pub fn classify(
-    result: Result<ModelsListResponse, LiterLlmError>,
+    result: Result<Option<Vec<String>>, ListError>,
     model: &str,
     target: &str,
     local: bool,
 ) -> Result<Connected, String> {
     let error = match result {
         Ok(list) => {
-            let warning = (local && !list.data.is_empty())
-                .then(|| missing_model_warning(&list, model))
-                .flatten();
+            let warning = list
+                .filter(|list| local && !list.is_empty())
+                .and_then(|list| missing_model_warning(&list, model));
             return Ok(Connected { warning });
         }
         Err(error) => error,
     };
-    match error {
-        LiterLlmError::Network { message } => Err(format!(
+    Err(match error {
+        ListError::Unreachable(message) => format!(
             "Could not connect to the LLM at {target}: {message}.\n\
              Is the server running and the URL correct? (Ollama: `ollama serve`, \
              LM Studio: start the local server; set the URL with `base_url` in [llm] or --api-base.)"
-        )),
-        LiterLlmError::Timeout => Err(format!(
+        ),
+        ListError::Timeout => format!(
             "The LLM at {target} did not answer in time.\n\
              Check that the server is running and reachable (`connect_timeout_secs` in [llm] sets the limit)."
-        )),
-        LiterLlmError::OutboundForbidden { url, reason } => Err(format!(
-            "Connecting to the LLM at {url} is blocked: {reason} (see `blocked_networks` in [llm])."
-        )),
-        LiterLlmError::Authentication {
-            message, status, ..
-        } => Err(format!(
+        ),
+        ListError::Blocked(message) => {
+            format!("Connecting to the LLM at {target} is blocked: {message}.")
+        }
+        ListError::Refused { status, message } => format!(
             "The LLM at {target} rejected the API key (HTTP {status}): {message}\n\
              Set `api_key` in [llm], --api-key or the provider's environment variable \
              (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...)."
-        )),
-        LiterLlmError::ProviderQuotaExceeded { message, .. } => Err(format!(
-            "The LLM provider at {target} reports an exhausted quota: {message}"
-        )),
-        error @ (LiterLlmError::ServerError { .. } | LiterLlmError::ServiceUnavailable { .. }) => {
-            Err(format!(
-                "The LLM server at {target} answered with an error: {error}"
-            ))
+        ),
+        ListError::Quota(message) => {
+            format!("The LLM provider at {target} reports an exhausted quota: {message}")
         }
-        LiterLlmError::RateLimited { .. } => Ok(Connected {
-            warning: Some(format!(
-                "The LLM at {target} is reachable but currently rate limits requests."
-            )),
-        }),
-        // The server answered, it just has no (usable) model list endpoint.
-        _ => Ok(Connected::default()),
-    }
+        error @ ListError::Server { .. } => {
+            format!("The LLM server at {target} answered with an error: {error}")
+        }
+        ListError::Config(message) => format!("The LLM at {target} cannot be used: {message}"),
+        ListError::RateLimited => {
+            return Ok(Connected {
+                warning: Some(format!(
+                    "The LLM at {target} is reachable but currently rate limits requests."
+                )),
+            });
+        }
+    })
 }
 
-fn missing_model_warning(list: &ModelsListResponse, model: &str) -> Option<String> {
-    if list
-        .data
-        .iter()
-        .any(|entry| model_matches(&entry.id, model))
-    {
+fn missing_model_warning(list: &[String], model: &str) -> Option<String> {
+    if list.iter().any(|id| model_matches(id, model)) {
         return None;
     }
     const SHOWN: usize = 10;
-    let mut ids = list
-        .data
-        .iter()
-        .take(SHOWN)
-        .map(|entry| entry.id.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    if list.data.len() > SHOWN {
-        ids.push_str(&format!(", ... ({} models)", list.data.len()));
+    let mut ids = list[..list.len().min(SHOWN)].join(", ");
+    if list.len() > SHOWN {
+        ids.push_str(&format!(", ... ({} models)", list.len()));
     }
     Some(format!(
         "The server does not list the model `{model}`. Available: {ids}\n\
@@ -125,12 +110,8 @@ fn missing_model_warning(list: &ModelsListResponse, model: &str) -> Option<Strin
 mod tests {
     use super::*;
 
-    fn list(ids: &[&str]) -> ModelsListResponse {
-        serde_json::from_value(serde_json::json!({
-            "object": "list",
-            "data": ids.iter().map(|id| serde_json::json!({"id": id})).collect::<Vec<_>>(),
-        }))
-        .unwrap()
+    fn list(ids: &[&str]) -> Option<Vec<String>> {
+        Some(ids.iter().map(|id| id.to_string()).collect())
     }
 
     const OLLAMA: &str = "http://localhost:11434/v1";
@@ -175,9 +156,7 @@ mod tests {
     #[test]
     fn unreachable_servers_and_bad_keys_are_errors() {
         let refused = classify(
-            Err(LiterLlmError::Network {
-                message: "error sending request".into(),
-            }),
+            Err(ListError::Unreachable("connection refused".into())),
             "ollama/qwen3",
             OLLAMA,
             true,
@@ -186,14 +165,13 @@ mod tests {
         assert!(refused.starts_with("Could not connect to the LLM at http://localhost:11434/v1"));
         assert!(refused.contains("ollama serve"));
 
-        let timeout = classify(Err(LiterLlmError::Timeout), "m", OLLAMA, true).unwrap_err();
+        let timeout = classify(Err(ListError::Timeout), "m", OLLAMA, true).unwrap_err();
         assert!(timeout.contains("did not answer in time"));
 
         let auth = classify(
-            Err(LiterLlmError::Authentication {
+            Err(ListError::Refused {
                 message: "invalid x-api-key".into(),
                 status: 401,
-                upstream: None,
             }),
             "sonnet",
             "the anthropic API",
@@ -205,12 +183,12 @@ mod tests {
 
     #[test]
     fn servers_without_a_model_list_count_as_reachable() {
-        let not_found = LiterLlmError::NotFound {
-            message: "no route".into(),
-            upstream: None,
-        };
         assert_eq!(
-            classify(Err(not_found), "m", OLLAMA, true),
+            classify(Ok(None), "m", OLLAMA, true),
+            Ok(Connected::default())
+        );
+        assert_eq!(
+            classify(Ok(list(&[])), "m", OLLAMA, true),
             Ok(Connected::default())
         );
     }
