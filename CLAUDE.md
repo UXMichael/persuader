@@ -21,7 +21,7 @@ code and documents semantically (RAG) and has a team mode with several agents, w
   includes this one as a Git submodule at a fixed commit and uses the crates in `crates/`, the config schema,
   `persuader --acp`, and in its tests some sources (`src/cli/commands.rs`, `src/acp/mod.rs`, `src/acp/options.rs`,
   `src/boards.rs`, `src/extensions.rs`, `src/lsp/config.rs`). Keep their public interfaces and paths in mind.
-- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
+- LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.17.1`.
 - Supported LLM providers (the `<provider>/` prefix of a model id, default URLs, variables of the API keys) are listed
   in `crates/persuader-models/src/providers.json`, a list of persuader that was taken from liter-llm. Check it before claiming a
   provider is (un)supported. One without `base_url` needs an address from the config or a profile.

@@ -10,7 +10,7 @@ change. It also runs MCP tools, including an integrated SAP ADT server and the h
 - Cargo package `Persuader` (capital P), binary `persuader`, edition 2024 (Rust 1.89+).
 - Workspace: root crate (binary only, **no lib target**) plus the `tableau` crate in
   `src/mcp/tableau/` (its own Cargo package, not a module of the root crate).
-- LLM calls go through `liter-llm` 3; MCP through `rmcp`, pinned to `=3.16.0` in **both** crates.
+- LLM calls go through `liter-llm` 3; MCP through `rmcp`, pinned to `=3.17.1` in **both** crates.
   Bump the pin in both `Cargo.toml` files together.
 - The desktop app is a repository of its own, [persuader-workbench](https://github.com/UXMichael/persuader-workbench). It
   includes this one as a Git submodule and uses the crates in `crates/`, the config schema and
