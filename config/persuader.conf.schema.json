@@ -12,7 +12,7 @@
     },
 
     "model": {
-      "description": "Main model: a liter-llm id with provider prefix such as \"ollama/qwen2.5-coder:7b\" or \"openai/gpt-4o\", or a persuader alias (sonnet, opus, haiku, 4o, ...). Providers: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json. Takes precedence over llm.model. --model / PERSUADER_MODEL.",
+      "description": "Main model: an id with provider prefix such as \"ollama/qwen2.5-coder:7b\" or \"openai/gpt-4o\", or a persuader alias (sonnet, opus, haiku, 4o, ...). Providers: https://github.com/UXMichael/persuader/blob/main/crates/persuader-models/src/providers.json. Takes precedence over llm.model. --model / PERSUADER_MODEL.",
       "type": "string",
       "default": "ollama/qwen2.5-coder:7b",
       "examples": ["ollama/qwen2.5-coder:7b", "openai/gpt-4o", "sonnet"]
@@ -384,12 +384,12 @@
     },
 
     "llm": {
-      "description": "LLM client: liter-llm's LlmConfig one to one (https://docs.rs/liter-llm/latest/liter_llm/struct.LlmConfig.html).",
+      "description": "LLM client: where requests go and how they are sent.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "model": {
-          "description": "Model identifier with provider prefix, e.g. \"openai/gpt-4o\", \"anthropic/claude-sonnet-4-5\" or \"ollama/qwen3\". Providers: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json. persuader also accepts its aliases (sonnet, opus, 4o, ...). A top-level model key or --model takes precedence.",
+          "description": "Model identifier with provider prefix, e.g. \"openai/gpt-4o\", \"anthropic/claude-sonnet-4-5\" or \"ollama/qwen3\". Providers: https://github.com/UXMichael/persuader/blob/main/crates/persuader-models/src/providers.json. persuader also accepts its aliases (sonnet, opus, 4o, ...). A top-level model key or --model takes precedence.",
           "type": "string",
           "examples": ["ollama/qwen2.5-coder:7b", "openai/gpt-4o", "anthropic/claude-sonnet-4-6"]
         },
@@ -476,7 +476,7 @@
                 "default": "Authorization"
               },
               "model_prefixes": {
-                "description": "Models starting with one of these prefixes are routed to this provider; liter-llm strips the prefix.",
+                "description": "Models starting with one of these prefixes are routed to this provider, which gets their names without it.",
                 "$ref": "#/$defs/string_list",
                 "examples": [["my-provider/"]]
               }
@@ -496,27 +496,32 @@
           }
         },
         "cost_tracking": {
-          "description": "Per-request cost tracking. Only takes effect when liter-llm is built with its tower feature, which persuader does not enable.",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "boolean",
           "default": false
         },
         "tracing": {
-          "description": "OpenTelemetry-compatible tracing spans. Needs liter-llm's tower feature (not enabled in persuader).",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "boolean",
           "default": false
         },
         "cooldown_secs": {
-          "description": "Cooldown after transient errors, in seconds (default: off). Needs liter-llm's tower feature (not enabled in persuader).",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "integer",
           "minimum": 0
         },
         "health_check_secs": {
-          "description": "Interval of background health checks, in seconds (default: off). Needs liter-llm's tower feature (not enabled in persuader).",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "integer",
           "minimum": 0
         },
         "cache": {
-          "description": "Response cache. Needs liter-llm's tower feature (not enabled in persuader).",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -527,7 +532,8 @@
           }
         },
         "budget": {
-          "description": "Spending limits. Needs liter-llm's tower feature (not enabled in persuader).",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -545,7 +551,8 @@
           }
         },
         "rate_limit": {
-          "description": "Client-side rate limits. Needs liter-llm's tower feature (not enabled in persuader).",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -555,7 +562,8 @@
           }
         },
         "in_flight_limit": {
-          "description": "Concurrent request limit. Needs liter-llm's tower feature (not enabled in persuader).",
+          "description": "Without effect, kept so that older config files stay valid.",
+          "deprecated": true,
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -645,7 +653,7 @@
           "type": "string"
         },
         "llm": {
-          "description": "Provider settings of the lead (liter-llm LlmConfig, like the top-level llm object; not merged with it). Default: the top-level llm settings.",
+          "description": "Provider settings of the lead (like the top-level llm object; not merged with it). Default: the top-level llm settings.",
           "$ref": "#/$defs/llm"
         },
         "mcp_servers": { "$ref": "#/$defs/agent_mcp_servers" },
@@ -760,7 +768,7 @@
           "type": "string"
         },
         "llm": {
-          "description": "Provider settings of the member (liter-llm LlmConfig, like the top-level llm object; not merged with it). Default: the top-level llm settings.",
+          "description": "Provider settings of the member (like the top-level llm object; not merged with it). Default: the top-level llm settings.",
           "$ref": "#/$defs/llm"
         },
         "mcp_servers": { "$ref": "#/$defs/agent_mcp_servers" },

@@ -7,7 +7,7 @@
 // Project files (.persuader.conf.json at the Git root or in the current
 // directory) override this file; command line options and PERSUADER_*
 // environment variables override both. Top-level keys are named like the
-// command line options; "llm" is liter-llm's LlmConfig.
+// command line options; "llm" says where requests go.
 {
     "$schema": "https://raw.githubusercontent.com/UXMichael/persuader/main/config/persuader.conf.schema.json",
 
@@ -70,10 +70,10 @@
     // "file": ["src/main.rs"],
     // "read": ["README.md"],
 
-    // --- LLM client (liter-llm LlmConfig) ------------------------------------
+    // --- LLM client ----------------------------------------------------------
 
     "llm": {
-        // "<provider>/<model>", providers: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json
+        // "<provider>/<model>", providers: https://github.com/UXMichael/persuader/blob/main/crates/persuader-models/src/providers.json
         // Ollama with its default URL; pull the model first: ollama pull qwen2.5-coder:7b
         "model": "ollama/qwen2.5-coder:7b",
 

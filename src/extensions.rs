@@ -730,7 +730,7 @@ mod tests {
         let args = crate::cli::args::Args::try_parse_from(["persuader"]).unwrap();
         let defaults = crate::team::Defaults {
             args: &args,
-            llm: &liter_llm::LlmConfig::default(),
+            llm: &persuader_models::config::LlmConfig::default(),
             probe_context_window: false,
             backend: &|_, _| Box::new(MockBackend::new(["unused"])),
             notify: &|_| {},

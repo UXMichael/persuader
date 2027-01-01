@@ -142,8 +142,8 @@ pub struct LeadConfig {
     pub prompt: String,
     /// Model of the lead; the default model when unset.
     pub model: Option<String>,
-    /// liter-llm provider settings of the lead; the default `llm` when unset.
-    pub llm: Option<liter_llm::LlmConfig>,
+    /// Provider settings of the lead; the default `llm` when unset.
+    pub llm: Option<persuader_models::config::LlmConfig>,
     pub resources: Resources,
 }
 
@@ -156,8 +156,8 @@ pub struct AgentConfig {
     pub prompt: String,
     /// Model of the member; the default model when unset.
     pub model: Option<String>,
-    /// liter-llm provider settings of the member; the default `llm` when unset.
-    pub llm: Option<liter_llm::LlmConfig>,
+    /// Provider settings of the member; the default `llm` when unset.
+    pub llm: Option<persuader_models::config::LlmConfig>,
     /// `code` (default) or `ask`.
     pub mode: Option<String>,
     pub resources: Resources,
@@ -246,7 +246,7 @@ impl<'a> AgentEntry<'a> {
         })
     }
 
-    fn llm(&self) -> Result<Option<liter_llm::LlmConfig>> {
+    fn llm(&self) -> Result<Option<persuader_models::config::LlmConfig>> {
         match self.object.get("llm") {
             None | Some(Value::Null) => Ok(None),
             Some(llm) => serde_json::from_value(llm.clone())
@@ -499,7 +499,7 @@ struct SubagentProfile {
     profile: Profile,
     /// The provider to ask for the context window of the profile's model, until
     /// that has happened: not at startup, which would wait for every server.
-    probe: Mutex<Option<liter_llm::LlmConfig>>,
+    probe: Mutex<Option<persuader_models::config::LlmConfig>>,
 }
 
 /// The state of the agent that asks.
@@ -989,7 +989,7 @@ impl ToolApprover for SharedApprover {
 pub struct Defaults<'a> {
     pub args: &'a Args,
     /// The default provider settings (`llm` with the resolved credentials).
-    pub llm: &'a liter_llm::LlmConfig,
+    pub llm: &'a persuader_models::config::LlmConfig,
     /// Ask the provider for the context window of models that differ from
     /// the default; off in tests, which must not touch the network.
     pub probe_context_window: bool,
@@ -1001,10 +1001,14 @@ pub struct Defaults<'a> {
 }
 
 /// Creates the LLM backend of an agent: `(agent name, provider settings)`.
-pub type BackendFactory = dyn Fn(&str, liter_llm::LlmConfig) -> Box<dyn LlmBackend> + Sync;
+pub type BackendFactory =
+    dyn Fn(&str, persuader_models::config::LlmConfig) -> Box<dyn LlmBackend> + Sync;
 
 /// The real backend: liter-llm, or the Claude Code CLI for `claude-cli` models.
-pub fn provider_backend(_agent: &str, llm: liter_llm::LlmConfig) -> Box<dyn LlmBackend> {
+pub fn provider_backend(
+    _agent: &str,
+    llm: persuader_models::config::LlmConfig,
+) -> Box<dyn LlmBackend> {
     Box::new(ProviderBackend::new(llm))
 }
 
@@ -1012,10 +1016,10 @@ pub fn provider_backend(_agent: &str, llm: liter_llm::LlmConfig) -> Box<dyn LlmB
 /// its config; the defaults for keys it does not set.
 async fn agent_model(
     model: Option<&str>,
-    llm: Option<&liter_llm::LlmConfig>,
+    llm: Option<&persuader_models::config::LlmConfig>,
     default_settings: &ModelSettings,
     defaults: &Defaults<'_>,
-) -> (ModelSettings, liter_llm::LlmConfig) {
+) -> (ModelSettings, persuader_models::config::LlmConfig) {
     let model = model.map(str::trim).filter(|model| !model.is_empty());
     let config = match llm {
         Some(llm) => {

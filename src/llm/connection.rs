@@ -7,7 +7,8 @@
 //! into a message that says what to fix.
 
 use liter_llm::types::ModelsListResponse;
-use liter_llm::{DefaultClient, LiterLlmError, LlmClient, LlmConfig};
+use liter_llm::{LiterLlmError, LlmClient};
+use persuader_models::config::LlmConfig;
 
 use super::model_info::model_matches;
 
@@ -33,13 +34,7 @@ pub fn target(model: &str, base_url: Option<&str>) -> String {
 /// the user when the LLM cannot be reached or rejects the credentials.
 pub async fn check_connection(config: &LlmConfig, model: &str) -> Result<Connected, String> {
     let target = target(model, config.base_url.as_deref());
-    let builder = config
-        .clone()
-        .into_client_builder()
-        .map_err(|error| format!("Invalid [llm] configuration: {error}"))?;
-    let hint = config.model_hint.as_deref().unwrap_or(model);
-    let client = DefaultClient::new(builder.build(), Some(hint))
-        .map_err(|error| format!("Could not initialize the LLM client: {error}"))?;
+    let client = super::client(config, model).map_err(|error| format!("{error:#}"))?;
     let result = client.list_models().await;
     classify(result, model, &target, config.base_url.is_some())
 }

@@ -209,7 +209,7 @@ impl ToolExecutor for RealIde {
 
 /// Routes `claude-cli` models to the Claude Code CLI and all others to the local server.
 fn backend(api_base: &str) -> ProviderBackend {
-    ProviderBackend::new(liter_llm::LlmConfig {
+    ProviderBackend::new(persuader_models::config::LlmConfig {
         api_key: Some("local".into()),
         base_url: Some(api_base.to_string()),
         timeout_secs: Some(TIMEOUT_SECS),
@@ -683,7 +683,7 @@ async fn team_mixed_providers(model: &str, api_base: &str) {
         &TIMEOUT_SECS.to_string(),
     ])
     .unwrap();
-    let llm = liter_llm::LlmConfig::default();
+    let llm = persuader_models::config::LlmConfig::default();
     crate::team::setup(
         &mut lead,
         &config,

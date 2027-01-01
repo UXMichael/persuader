@@ -1,25 +1,32 @@
 //! What a request costs, from the prices of the model library, the metadata and
-//! liter-llm's catalog. liter-llm calculates, this module chooses the price.
+//! the price lists in adk-model, which need no download.
 //!
 //! The result is an estimate: discounts, batch prices and other terms of the
 //! user's contract are not known here.
 
-use liter_llm::cost::{ModelPricing, PricingSource, PricingTier, usage_cost_with_source};
-use liter_llm::{PromptTokensDetails, Usage};
+use adk_model::pricing::{ModelRates, PricingCatalog};
 use serde_json::{Map, Value};
 
 use crate::info::ModelInfo;
 use crate::library::{CLAUDE_CLI, Library, Model, TOKENS_PER_PRICE};
+use crate::providers;
 
-/// The prices of a model, which liter-llm's cost calculation takes instead of
-/// those of its own catalog.
-#[derive(Debug, Clone, Default)]
-pub struct Price(ModelPricing);
+/// USD per token.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Rates {
+    input: f64,
+    output: f64,
+    /// Without one cached tokens cost as much as others.
+    cache_read: Option<f64>,
+    cache_write: Option<f64>,
+}
 
-impl PricingSource for Price {
-    fn price(&self, _model: &str) -> Option<ModelPricing> {
-        Some(self.0.clone())
-    }
+/// The prices of a model.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Price {
+    base: Rates,
+    /// Prices of long requests: for those with at least so many tokens of input.
+    long: Vec<(u64, Rates)>,
 }
 
 /// The tokens of one request. The cached ones are part of `input`.
@@ -31,78 +38,98 @@ pub struct Tokens {
     pub cache_write: u64,
 }
 
-impl From<Tokens> for Usage {
-    fn from(tokens: Tokens) -> Self {
-        Self {
-            prompt_tokens: tokens.input,
-            completion_tokens: tokens.output,
-            total_tokens: tokens.input + tokens.output,
-            prompt_tokens_details: Some(PromptTokensDetails {
-                cached_tokens: tokens.cache_read,
-                cache_creation_tokens: tokens.cache_write,
-                ..Default::default()
-            }),
-            ..Default::default()
-        }
-    }
-}
-
 impl Price {
     /// USD
-    pub fn cost(&self, tokens: Tokens) -> Option<f64> {
-        // The name does not matter: this source has the price of one model.
-        usage_cost_with_source(Some(self), "", &tokens.into())
+    pub fn cost(&self, tokens: Tokens) -> f64 {
+        let rates = self
+            .long
+            .iter()
+            .filter(|(from, _)| *from <= tokens.input)
+            .max_by_key(|(from, _)| *from)
+            .map_or(self.base, |(_, rates)| *rates);
+        // A server that reports more cached tokens than input is not trusted.
+        let read = tokens.cache_read.min(tokens.input);
+        let written = tokens.cache_write.min(tokens.input - read);
+        let fresh = tokens.input - read - written;
+        fresh as f64 * rates.input
+            + read as f64 * rates.cache_read.unwrap_or(rates.input)
+            + written as f64 * rates.cache_write.unwrap_or(rates.input)
+            + tokens.output as f64 * rates.output
     }
 
     /// The same prices for all requests, USD per token.
     fn flat(input: f64, output: f64) -> Self {
-        let mut pricing = ModelPricing::default();
-        pricing.input_cost_per_token = input;
-        pricing.output_cost_per_token = output;
-        Self(pricing)
+        Self {
+            base: Rates {
+                input,
+                output,
+                ..Default::default()
+            },
+            long: Vec::new(),
+        }
     }
 
     /// Reads an entry of the LiteLLM database. `None` without both prices.
     fn from_entry(entry: &Map<String, Value>) -> Option<Self> {
         let rate = |key: &str| entry.get(key).and_then(Value::as_f64);
-        let mut price = Self::flat(
-            rate("input_cost_per_token")?,
-            rate("output_cost_per_token")?,
-        );
-        let pricing = &mut price.0;
-        pricing.cache_read_input_token_cost = rate("cache_read_input_token_cost");
-        pricing.cache_creation_input_token_cost = rate("cache_creation_input_token_cost");
-        pricing.tiers = entry
+        let base = Rates {
+            input: rate("input_cost_per_token")?,
+            output: rate("output_cost_per_token")?,
+            cache_read: rate("cache_read_input_token_cost"),
+            cache_write: rate("cache_creation_input_token_cost"),
+        };
+        let long = entry
             .keys()
             .filter_map(|key| {
                 let suffix = key.strip_prefix("input_cost_per_token")?;
                 let size = suffix.strip_prefix("_above_")?.strip_suffix("k_tokens")?;
                 let rate = |key: &str| rate(&format!("{key}{suffix}"));
-                let mut tier = PricingTier::default();
-                // "Above" excludes the size itself, liter-llm's minimum includes it.
-                tier.min_context_tokens = size.parse::<u64>().ok()? * 1000 + 1;
-                tier.input_cost_per_token = rate("input_cost_per_token")?;
-                tier.output_cost_per_token =
-                    rate("output_cost_per_token").unwrap_or(pricing.output_cost_per_token);
-                tier.cache_read_input_token_cost = rate("cache_read_input_token_cost");
-                tier.cache_creation_input_token_cost = rate("cache_creation_input_token_cost");
-                Some(tier)
+                let rates = Rates {
+                    input: rate("input_cost_per_token")?,
+                    output: rate("output_cost_per_token").unwrap_or(base.output),
+                    cache_read: rate("cache_read_input_token_cost").or(base.cache_read),
+                    cache_write: rate("cache_creation_input_token_cost").or(base.cache_write),
+                };
+                // "Above" excludes the size itself.
+                Some((size.parse::<u64>().ok()? * 1000 + 1, rates))
             })
             .collect();
-        Some(price)
+        Some(Self { base, long })
     }
 
-    /// The price in liter-llm's built-in catalog, which needs no download.
+    /// The list price of the provider in adk-model, which needs no download.
     fn of_catalog(model: &str) -> Option<Self> {
-        let pricing = liter_llm::cost::model_pricing(model)?;
-        (pricing.price_known != Some(false)).then(|| Self(pricing.clone()))
+        let (provider, name) = providers::of_model(model)?;
+        let billed_by = match &*provider.name {
+            // That a server of the user costs nothing is for the user to say.
+            "ollama" => return None,
+            "azure" => "azure-openai",
+            "azure_ai" => "azure-ai",
+            name => name,
+        };
+        let price = PricingCatalog::standard().lookup(Some(billed_by), name)?;
+        let today = chrono::Utc::now().date_naive();
+        let rates = |rates: ModelRates| Rates {
+            input: rates.input / TOKENS_PER_PRICE,
+            output: rates.output / TOKENS_PER_PRICE,
+            cache_read: Some(rates.cache_read / TOKENS_PER_PRICE),
+            cache_write: Some(rates.cache_write_5m / TOKENS_PER_PRICE),
+        };
+        Some(Self {
+            base: rates(price.rates_for(0, today)),
+            long: price
+                .long_context
+                .iter()
+                .map(|tier| (tier.min_prompt_tokens, rates(tier.rates)))
+                .collect(),
+        })
     }
 }
 
-/// USD per token of input and output in liter-llm's catalog.
+/// USD per token of input and output in the price lists of adk-model.
 pub(crate) fn catalog_rates(model: &str) -> Option<(f64, f64)> {
-    let Price(pricing) = Price::of_catalog(model)?;
-    Some((pricing.input_cost_per_token, pricing.output_cost_per_token))
+    let price = Price::of_catalog(model)?;
+    Some((price.base.input, price.base.output))
 }
 
 impl Library {
@@ -173,15 +200,15 @@ impl Library {
         if own.input_price.is_none() && own.output_price.is_none() {
             return known;
         }
-        let known = known.as_ref().map(|price| &price.0);
+        let known = known.map(|price| price.base);
         let per_token = |price: f64| price / TOKENS_PER_PRICE;
         Some(Price::flat(
             own.input_price
                 .map(per_token)
-                .or(known.map(|known| known.input_cost_per_token))?,
+                .or(known.map(|known| known.input))?,
             own.output_price
                 .map(per_token)
-                .or(known.map(|known| known.output_cost_per_token))?,
+                .or(known.map(|known| known.output))?,
         ))
     }
 }
@@ -225,7 +252,7 @@ mod tests {
             cache_write: 0,
         };
         let price = library().price(&info(), model, base_url)?;
-        Some((price.cost(tokens)? * 1e9).round() / 1e9)
+        Some((price.cost(tokens) * 1e9).round() / 1e9)
     }
 
     #[test]
@@ -273,8 +300,62 @@ mod tests {
         assert!(!priced("claude-cli/Qwen", Some("http://lab/v1")));
     }
 
+    /// persuader's own calculation replaces that of liter-llm.
     #[test]
-    fn the_catalog_of_liter_llm_fills_gaps_of_the_metadata() {
+    fn costs_are_the_same_as_before() {
+        use liter_llm::cost::{ModelPricing, PricingSource, PricingTier, usage_cost_with_source};
+        use liter_llm::{PromptTokensDetails, Usage};
+        struct Source(ModelPricing);
+        impl PricingSource for Source {
+            fn price(&self, _model: &str) -> Option<ModelPricing> {
+                Some(self.0.clone())
+            }
+        }
+        let mut before = ModelPricing::default();
+        before.input_cost_per_token = 2e-6;
+        before.output_cost_per_token = 1e-5;
+        before.cache_read_input_token_cost = Some(5e-7);
+        before.cache_creation_input_token_cost = Some(2.5e-6);
+        let mut tier = PricingTier::default();
+        tier.min_context_tokens = 200_001;
+        tier.input_cost_per_token = 4e-6;
+        tier.output_cost_per_token = 1e-5;
+        before.tiers = vec![tier];
+        let entry = json!({"input_cost_per_token": 2e-6, "output_cost_per_token": 1e-5,
+            "cache_read_input_token_cost": 5e-7, "cache_creation_input_token_cost": 2.5e-6,
+            "input_cost_per_token_above_200k_tokens": 4e-6});
+        let now = Price::from_entry(entry.as_object().unwrap()).unwrap();
+        for (input, output, cache_read, cache_write) in [
+            (1000, 500, 0, 0),
+            (1000, 500, 400, 300),
+            (1000, 0, 800, 900),
+            (200_000, 10, 0, 0),
+            (200_001, 10, 100_000, 50_000),
+        ] {
+            let usage = Usage {
+                prompt_tokens: input,
+                completion_tokens: output,
+                total_tokens: input + output,
+                prompt_tokens_details: Some(PromptTokensDetails {
+                    cached_tokens: cache_read,
+                    cache_creation_tokens: cache_write,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let before = usage_cost_with_source(Some(&Source(before.clone())), "", &usage).unwrap();
+            let now = now.cost(Tokens {
+                input,
+                output,
+                cache_read,
+                cache_write,
+            });
+            assert!((before - now).abs() < 1e-12, "{input}: {before} != {now}");
+        }
+    }
+
+    #[test]
+    fn list_prices_fill_gaps_of_the_metadata() {
         let price = |model, url| Library::default().price(&ModelInfo::default(), model, url);
         assert!(price("openai/gpt-4o", None).is_some());
         assert!(price("openai/gpt-4o", Some("http://lab/v1")).is_none());

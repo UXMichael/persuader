@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result};
 use clap::{ArgAction, ArgMatches, CommandFactory, parser::ValueSource};
-use liter_llm::LlmConfig;
+use persuader_models::config::LlmConfig;
 use serde_json::{Map, Value};
 
 pub use persuader_config::{
@@ -16,10 +16,10 @@ pub use persuader_config::{
 /// a description for every key); persuader itself ignores it. The schema is
 /// kept in sync with the options by the tests in `config_schema_tests.rs`.
 const SCHEMA_KEY: &str = "$schema";
-/// Table holding the liter-llm client configuration ([`LlmConfig`]).
+/// Table that says where requests go and how they are sent ([`LlmConfig`]).
 const LLM_TABLE: &str = "llm";
 
-/// Reads the `[llm]` table as liter-llm's own [`LlmConfig`]; a missing table
+/// Reads the `[llm]` table as [`LlmConfig`]; a missing table
 /// yields the library defaults.
 pub fn llm_config(config: &Value) -> Result<LlmConfig> {
     match config.get(LLM_TABLE) {
@@ -525,18 +525,14 @@ unknown_key = 1
     }
 
     #[test]
-    fn default_config_is_valid_and_uses_liter_llm_defaults() {
+    fn default_config_is_valid_and_names_the_defaults() {
         let config = jsonc::parse(DEFAULT_CONFIG).unwrap();
         let llm = llm_config(&config).unwrap();
-        let defaults = liter_llm::ClientConfigBuilder::new("").build();
         assert_eq!(llm.model, "ollama/qwen2.5-coder:7b");
-        assert_eq!(llm.timeout_secs, Some(defaults.timeout.as_secs()));
-        assert_eq!(
-            llm.connect_timeout_secs,
-            Some(defaults.connect_timeout.as_secs())
-        );
-        assert_eq!(llm.max_retries, Some(defaults.max_retries));
-        assert_eq!(llm.load_env, Some(defaults.load_env));
+        assert_eq!(llm.timeout_secs, Some(60));
+        assert_eq!(llm.connect_timeout_secs, Some(10));
+        assert_eq!(llm.max_retries, Some(3));
+        assert_eq!(llm.load_env, Some(true));
         assert!(llm.api_key.is_none() && llm.base_url.is_none());
         // Commented-out examples for another local server.
         assert!(
@@ -555,7 +551,7 @@ unknown_key = 1
     }
 
     #[test]
-    fn llm_table_is_read_as_liter_llm_config_and_merged_per_key() {
+    fn llm_table_is_merged_per_key() {
         let temp = tempfile::tempdir().unwrap();
         let user = temp.path().join("user.toml");
         let project = temp.path().join("project.toml");
@@ -575,7 +571,7 @@ unknown_key = 1
         assert_eq!(llm.base_url.as_deref(), Some("http://localhost:1234/v1"));
         assert_eq!(llm.timeout_secs, Some(600));
         assert_eq!(llm.max_retries, Some(3));
-        assert_eq!(llm.providers()[0].model_prefixes, ["local/"]);
+        assert_eq!(llm.providers.unwrap()[0].model_prefixes, ["local/"]);
 
         assert_eq!(llm_config(&Value::Null).unwrap(), LlmConfig::default());
         let invalid: Value = toml::from_str("[llm]\ntimeout_secs = \"soon\"\n").unwrap();
