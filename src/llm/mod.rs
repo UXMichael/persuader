@@ -13,10 +13,12 @@ use liter_llm::types::{
     FunctionDefinition, InvalidToolArguments, Message, StreamChoice, StreamOptions, SystemMessage,
     ToolCall, ToolChoice, ToolChoiceMode, ToolMessage, ToolType, UserContent, UserMessage,
 };
-use liter_llm::{DefaultClient, LiterLlmError, LlmClient, LlmConfig};
+use liter_llm::{DefaultClient, LiterLlmError, LlmClient};
 use model_info::ServedWindow;
+use persuader_models::config::LlmConfig;
 use persuader_models::library::Library;
 use persuader_models::price::{Price, Tokens};
+use persuader_models::providers;
 #[cfg(test)]
 use std::collections::VecDeque;
 #[cfg(test)]
@@ -694,8 +696,8 @@ pub trait LlmBackend: Send + Sync {
     }
 }
 
-/// Sends requests through liter-llm, configured by its own [`LlmConfig`]
-/// (the `[llm]` config table).
+/// Sends requests through liter-llm, configured by the `llm` object
+/// of the config ([`LlmConfig`]).
 pub struct LiterBackend {
     pub config: LlmConfig,
 }
@@ -739,14 +741,7 @@ impl LlmBackend for LiterBackend {
         stream: bool,
         mut on_chunk: Option<Box<dyn FnMut(String) + Send>>,
     ) -> Result<LlmResponse> {
-        let builder = self
-            .config
-            .clone()
-            .into_client_builder()
-            .map_err(|error| anyhow!("invalid [llm] configuration: {error}"))?;
-        let hint = self.config.model_hint.as_deref().unwrap_or(model);
-        let client = DefaultClient::new(builder.build(), Some(hint))
-            .context("could not initialize LLM client")?;
+        let client = client(&self.config, model)?;
         let request = self.request(model, messages, tools, stream);
         let response = if stream {
             let chunks = client
@@ -764,6 +759,19 @@ impl LlmBackend for LiterBackend {
         };
         Ok(convert_response(response))
     }
+}
+
+/// A client of liter-llm for `model`. The only place that turns persuader's
+/// config into liter-llm's, which has the same keys.
+fn client(config: &LlmConfig, model: &str) -> Result<DefaultClient> {
+    let converted: liter_llm::LlmConfig = serde_json::to_value(config)
+        .and_then(serde_json::from_value)
+        .context("invalid [llm] configuration")?;
+    let builder = converted
+        .into_client_builder()
+        .map_err(|error| anyhow!("invalid [llm] configuration: {error}"))?;
+    let hint = config.model_hint.as_deref().unwrap_or(model);
+    DefaultClient::new(builder.build(), Some(hint)).context("could not initialize LLM client")
 }
 
 /// Servers that are known to accept `stream_options`; others may refuse it.
@@ -846,10 +854,9 @@ pub fn route(model: &str, base: &LlmConfig) -> Result<(String, LlmConfig)> {
 
 /// Whether the prefix of `model` cannot name a profile.
 fn known_provider(model: &str) -> bool {
-    model.split_once('/').is_none_or(|(prefix, _)| {
-        liter_llm::provider::all_providers()
-            .is_ok_and(|all| all.iter().any(|provider| provider.name == prefix))
-    })
+    model
+        .split_once('/')
+        .is_none_or(|(prefix, _)| providers::find(prefix).is_some())
 }
 
 /// The context window the server of `model` reports, see

@@ -10,18 +10,19 @@
 //! file holds the name of an environment variable, never the key itself.
 
 use anyhow::{Context, Result, anyhow};
-use liter_llm::LlmConfig;
 use persuader_config::{Change, default_config_path, merge_config_files, update_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::config::LlmConfig;
 use crate::info::ModelInfo;
 use crate::price::catalog_rates;
+use crate::providers;
 
 pub const LIBRARY_FILE: &str = "models.json";
-/// Runs the Claude Code CLI; the agent's own provider next to liter-llm's.
+/// Runs the Claude Code CLI; the agent's own provider next to those of [`providers`].
 pub const CLAUDE_CLI: &str = "claude-cli";
 pub(crate) const TOKENS_PER_PRICE: f64 = 1_000_000.0;
 
@@ -31,7 +32,7 @@ pub struct Profile {
     /// Shown instead of the id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// A provider of liter-llm. `openai` with a `base_url` fits every server
+    /// A provider of [`providers::all`]. `openai` with a `base_url` fits every server
     /// with an OpenAI compatible API.
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,7 +100,7 @@ impl Library {
         Some((id, profile, name))
     }
 
-    /// Where requests for `model` go: the model id for liter-llm and the client
+    /// Where requests for `model` go: the model id with its provider and the
     /// configuration. Models of no profile keep `base`. From `base` a profile
     /// takes only what does not depend on the provider, so that no key or
     /// header meant for one server reaches another.
@@ -263,8 +264,11 @@ pub fn check_profile(id: &str, profile: &Profile) -> Result<()> {
         "id",
         "Use lowercase letters, digits, `-`, `_` and `.`.",
     )?;
-    let known = liter_llm::provider::all_providers().map_err(|error| anyhow!("{error}"))?;
-    let is_provider = |name: &str| known.iter().any(|provider| provider.name == name);
+    let is_provider = |name: &str| {
+        providers::all()
+            .iter()
+            .any(|provider| provider.name == name)
+    };
     require(
         id != CLAUDE_CLI && !is_provider(id),
         "id",

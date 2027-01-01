@@ -294,7 +294,7 @@ async fn setup_builds_members_with_their_roles_models_and_the_shared_observer() 
     let recorder = Arc::new(Recorder::default());
     lead.observer = Some(recorder.clone());
     let config = TeamConfig::parse(&team_config()).unwrap();
-    let llm = liter_llm::LlmConfig::default();
+    let llm = persuader_models::config::LlmConfig::default();
 
     setup(
         &mut lead,
@@ -354,7 +354,7 @@ async fn the_lead_uses_its_own_model_when_configured() {
     let mut section = team_config();
     section["lead"]["model"] = json!("gpt-4o");
     let config = TeamConfig::parse(&section).unwrap();
-    let llm = liter_llm::LlmConfig::default();
+    let llm = persuader_models::config::LlmConfig::default();
     setup(
         &mut lead,
         &config,
@@ -483,7 +483,7 @@ async fn subagents_follow_their_profile_and_never_get_more_than_the_chat() {
         &mut main,
         &Defaults {
             args: &args.unwrap(),
-            llm: &liter_llm::LlmConfig::default(),
+            llm: &persuader_models::config::LlmConfig::default(),
             probe_context_window: false,
             notify: &|_| {},
             backend: &move |name, _| match name {
@@ -603,7 +603,7 @@ async fn agents_have_servers_and_documents_of_their_own() {
         &config,
         &Defaults {
             args: &args,
-            llm: &liter_llm::LlmConfig::default(),
+            llm: &persuader_models::config::LlmConfig::default(),
             probe_context_window: false,
             notify: &|_| {},
             backend: &|_, _| Box::new(MockBackend::new(["unused"])),

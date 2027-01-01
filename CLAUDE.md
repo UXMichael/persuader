@@ -22,11 +22,9 @@ code and documents semantically (RAG) and has a team mode with several agents, w
   `persuader --acp`, and in its tests some sources (`src/cli/commands.rs`, `src/acp/mod.rs`, `src/acp/options.rs`,
   `src/boards.rs`, `src/extensions.rs`, `src/lsp/config.rs`). Keep their public interfaces and paths in mind.
 - LLM calls go through `liter-llm` 3, MCP through `rmcp` pinned to `=3.16.0`.
-- Supported LLM providers (the `<provider>/` prefix of a model id, endpoints, capabilities, default
-  URLs) are listed in liter-llm's provider registry: `schemas/providers.json` in the crate source,
-  i.e. `~/.cargo/registry/src/*/liter-llm-<version>/schemas/providers.json` for the version in
-  `Cargo.lock` (online: https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json). Check it before claiming a
-  provider is (un)supported; don't add per-provider options that liter-llm already handles.
+- Supported LLM providers (the `<provider>/` prefix of a model id, default URLs, variables of the API keys) are listed
+  in `crates/persuader-models/src/providers.json`, a list of persuader that was taken from liter-llm. Check it before claiming a
+  provider is (un)supported. One without `base_url` needs an address from the config or a profile.
 - Cargo features: `lancedb` (documents and memory notes in a database, crate `persuader-knowledge`; takes about 10 minutes to
   build from scratch, without it `src/context/rag.rs` and `memory.rs` keep them in memory; test both), `embeddings` (fastembed/ONNX Runtime for memory and code/document search; without
   it both rank by keywords), `wasm` (hooks that are WebAssembly components; without it their calls are blocked), `pdf` (PDF documents in the search) and `lang-*` (tree-sitter grammars
@@ -85,7 +83,8 @@ crates/persuader-models/
                       what CLI and app know about models: library.rs (`models.json`: provider profiles,
                       own models and prices, routing `<profile>/<model>`), info.rs (LiteLLM metadata
                       download/cache/lookup), alias.rs (model aliases),
-                      price.rs (what a request costs), usage.rs (log of all
+                      config.rs (`LlmConfig`, the `llm` object), providers.rs + providers.json (all
+                      providers), price.rs (what a request costs), usage.rs (log of all
                       requests and its overview)
 src/main.rs           startup: args/config, MCP connect, REPL loop, one-shot mode, `--acp` dispatch
 src/acp/              ACP agent mode (`--acp`/`-acp`): JSON-RPC on stdio (rpc.rs), sessions with
@@ -244,8 +243,8 @@ DEVELOP.md            longer build/run/debug guide for humans
 - **Writing config files:** only through `persuader_config::update_file`; never serialize a whole
   config back, that would drop the user's comments.
 - **Config precedence:** CLI > env vars > project `.persuader.conf.json` (cwd beats git root, or
-  `--config`) > user default config. The `llm` object is liter-llm's `LlmConfig` 1:1; don't
-  invent keys there.
+  `--config`) > user default config. The `llm` object is `LlmConfig` in
+  `crates/persuader-models/src/config.rs`; a new key goes there and into the schema, a test compares both.
 - **What a session reads from the project** (config, prompts, skills, notes, ...) comes from `Args::options_dir` or
   `Coder::options_dir`, not from the working directory: the team of a board has the options of the project, not of
   its worktree.

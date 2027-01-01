@@ -6,7 +6,9 @@
 //! In the same way the agent writes the log of the usage and the app reads it.
 
 pub mod alias;
+pub mod config;
 pub mod info;
 pub mod library;
 pub mod price;
+pub mod providers;
 pub mod usage;

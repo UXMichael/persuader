@@ -174,7 +174,7 @@ async fn follow_extensions(
     coder: &mut Coder,
     io: &InputOutput,
     args: &Args,
-    llm: &liter_llm::LlmConfig,
+    llm: &persuader_models::config::LlmConfig,
     ask: bool,
 ) {
     if !args.extensions {

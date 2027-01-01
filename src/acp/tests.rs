@@ -197,7 +197,7 @@ impl SessionFactory for TestSessions {
         };
         let args = <Args as clap::Parser>::try_parse_from(["persuader"])?;
         let member = Arc::clone(member);
-        let backend = move |_: &str, _: liter_llm::LlmConfig| -> Box<dyn LlmBackend> {
+        let backend = move |_: &str, _: persuader_models::config::LlmConfig| -> Box<dyn LlmBackend> {
             Box::new(Arc::clone(&member))
         };
         crate::team::setup(
@@ -205,7 +205,7 @@ impl SessionFactory for TestSessions {
             &config,
             &crate::team::Defaults {
                 args: &args,
-                llm: &liter_llm::LlmConfig::default(),
+                llm: &persuader_models::config::LlmConfig::default(),
                 probe_context_window: false,
                 notify: &|_| {},
                 backend: &backend,

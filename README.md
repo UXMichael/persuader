@@ -14,7 +14,7 @@ What it does:
 
 - **Chat and edit**: add files to the chat, the model answers with edits in one of several
   [edit formats](#edit-formats), persuader applies them and auto-commits each change in git.
-- **Any model**: 170+ providers through [liter-llm](https://crates.io/crates/liter-llm), local servers
+- **Any model**: 300+ providers through [liter-llm](https://crates.io/crates/liter-llm), local servers
   (Ollama, LM Studio, llama.cpp, Lemonade, ...) and Claude through a
   [Claude subscription](#claude-subscription-without-an-api-key-claude-code-cli) without an API key.
 - **Repository map**: a tree-sitter and PageRank summary of the code base, so the model finds
@@ -134,9 +134,7 @@ Saving settings in the desktop app writes all values of such a file to a new `.p
 next to it; the TOML file stays but is no longer read.
 
 Top-level keys are named like the command-line options (`map-tokens` sets `--map-tokens`). The `llm`
-object is liter-llm's own client configuration
-([`LlmConfig`](https://docs.rs/liter-llm/3.0.4/liter_llm/struct.LlmConfig.html)), with the same keys,
-units and defaults: `model`, `api_key`, `base_url`, `model_hint`, `timeout_secs` (60),
+object says where requests go: `model`, `api_key`, `base_url`, `model_hint`, `timeout_secs` (60),
 `connect_timeout_secs` (10), `max_retries` (3), `load_env` (true), `max_response_bytes`,
 `blocked_networks`, `temperature`, `max_tokens`, `headers`, `providers` and
 `bedrock`. A top-level `model` or `--model` takes precedence over `llm.model`; `--api-key`,
@@ -158,8 +156,9 @@ For example, a project can choose a local model and add files to the chat:
 
 ## Configuring an API key
 
-LLM requests go through [`liter-llm`](https://crates.io/crates/liter-llm), which supports 174 providers
-(see its [provider list](https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json) for names, endpoints and capabilities). Set the environment variable
+LLM requests go through [`liter-llm`](https://crates.io/crates/liter-llm), which supports more than 300 providers
+(the [provider list](crates/persuader-models/src/providers.json) has their names, addresses and environment variables). One without an address,
+such as `azure`, needs a `base_url`. Set the environment variable
 for your provider:
 
 ```sh
@@ -265,7 +264,7 @@ The [workbench](https://github.com/UXMichael/persuader-workbench) keeps the fold
 Choose a model with `--model`. The default is `ollama/qwen2.5-coder:7b`, a local model that needs no
 API key: install [Ollama](https://ollama.com), run `ollama pull qwen2.5-coder:7b`, and persuader
 reaches it at Ollama's default URL `http://localhost:11434`. Any liter-llm model id with provider
-prefix works (`<provider>/<model>`, provider names from the [provider list](https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json)), and these
+prefix works (`<provider>/<model>`, provider names from the [provider list](crates/persuader-models/src/providers.json)), and these
 aliases are built in:
 
 | Alias                                       | Model                             |
@@ -335,7 +334,7 @@ After each answer persuader shows the tokens and the estimated costs of the answ
 also commit messages, summaries of the history and the members of a team.
 
 - The prices come from the model library, else from the model metadata below, including those for cached
-  input and long requests, else from liter-llm's built-in catalog. A price in the library counts for every
+  input and long requests, else from the price lists of the large providers in `adk-model`. A price in the library counts for every
   id of the same model on the same server: one entered for `box/qwen3-coder-30b` also applies to
   `openai/qwen3-coder-30b` if `base_url` in the config has the address of `box`. The provider's prices are not used for a server with its own `base_url` or
   `api-base`; enter the price of such a model in the library, or under its full name in a metadata
@@ -1646,6 +1645,9 @@ crates/persuader-models/  what is known about models, shared with other frontend
   src/library.rs   `models.json`: provider profiles, own models and prices
   src/info.rs      LiteLLM's model database: download, cache, lookup
   src/alias.rs     model aliases such as `sonnet`
+  src/config.rs    the `llm` object of the config
+  src/providers.rs names, addresses and API key variables of the providers (`providers.json`)
+  src/price.rs     what a request costs
 src/
   main.rs          entry point: startup wiring, interactive loop, follow-ups
   acp/             Agent Client Protocol mode (`--acp`) for editors

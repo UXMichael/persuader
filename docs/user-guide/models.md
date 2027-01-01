@@ -8,8 +8,8 @@ Choose a model with `--model` or `/model` during a session. The default is
 `http://localhost:11434`.
 
 Model ids follow the `<provider>/<model>` pattern of
-[liter-llm](https://crates.io/crates/liter-llm); the provider names come from its
-[provider registry](https://github.com/xberg-io/liter-llm/blob/main/schemas/providers.json).
+[liter-llm](https://crates.io/crates/liter-llm); the provider names come from persuader's
+[provider list](../../crates/persuader-models/src/providers.json).
 Built-in aliases save typing:
 
 | Alias | Model |

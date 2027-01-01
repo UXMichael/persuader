@@ -15,8 +15,7 @@ change. It also runs MCP tools, including an integrated SAP ADT server and the h
 - The desktop app is a repository of its own, [persuader-workbench](https://github.com/UXMichael/persuader-workbench). It
   includes this one as a Git submodule and uses the crates in `crates/`, the config schema and
   `persuader --acp`. No graphical interface here.
-- Supported LLM providers live in liter-llm's registry (`schemas/providers.json` in the crate
-  source). Check it before claiming a provider is (un)supported.
+- Supported LLM providers live in `crates/persuader-models/src/providers.json`. Check it before claiming a provider is (un)supported.
 
 ## Commands
 
@@ -84,7 +83,7 @@ config/            persuader.conf.json (default user config) + persuader.conf.sc
   `src/cli/config.rs`, `config/persuader.conf.json`, `config/persuader.conf.schema.json` and the
   options table in `README.md`. Schema tests fail on a missing entry.
 - **Config precedence:** CLI > env vars > project `.persuader.conf.json` > user default config.
-  The `llm` object is liter-llm's `LlmConfig` 1:1; don't invent keys there.
+  The `llm` object is `LlmConfig` in `crates/persuader-models/src/config.rs`.
 - **New model alias:** `src/llm/models.rs` + the model table in `README.md`.
 - **New slash command:** `src/cli/commands.rs`, `/help` output, README command table.
 - **New built-in tool:** implement `BuiltinTool` and list it in `all()`. Built-ins must be local,

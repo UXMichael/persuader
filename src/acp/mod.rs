@@ -119,7 +119,7 @@ const MODES: [(&str, &str, &str); 3] = [
 pub struct AgentSetup {
     pub args: Args,
     pub settings: ModelSettings,
-    pub llm_config: liter_llm::LlmConfig,
+    pub llm_config: persuader_models::config::LlmConfig,
     pub api_key_configured: bool,
     /// The team in team mode (`--team`).
     pub team: Option<TeamConfig>,

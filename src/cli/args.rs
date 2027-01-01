@@ -260,9 +260,9 @@ pub struct Args {
     pub base_model: Option<String>,
     #[arg(skip)]
     pub base_mode: Option<String>,
-    /// liter-llm client configuration from the `[llm]` config table.
+    /// Where requests go and how they are sent: the `[llm]` config table.
     #[arg(skip)]
-    pub llm: liter_llm::LlmConfig,
+    pub llm: persuader_models::config::LlmConfig,
 }
 
 impl Args {
@@ -459,9 +459,9 @@ impl Args {
     }
 
     /// The API key and base URL: `--api-key`/`--api-base` over `api_key`/
-    /// `base_url` from the `llm` config object. Without either, liter-llm picks
-    /// the provider's environment variable (`OPENAI_API_KEY`, ...) and default
-    /// URL from the model's provider prefix.
+    /// `base_url` from the `llm` config object. Without either, the
+    /// provider's environment variable (`OPENAI_API_KEY`, ...) and default URL of
+    /// the model's provider apply.
     pub fn credentials(&self) -> (Option<String>, Option<String>) {
         (
             self.api_key.clone().or_else(|| self.llm.api_key.clone()),
@@ -469,9 +469,9 @@ impl Args {
         )
     }
 
-    /// The liter-llm client configuration: the `llm` config object with the
+    /// Where requests go and how they are sent: the `llm` config object with the
     /// resolved credentials and `--timeout` applied.
-    pub fn llm_config(&self) -> liter_llm::LlmConfig {
+    pub fn llm_config(&self) -> persuader_models::config::LlmConfig {
         let (api_key, base_url) = self.credentials();
         let mut config = self.llm.clone();
         config.api_key = api_key;
@@ -537,11 +537,17 @@ mod tests {
                 .map(|()| args)
         };
         let args = start(&[]).unwrap();
-        assert_eq!((args.model.as_str(), args.chat_mode.as_str()), ("opus", "ask"));
+        assert_eq!(
+            (args.model.as_str(), args.chat_mode.as_str()),
+            ("opus", "ask")
+        );
         assert_eq!(args.base_model.as_deref(), Some("configured"));
         assert_eq!(args.base_mode.as_deref(), Some("code"));
         let args = start(&["--model", "haiku"]).unwrap();
-        assert_eq!((args.model.as_str(), args.chat_mode.as_str()), ("haiku", "ask"));
+        assert_eq!(
+            (args.model.as_str(), args.chat_mode.as_str()),
+            ("haiku", "ask")
+        );
         for name in ["none", "plain"] {
             let args = start(&["--agent-profile", name]).unwrap();
             assert_eq!(args.model, "configured");
@@ -574,7 +580,7 @@ mod tests {
     #[test]
     fn llm_config_applies_cli_credentials_and_timeout_over_the_llm_table() {
         let mut args = Args::try_parse_from(["persuader"]).unwrap();
-        args.llm = liter_llm::LlmConfig {
+        args.llm = persuader_models::config::LlmConfig {
             api_key: Some("from-file".into()),
             base_url: Some("http://file/v1".into()),
             timeout_secs: Some(60),

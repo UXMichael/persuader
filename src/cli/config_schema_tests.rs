@@ -9,6 +9,7 @@
 //! `required`, `anyOf`).
 
 use crate::cli::args::Args;
+use crate::cli::config::llm_config;
 use clap::CommandFactory;
 use persuader_config::{CONFIG_SCHEMA, DEFAULT_CONFIG, jsonc};
 use serde_json::{Map, Value, json};
@@ -172,7 +173,7 @@ fn schema_uses_draft_2020_12_and_describes_every_key() {
             check(format!("{section}.{key}"), property);
         }
     }
-    // liter-llm's own sub-objects document their fields in the parent's description.
+    // The fields of this object are explained in its description.
     undescribed.retain(|path| !path.starts_with("llm.bedrock"));
     assert!(
         undescribed.is_empty(),
@@ -306,8 +307,14 @@ fn a_profile_that_matches_the_schema_can_be_read() {
         }},
     });
     assert_eq!(violations(&config), Vec::<String>::new());
-    let known = schema()["$defs"]["profile"]["properties"].as_object().unwrap().len();
-    assert_eq!(known, config["profiles"]["reviewer"].as_object().unwrap().len());
+    let known = schema()["$defs"]["profile"]["properties"]
+        .as_object()
+        .unwrap()
+        .len();
+    assert_eq!(
+        known,
+        config["profiles"]["reviewer"].as_object().unwrap().len()
+    );
     let mut profiles = crate::profiles::Profiles::default();
     assert!(profiles.add(&config["profiles"], true).unwrap().is_empty());
 }
@@ -316,10 +323,24 @@ fn a_profile_that_matches_the_schema_can_be_read() {
 fn the_schema_and_the_program_refuse_the_same_knowledge_areas() {
     use crate::context::areas::check_area;
     let schema = schema();
-    let pattern = schema["$defs"]["knowledge"]["items"]["pattern"].as_str().unwrap();
+    let pattern = schema["$defs"]["knowledge"]["items"]["pattern"]
+        .as_str()
+        .unwrap();
     let pattern = regex::Regex::new(pattern).unwrap();
     for name in [
-        "sap", "v1.2", "a", "Öl & Gas", "", " ", ".", "..", "a/b", "a\\b", "C:", "a.", " a",
+        "sap",
+        "v1.2",
+        "a",
+        "Öl & Gas",
+        "",
+        " ",
+        ".",
+        "..",
+        "a/b",
+        "a\\b",
+        "C:",
+        "a.",
+        " a",
     ] {
         let valid = check_area(name, "knowledge").is_ok();
         assert_eq!(pattern.is_match(name), valid, "`{name}`");
@@ -375,4 +396,37 @@ fn the_schema_lists_the_tools_that_can_ask_with_what_they_do_by_default() {
             .len(),
         1
     );
+}
+
+#[test]
+fn the_llm_settings_and_their_schema_have_the_same_keys() {
+    let schema = schema();
+    let filled = json!({
+        "model": "openai/gpt-5", "api_key": "key", "base_url": "http://a/v1", "model_hint": "openai",
+        "timeout_secs": 1, "connect_timeout_secs": 1, "max_retries": 0, "max_response_bytes": 1,
+        "blocked_networks": ["10.0.0.0/8"], "temperature": 0.5, "max_tokens": 1, "load_env": false,
+        "headers": {"a": "b"},
+        "providers": [{"name": "a", "base_url": "http://a/v1", "auth_header": "x-key",
+            "model_prefixes": ["a/"]}],
+        "bedrock": {"region": "a", "cross_region_prefix": "a", "access_key_id": "a",
+            "secret_access_key": "a", "session_token": "a"},
+    });
+    let config = llm_config(&json!({ "llm": filled })).unwrap();
+    // Nothing is lost on the way.
+    assert_eq!(serde_json::to_value(&config).unwrap(), filled);
+    let mut errors = Vec::new();
+    let section = &schema["$defs"]["llm"];
+    validate(&schema, section, &filled, "llm", &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    let properties = section["properties"].as_object().unwrap();
+    let missing: Vec<_> = properties
+        .iter()
+        .filter(|(key, property)| {
+            property.get("deprecated").is_none()
+                && *key != "extra_headers"
+                && filled.get(key).is_none()
+        })
+        .map(|(key, _)| key)
+        .collect();
+    assert!(missing.is_empty(), "keys without an effect: {missing:?}");
 }

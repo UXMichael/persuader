@@ -48,7 +48,7 @@ rules such as `always` and `allow_commands` count only in the user config or a f
 ## Structure
 
 Top-level keys are named like the command-line options: `"map-tokens"` sets `--map-tokens`. The
-`llm` object is liter-llm's own client configuration with the same keys, units and defaults:
+`llm` object says where requests go:
 `model`, `api_key`, `base_url`, `model_hint`, `timeout_secs` (60), `connect_timeout_secs` (10),
 `max_retries` (3), `load_env` (true), `temperature`, `max_tokens`, `headers`, `providers`,
 `bedrock`. A top-level `model` or `--model` takes precedence over `llm.model`.
