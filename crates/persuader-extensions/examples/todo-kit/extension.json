@@ -1,0 +1,31 @@
+{
+  // JSON with comments. Only `name` is required.
+  "name": "todo-kit",
+  "version": "1.0.0",
+  "description": "Finds open TODO comments, works them off, and keeps new ones from being written without an issue number. An example with every part of an extension.",
+  "author": "persuader",
+  "requires": "Node.js 18 or later",
+  "mcp_servers": {
+    "todos": {
+      "command": "node",
+      "args": ["${PERSUADER_EXTENSION_DIR}/server.js"]
+    }
+  },
+  "profiles": {
+    "todo-reviewer": {
+      "description": "Says which TODO comments are done, stale or urgent",
+      "prompt": "You look at TODO comments. Read the code around each one and say whether it is done already, no longer makes sense, or is urgent, each with file and line. Do not change any files.",
+      "mode": "ask",
+      "subagent": true
+    }
+  },
+  "hooks": {
+    "before_tool": [
+      {
+        "tools": ["edit_file", "write_file"],
+        "command": "node",
+        "args": ["${PERSUADER_EXTENSION_DIR}/guard.js"]
+      }
+    ]
+  }
+}

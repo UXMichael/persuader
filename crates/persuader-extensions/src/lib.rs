@@ -565,6 +565,19 @@ fn fingerprint(files: &[(String, PathBuf)]) -> Result<String> {
 mod tests {
     use super::*;
 
+    /// The one that `docs/user-guide/creating-extensions.md` explains.
+    #[test]
+    fn the_example_of_the_guide_has_every_part() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/todo-kit");
+        let kit = Extension::read(&dir, Scope::User).unwrap();
+        assert!(kit.unknown.is_empty());
+        assert!(kit.manifest.mcp_servers.contains_key("todos"));
+        assert!(kit.manifest.profiles.contains_key("todo-reviewer"));
+        assert_eq!(kit.manifest.hooks.before_tool.len(), 1);
+        assert_eq!(kit.commands, ["todos"]);
+        assert_eq!(kit.skills, ["todo-style"]);
+    }
+
     fn write(path: PathBuf, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
